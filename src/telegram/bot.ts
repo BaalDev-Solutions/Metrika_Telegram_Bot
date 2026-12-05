@@ -44,24 +44,32 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
   const sender: Sender = {
     async sendPick(sub, pick, product) {
       const { text, keyboard } = pickPost(pick, metrikaUrl, simulation, product);
-      // Placeholder card until Metrika renders one per pick. After the first upload
-      // Telegram's file_id is reused so the image is not uploaded again.
-      const photo = sampleCardId ?? new InputFile(SAMPLE_CARD);
+      // Official Metrika card.png when the engine provides it; otherwise the sample card
+      // (its Telegram file_id is reused after the first upload).
+      const card = await engine.getCardImage?.(pick.id, 'en').catch((e) => (console.error('card.png failed', e), null));
+      const photo = card ? new InputFile(card, 'card.png') : (sampleCardId ?? new InputFile(SAMPLE_CARD));
       const msg = await bot.api.sendPhoto(sub.external_id, photo, {
         caption: text,
         parse_mode: 'HTML',
         reply_markup: keyboard,
       });
-      sampleCardId ??= msg.photo.at(-1)?.file_id;
+      if (!card) sampleCardId ??= msg.photo.at(-1)?.file_id;
       return msg.message_id;
     },
     async sendResult(sub, replyTo, pick, status, stats, product) {
       const { lead, text, keyboard } = resultReply(pick, status, stats, metrikaUrl, product);
       const reply = { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } };
       if (lead) {
-        // Big emoji as the reply to the pick, then the result text right below it.
+        // Big emoji as the reply to the pick, then the result: on the verified ticket.png when Metrika has it.
         const first = await bot.api.sendMessage(sub.external_id, lead, reply);
-        await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: keyboard });
+        const ticket = status === 'won'
+          ? await engine.getTicketImage?.(pick.id, 'en').catch((e) => (console.error('ticket.png failed', e), null))
+          : null;
+        if (ticket) {
+          await bot.api.sendPhoto(sub.external_id, new InputFile(ticket, 'ticket.png'), { caption: text, parse_mode: 'HTML', reply_markup: keyboard });
+        } else {
+          await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: keyboard });
+        }
         return first.message_id;
       }
       const msg = await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: keyboard, ...reply });

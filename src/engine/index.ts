@@ -7,6 +7,6 @@ export * from './types.js';
 export { MockEngine, MetrikaEngine };
 
 export function createEngine(): PredictionEngine {
-  if (config.engine === 'metrika') return new MetrikaEngine(config.metrikaApiUrl, config.metrikaApiKey);
+  if (config.engine === 'metrika') return new MetrikaEngine(config.metrikaApiUrl, config.metrikaApiToken, config.metrikaLang);
   return new MockEngine();
 }

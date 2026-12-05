@@ -13,7 +13,13 @@ export interface SelectionRules {
 export function selectPicks(picks: Pick[], rules: SelectionRules, now = Date.now(), random = Math.random): Pick[] {
   const earliest = now + rules.minLeadMinutes * 60_000;
   return picks
-    .filter((p) => p.status === 'open' && p.odds >= rules.minOdds && Date.parse(p.kickoffAt) >= earliest)
+    .filter(
+      (p) =>
+        p.status === 'open' &&
+        p.odds >= rules.minOdds &&
+        Date.parse(p.kickoffAt) >= earliest &&
+        (!p.expiresAt || Date.parse(p.expiresAt) > now), // Metrika: never publish after expiresAt
+    )
     .map((p) => ({ p, tie: random() }))
     .sort((a, b) => b.p.confidence - a.p.confidence || a.tie - b.tie)
     .slice(0, rules.count)

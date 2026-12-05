@@ -38,9 +38,19 @@ Admin commands are open to everyone while `ADMIN_IDS` is empty.
 - Record = wins/(wins+losses); draws excluded; a draw does not break the win run, a loss resets it.
 - Summary when the win run ≥ `SUMMARY_MIN_RUN` (4), over the last `SUMMARY_WINDOW` (18) results, once per window.
 
+## METRIKA picks feed (ENGINE=metrika)
+
+1. In `https://www.metrika.tips/admin?tab=api-integrations` → **Metrika Telegram Bot** → **Credentials** → **Generate token**.
+2. Put it in `.env` as `METRIKA_API_TOKEN=mka_...` and set `ENGINE=metrika`.
+3. Optional webhooks: register `https://<public-host>/webhooks/metrika`, copy its signing secret to
+   `METRIKA_WEBHOOK_SECRET`, and press **Test HMAC ping**. Without it the bot polls every 5 minutes.
+
+The bot uses `batches/latest` (with ETag), `picks/{id}`, `card.png`, `ticket.png` and `operators`;
+it never publishes a pick after its `expiresAt`.
+
 ## Not in the prototype yet
 
-Card and ticket images (text posts for now), Metrika webhooks, Kunfupay, products and agents.
+Combos (Superbets) and 👍/👎 follow buttons from the feed; per-user languages.
 
 ```bash
 pnpm typecheck && pnpm test

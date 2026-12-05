@@ -16,8 +16,13 @@ export const config = {
     .filter(Boolean)
     .map(Number),
   engine: (process.env.ENGINE ?? 'mock') as 'mock' | 'metrika',
-  metrikaApiUrl: process.env.METRIKA_API_URL ?? '',
-  metrikaApiKey: process.env.METRIKA_API_KEY ?? '',
+  metrikaApiUrl: process.env.METRIKA_API_URL || 'https://www.metrika.tips',
+  /** Bearer mka_… from metrika.tips/admin?tab=api-integrations. Never commit it. */
+  metrikaApiToken: process.env.METRIKA_API_TOKEN ?? '',
+  /** Signing secret of the Metrika webhook (same admin page). Empty = polling only. */
+  metrikaWebhookSecret: process.env.METRIKA_WEBHOOK_SECRET ?? '',
+  /** Language requested from Metrika for analysis, cards and tickets. */
+  metrikaLang: process.env.METRIKA_LANG ?? 'en',
   dbPath: process.env.DB_PATH ?? 'data/publisher.db',
   minOdds: num('MIN_ODDS', 1.4),
   picksPerBatch: num('PICKS_PER_BATCH', 3),

@@ -7,7 +7,9 @@ import { PRODUCTS } from './core/products.js';
 import { KunfupayPayments, SimulatedPayments } from './payments/index.js';
 import { KunfupayClient } from './payments/kunfupay.js';
 import { streakCardPng } from './images/streakCard.js';
-import { startWebhookServer } from './payments/webhookServer.js';
+import { kunfupayWebhookHandler } from './payments/webhookServer.js';
+import { startWebhookServer, type WebhookHandler } from './webhooks.js';
+import { metrikaWebhookHandler } from './engine/metrikaWebhook.js';
 import { Publisher, type Sender } from './core/publisher.js';
 import { createTelegramBot } from './telegram/bot.js';
 
@@ -50,6 +52,7 @@ publisher.productOf = (id) => PRODUCTS[id as keyof typeof PRODUCTS];
 const candidates = async () =>
   engine instanceof MockEngine ? engine.generatePicks(12) : ((await engine.getLatestBatch())?.picks ?? []);
 // Payments: simulated by default; Kunfupay when PAYMENTS=kunfupay.
+const webhookRoutes: Record<string, WebhookHandler> = {};
 let kunfupay: KunfupayPayments | undefined;
 if (config.payments === 'kunfupay') {
   kunfupay = new KunfupayPayments(new KunfupayClient(config.kunfupayApiKey, config.kunfupayApiUrl), repo, {
@@ -75,7 +78,7 @@ if (kunfupay) {
   });
   // Polling fallback every 30 s (Kunfupay allows 60 requests/min per endpoint).
   setInterval(() => kp.pollPending().catch((e) => console.error('Kunfupay poll failed', e)), 30_000);
-  if (config.kunfupayWebhookSecret) startWebhookServer(config.webhookPort, config.kunfupayWebhookSecret, kp);
+  if (config.kunfupayWebhookSecret) webhookRoutes['/webhooks/kunfupay'] = kunfupayWebhookHandler(config.kunfupayWebhookSecret, kp);
 }
 setSales(sales);
 
@@ -88,7 +91,13 @@ await bot.api.setMyCommands([
   { command: 'help', description: 'All commands' },
 ]);
 
-// With a real engine, check for new batches and results every 5 minutes.
+// Metrika webhooks (batch.published, pick.resolved) when a signing secret is set.
+if (config.engine === 'metrika' && config.metrikaWebhookSecret) {
+  webhookRoutes['/webhooks/metrika'] = metrikaWebhookHandler(config.metrikaWebhookSecret, repo, publisher);
+}
+if (Object.keys(webhookRoutes).length > 0) startWebhookServer(config.webhookPort, webhookRoutes);
+
+// With a real engine, check for new batches and results every 5 minutes (fallback for webhooks).
 if (config.engine !== 'mock') {
   setInterval(() => {
     publisher.publishLatest().catch((e) => console.error('publish failed', e));
