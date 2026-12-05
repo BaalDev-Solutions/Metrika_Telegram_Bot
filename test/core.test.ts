@@ -94,15 +94,12 @@ test('discount: measured against the regular price, none when not cheaper', asyn
   assert.equal(discountPct({ ...p, regularPrice: undefined }, 9.99), null);
 });
 
-test('pricing: streak sets the tier, demand moves it one up or down', async () => {
+test('pricing: first purchase cheapest, then user streak and odds raise the price', async () => {
   const { choosePrice } = await import('../src/core/pricing.js');
-  assert.equal(choosePrice(4, null).price, 4.99);
-  assert.equal(choosePrice(6, null).price, 9.99);
-  assert.equal(choosePrice(8, null).price, 14.99);
-  assert.equal(choosePrice(12, null).price, 19.99);
-  assert.equal(choosePrice(4, 0.3).price, 9.99, 'high demand: +1');
-  assert.equal(choosePrice(8, 0.01).price, 9.99, 'low demand: -1');
-  assert.equal(choosePrice(4, 0.01).price, 4.99, 'never below the lowest price');
-  assert.equal(choosePrice(12, 0.5).price, 19.99, 'never above the highest price');
-  assert.equal(choosePrice(6, 0.1).price, 9.99, 'normal demand: no change');
+  assert.equal(choosePrice({ purchases: 0, userRun: 0, odds: 2.05 }).price, 4.99, 'first purchase: always cheapest');
+  assert.equal(choosePrice({ purchases: 1, userRun: 1, odds: 1.7 }).price, 9.99, 'bought before');
+  assert.equal(choosePrice({ purchases: 3, userRun: 3, odds: 1.7 }).price, 14.99, '3 wins in a row');
+  assert.equal(choosePrice({ purchases: 5, userRun: 5, odds: 1.7 }).price, 19.99, '5 wins in a row');
+  assert.equal(choosePrice({ purchases: 1, userRun: 0, odds: 1.95 }).price, 14.99, 'high odds: one level up');
+  assert.equal(choosePrice({ purchases: 6, userRun: 6, odds: 2.1 }).price, 19.99, 'never above the top');
 });

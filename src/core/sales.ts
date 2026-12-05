@@ -170,7 +170,8 @@ export class Sales implements ResolutionListener {
       });
     // A/B tests: this user's headline and price for this offer.
     const copy = this.assignVariant(sub, offer, 'offer-copy');
-    this.setPrice(sub, offer, run);
+    await this.reservePick(sub, offer, product);
+    this.setPrice(sub, offer);
     const price = this.priceFor(sub, offer);
     const checkout = await this.payments.checkoutButton(offer, sub, `Get ${product.name} – ${formatPrice(price, offer.currency)}`, price);
     const taken = this.repo.purchaseCount(offer.id);
@@ -213,7 +214,7 @@ export class Sales implements ResolutionListener {
         this.sender.sendText(sub, `✅ <b>Payment received.</b> Here is your ${esc(product.name)}.`),
       );
     }
-    await this.deliverProduct(sub, product);
+    await this.deliverProduct(sub, product, offer.id);
     return 'Payment confirmed ✅';
   }
 
@@ -262,20 +263,44 @@ export class Sales implements ResolutionListener {
   }
 
   /** Pricing policy: price from the streak and the demand of the last offer. Kept for the whole offer. */
-  setPrice(sub: Subscriber, offer: Offer, run: number): PriceDecision | null {
+  setPrice(sub: Subscriber, offer: Offer): PriceDecision | null {
     if (this.repo.getDecision(sub.id, offer.id, 'price')) return null;
     const exp = getExperiment('price', this.experiments);
     if (exp && exp.mode !== 'rule') {
       this.assignVariant(sub, offer, 'price'); // price handled as an A/B test instead
       return null;
     }
-    const policy = this.settings.pricing ?? STAKE10_PRICING;
-    const last = this.repo.lastClosedOffer(offer.product_id, offer.reason);
-    const st = last ? this.repo.offerSellThrough(last.id) : null;
-    const demand = st && st.shown >= policy.minShown ? st.bought / st.shown : null;
-    const decision = choosePrice(run, demand, policy);
+    const decision = choosePrice(
+      {
+        purchases: this.repo.purchasesBy(sub.id),
+        userRun: computeStats(this.repo.userPaidResults(sub.id)).run,
+        odds: this.repo.getReservedPick(sub.id, offer.id)?.odds,
+      },
+      this.settings.pricing ?? STAKE10_PRICING,
+    );
     this.repo.insertDecision(sub.id, offer.id, 'price', `p${decision.price}`);
     return decision;
+  }
+
+  /** Chooses this user's pick for the offer now (its odds set the price) and keeps it for delivery. */
+  private async reservePick(sub: Subscriber, offer: Offer, product: Product): Promise<Pick | undefined> {
+    const existing = this.repo.getReservedPick(sub.id, offer.id);
+    if (existing) return existing;
+    const pick = await this.choosePick(sub, product);
+    if (pick) this.repo.reservePick(sub.id, offer.id, pick);
+    return pick;
+  }
+
+  /** Best eligible picks for the product; buyers are split across them (group by user). */
+  private async choosePick(sub: Subscriber, product: Product): Promise<Pick | undefined> {
+    const picks = productCandidates(
+      product,
+      (await this.candidates()).filter((p) => {
+        const pub = this.repo.getPublicationByPick(p.id);
+        return !pub || pub.product === product.id; // never reuse a free pick as a paid one
+      }),
+    );
+    return picks.length ? picks[sub.id % picks.length] : undefined;
   }
 
   /** Price this user was offered (pricing policy or price test), else the offer price. */
@@ -418,24 +443,20 @@ export class Sales implements ResolutionListener {
   }
 
   /** Build the product from fresh picks; buyers alternate between the top equally good picks. */
-  private async deliverProduct(sub: Subscriber, product: Product): Promise<void> {
-    const picks = productCandidates(
-      product,
-      (await this.candidates()).filter((p) => {
-        const pub = this.repo.getPublicationByPick(p.id);
-        return !pub || pub.product === product.id; // never reuse a free pick as a paid one
-      }),
-    );
-    if (picks.length === 0) {
+  /** Delivers the product: the pick reserved for this offer if it can still be bet on, else a fresh one. */
+  private async deliverProduct(sub: Subscriber, product: Product, offerId?: number): Promise<void> {
+    const reserved = offerId ? this.repo.getReservedPick(sub.id, offerId) : undefined;
+    const stillOpen = reserved && Date.parse(reserved.kickoffAt) > Date.now() + 10 * 60_000;
+    const pick = stillOpen ? reserved : await this.choosePick(sub, product);
+    if (!pick) {
       await this.publisher.deliver(sub, null, 'text', () =>
         this.sender.sendText(sub, `⏳ No pick meets the ${product.name} rules right now. It will arrive with the next batch.`),
       );
       return;
     }
-    const group = sub.id % picks.length;
-    const pick = picks[group]!;
     const existing = this.repo.getPublicationByPick(pick.id);
     const publicationId = existing?.id ?? this.repo.insertPublication(pick, `paid-${product.id}`, product.id);
     await this.publisher.deliver(sub, publicationId, 'pick', () => this.sender.sendPick(sub, pick, product));
   }
+
 }

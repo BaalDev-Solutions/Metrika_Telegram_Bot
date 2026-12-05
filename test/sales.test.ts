@@ -174,11 +174,14 @@ test('sales: "Yes" sends one short text with the buy button, never the offer aga
   assert.equal(log.at(-1), 'text');
 });
 
-test('sales: pricing rule sets the offered and charged price', async () => {
-  const { sales, repo, sub, log } = setup();
+test('sales: pricing rule — first sale cheapest, reserved pick delivered on purchase', async () => {
+  const { sales, repo, sub, log, sent } = setup();
   (sales as any).settings.experiments = TEST_EXPERIMENTS.map((e) => (e.id === 'price' ? { ...e, mode: 'rule' } : e));
-  await sales.makeOffer(sub, 'streak', 8); // run 8, no demand data → €14.99
+  await sales.makeOffer(sub, 'streak', 8);
   const offer = repo.activeOffer('stake10', 'streak')!;
-  assert.equal(sales.priceFor(sub, offer), 14.99);
-  assert.ok(log.some((l) => l.includes('price=14.99')), log.join(' | '));
+  assert.equal(sales.priceFor(sub, offer), 4.99, 'first purchase');
+  const reserved = repo.getReservedPick(sub.id, offer.id)!;
+  await sales.confirmPurchase(sub, offer.id, 'ref');
+  assert.equal(sent.stake10!.id, reserved.id, 'the reserved pick is the one delivered');
+  assert.ok(log.some((l) => l.includes('price=4.99')), log.join(' | '));
 });

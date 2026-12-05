@@ -49,7 +49,7 @@ export const EXPERIMENTS: Experiment[] = [
   },
   {
     id: 'price',
-    description: 'STAKE 10 price (set by streak and demand, see pricing.ts)',
+    description: 'STAKE 10 price (set by the user’s history and the pick odds, see pricing.ts)',
     mode: 'rule',
     goal: 'revenue',
     variants: STAKE10_PRICING.prices.map((p) => ({ id: `p${p}`, description: `€${p.toFixed(2)}`, price: p })),

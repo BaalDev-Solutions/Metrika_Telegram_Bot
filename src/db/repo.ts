@@ -297,19 +297,23 @@ export class Repo {
     return Number(res.changes);
   }
 
-  /** Newest offer of a product+reason whose deadline has passed. */
-  lastClosedOffer(productId: string, reason: string, now = new Date()): Offer | undefined {
-    return this.db
-      .prepare(`SELECT * FROM offers WHERE product_id = ? AND reason = ? AND deadline <= ? ORDER BY deadline DESC LIMIT 1`)
-      .get(productId, reason, now.toISOString()) as Offer | undefined;
+  reservePick(subscriberId: number, offerId: number, pick: Pick): void {
+    this.db
+      .prepare(`INSERT OR IGNORE INTO reserved_picks (subscriber_id, offer_id, pick_id, snapshot) VALUES (?, ?, ?, ?)`)
+      .run(subscriberId, offerId, pick.id, JSON.stringify(pick));
   }
 
-  /** Users an offer was shown to, and how many bought it. */
-  offerSellThrough(offerId: number): { shown: number; bought: number } {
-    const shown = this.db
-      .prepare(`SELECT COUNT(DISTINCT subscriber_id) AS n FROM sale_decisions WHERE offer_id = ?`)
-      .get(offerId) as { n: number };
-    return { shown: shown.n, bought: this.purchaseCount(offerId) };
+  getReservedPick(subscriberId: number, offerId: number): Pick | undefined {
+    const row = this.db
+      .prepare(`SELECT snapshot FROM reserved_picks WHERE subscriber_id = ? AND offer_id = ?`)
+      .get(subscriberId, offerId) as { snapshot: string } | undefined;
+    return row ? (JSON.parse(row.snapshot) as Pick) : undefined;
+  }
+
+  /** Paid purchases a subscriber has made. */
+  purchasesBy(subscriberId: number): number {
+    const row = this.db.prepare(`SELECT COUNT(*) AS n FROM purchases WHERE subscriber_id = ? AND status = 'paid'`).get(subscriberId) as { n: number };
+    return row.n;
   }
 
   /** Per arm: shown, bought, failed (no + expired), pending. */

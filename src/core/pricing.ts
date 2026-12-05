@@ -1,34 +1,37 @@
 /**
- * STAKE 10 pricing policy: the price follows the strength of the streak and the demand.
+ * STAKE 10 pricing policy (test prices): the price depends on the user's own history
+ * and on the odds of the pick they are buying.
  *
- *   tier from the streak:  4–5 wins → 0 · 6–7 → 1 · 8–9 → 2 · 10+ → 3
- *   demand adjustment:     last offer bought by ≥ 20% of the users it was shown to → +1
- *                          bought by < 5% → −1
+ *   first purchase                      → lowest price, always (we want them to try)
+ *   bought before                       → tier 1
+ *   their paid picks: ≥ 3 wins in a row → tier 2
+ *   their paid picks: ≥ 5 wins in a row → tier 3
+ *   pick odds ≥ highOdds                → one tier up (not on the first purchase)
  *   price = prices[tier], tier kept within the list
- *
- * Demand is real: the share of users who bought the last closed offer of the product,
- * counted only once at least 10 users saw it. Not enough data = no adjustment.
  */
 export interface PricingPolicy {
   /** Price levels, lowest first. */
   prices: number[];
-  /** Minimum win run for tier 1, 2, 3, ... (tier 0 below the first value). */
+  /** User's own paid win run needed for tier 2, 3, ... */
   streakTiers: number[];
-  /** Share of users who bought that counts as high demand (+1 tier). */
-  highDemand: number;
-  /** Share of users who bought that counts as low demand (−1 tier). */
-  lowDemand: number;
-  /** Users who must have seen an offer before its demand counts. */
-  minShown: number;
+  /** Pick odds at or above this add one tier. */
+  highOdds: number;
 }
 
 export const STAKE10_PRICING: PricingPolicy = {
   prices: [4.99, 9.99, 14.99, 19.99],
-  streakTiers: [6, 8, 10],
-  highDemand: 0.2,
-  lowDemand: 0.05,
-  minShown: 10,
+  streakTiers: [3, 5],
+  highOdds: 1.9,
 };
+
+export interface PricingInput {
+  /** Paid purchases this user made before. */
+  purchases: number;
+  /** Consecutive wins on this user's paid picks. */
+  userRun: number;
+  /** Odds of the pick reserved for this offer, if known. */
+  odds?: number;
+}
 
 export interface PriceDecision {
   price: number;
@@ -36,22 +39,17 @@ export interface PriceDecision {
   reason: string;
 }
 
-/** `demand` = share of users who bought (0–1), or null when there is not enough data. */
-export function choosePrice(run: number, demand: number | null, policy: PricingPolicy = STAKE10_PRICING): PriceDecision {
-  const streakTier = policy.streakTiers.filter((min) => run >= min).length;
-  let tier = streakTier;
-  let demandNote = 'no demand data';
-  if (demand !== null) {
-    if (demand >= policy.highDemand) {
-      tier += 1;
-      demandNote = `high demand ${Math.round(demand * 100)}%`;
-    } else if (demand < policy.lowDemand) {
-      tier -= 1;
-      demandNote = `low demand ${Math.round(demand * 100)}%`;
-    } else {
-      demandNote = `normal demand ${Math.round(demand * 100)}%`;
-    }
+export function choosePrice(input: PricingInput, policy: PricingPolicy = STAKE10_PRICING): PriceDecision {
+  const top = policy.prices.length - 1;
+  if (input.purchases === 0) {
+    return { price: policy.prices[0]!, tier: 0, reason: 'first purchase' };
   }
-  tier = Math.max(0, Math.min(policy.prices.length - 1, tier));
-  return { price: policy.prices[tier]!, tier, reason: `run ${run} → tier ${streakTier}, ${demandNote} → tier ${tier}` };
+  let tier = 1 + policy.streakTiers.filter((min) => input.userRun >= min).length;
+  const reasons = [`bought ${input.purchases}×`, `user run ${input.userRun}`];
+  if (input.odds !== undefined && input.odds >= policy.highOdds) {
+    tier += 1;
+    reasons.push(`high odds @${input.odds.toFixed(2)}`);
+  }
+  tier = Math.max(0, Math.min(top, tier));
+  return { price: policy.prices[tier]!, tier, reason: reasons.join(', ') };
 }

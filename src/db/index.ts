@@ -112,6 +112,16 @@ CREATE TABLE IF NOT EXISTS sale_decisions (
   UNIQUE (subscriber_id, offer_id, policy)
 );
 
+-- The pick chosen for a user's offer (its odds set the price; it is delivered on purchase).
+CREATE TABLE IF NOT EXISTS reserved_picks (
+  subscriber_id INTEGER NOT NULL,
+  offer_id      INTEGER NOT NULL,
+  pick_id       TEXT NOT NULL,
+  snapshot      TEXT NOT NULL,
+  created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (subscriber_id, offer_id)
+);
+
 CREATE TABLE IF NOT EXISTS testimonials (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   subscriber_id  INTEGER NOT NULL,
