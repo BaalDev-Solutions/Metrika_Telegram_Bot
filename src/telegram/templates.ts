@@ -54,14 +54,16 @@ export function resultReply(
   status: Resolution['status'],
   stats: Stats,
   metrikaUrl: string,
-): { text: string; keyboard?: InlineKeyboard } {
+): { lead?: string; text: string; keyboard?: InlineKeyboard } {
   if (status === 'lost') return { text: '✖️ LOST' };
   if (status === 'void') return { text: '🔵 DRAW' };
   return {
+    // A lone emoji is shown large by Telegram: it goes first, as the reply to the pick.
+    lead: '✅',
     text: [
       `✅ <b>WINNER — STAKE ${pct(pick.stakePct)} ODDS ${pick.odds.toFixed(2)}</b>`,
       '',
-      `Updated streak ${stats.wins}/${stats.total} ✅`,
+      `📊 Streak ${stats.wins}/${stats.total} ✅`,
     ].join('\n'),
     keyboard: metrikaButton(metrikaUrl),
   };

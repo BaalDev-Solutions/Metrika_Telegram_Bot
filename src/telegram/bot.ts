@@ -49,12 +49,15 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
       return msg.message_id;
     },
     async sendResult(sub, replyTo, pick, status, stats) {
-      const { text, keyboard } = resultReply(pick, status, stats, metrikaUrl);
-      const msg = await bot.api.sendMessage(sub.external_id, text, {
-        parse_mode: 'HTML',
-        reply_markup: keyboard,
-        reply_parameters: { message_id: replyTo, allow_sending_without_reply: true },
-      });
+      const { lead, text, keyboard } = resultReply(pick, status, stats, metrikaUrl);
+      const reply = { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } };
+      if (lead) {
+        // Big emoji as the reply to the pick, then the result text right below it.
+        const first = await bot.api.sendMessage(sub.external_id, lead, reply);
+        await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: keyboard });
+        return first.message_id;
+      }
+      const msg = await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: keyboard, ...reply });
       return msg.message_id;
     },
     async sendSummary(sub, window, stats) {

@@ -52,13 +52,14 @@ export class MockEngine implements PredictionEngine {
     const picks: Pick[] = Array.from({ length: size }, (_, i) => {
       const [league, homeTeam, awayTeam] = pickOne(MATCHES);
       const [market, selections] = pickOne(MARKETS);
+      const selection = pickOne(selections);
       const odds = round(1.2 + Math.random() * 1.3, 2);
       const pick: Pick = {
         id: `mock-${randomUUID().slice(0, 8)}`,
         sport: 'football',
         league,
         market,
-        selection: pickOne(selections),
+        selection,
         homeTeam,
         awayTeam,
         kickoffAt: new Date(now + (2 + i) * 3600_000).toISOString(),
@@ -66,7 +67,7 @@ export class MockEngine implements PredictionEngine {
         confidence: round(55 + Math.random() * 30, 1),
         stakePct: pickOne([1, 1, 1.5, 2]),
         operator: pickOne(OPERATORS),
-        analysis: `${homeTeam} and ${awayTeam} meet in ${league}. Recent form and head-to-head data support ${market.toLowerCase()} ${pickOne(selections).toLowerCase()}.`,
+        analysis: `${homeTeam} and ${awayTeam} meet in ${league}. Recent form and head-to-head data support ${market.toLowerCase()}: ${selection.toLowerCase()}.`,
         status: 'open',
       };
       this.picks.set(pick.id, pick);
