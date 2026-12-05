@@ -68,6 +68,26 @@ CREATE TABLE IF NOT EXISTS purchases (
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS checkouts (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  provider      TEXT NOT NULL,               -- kunfupay
+  session_id    TEXT NOT NULL UNIQUE,        -- Kunfupay checkout session id
+  offer_id      INTEGER NOT NULL,
+  subscriber_id INTEGER NOT NULL,
+  url           TEXT NOT NULL,
+  status        TEXT NOT NULL DEFAULT 'pending', -- pending | completed | failed
+  created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (offer_id, subscriber_id)
+);
+
+CREATE TABLE IF NOT EXISTS webhook_events (
+  event_id    TEXT PRIMARY KEY,               -- deduplication: deliveries can repeat
+  provider    TEXT NOT NULL,
+  event_type  TEXT NOT NULL,
+  body        TEXT NOT NULL,
+  received_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS testimonials (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   subscriber_id  INTEGER NOT NULL,

@@ -99,7 +99,7 @@ export function offerPost(offer: Offer, product: Product, ctx: OfferContext): { 
     `⏰ Closes at ${closes} UTC`,
   ].join('\n');
   const kb = new InlineKeyboard();
-  if (ctx.checkout.url) kb.url(ctx.checkout.text, ctx.checkout.url);
+  if (ctx.checkout.url) kb.url(ctx.checkout.text, ctx.checkout.url).row().text('✅ I’ve paid', `paid:${offer.id}`);
   else kb.text(ctx.checkout.text, ctx.checkout.data!);
   kb.row().text('Not now', `decline:${offer.id}`);
   return { text, keyboard: kb };

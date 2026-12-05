@@ -27,7 +27,7 @@ export class Sales implements ResolutionListener {
     private readonly repo: Repo,
     private readonly publisher: Publisher,
     private readonly sender: Sender,
-    private readonly payments: PaymentProvider,
+    readonly payments: PaymentProvider,
     /** Fresh engine picks to build paid products from. */
     private readonly candidates: () => Promise<Pick[]>,
     private readonly settings: SalesSettings,
@@ -153,12 +153,16 @@ export class Sales implements ResolutionListener {
   }
 
   /** Payment confirmed (simulated button or Kunfupay webhook). */
-  async confirmPurchase(sub: Subscriber, offerId: number, paymentRef: string | null): Promise<string> {
+  /**
+   * `paid: true` = money was really taken (Kunfupay confirmed it): always deliver, even if the
+   * offer closed or filled up while the buyer was paying.
+   */
+  async confirmPurchase(sub: Subscriber, offerId: number, paymentRef: string | null, opts: { paid?: boolean } = {}): Promise<string> {
     const offer = this.repo.getOffer(offerId);
     if (!offer) return 'Offer not found.';
-    if (Date.parse(offer.deadline) <= Date.now()) return 'This offer has closed.';
-    if (this.repo.purchaseCount(offer.id) >= offer.cap) return 'This offer is sold out.';
     if (this.repo.hasPurchased(offer.id, sub.id)) return 'You already bought this one.';
+    if (!opts.paid && Date.parse(offer.deadline) <= Date.now()) return 'This offer has closed.';
+    if (!opts.paid && this.repo.purchaseCount(offer.id) >= offer.cap) return 'This offer is sold out.';
 
     this.repo.insertPurchase({
       offerId: offer.id,
@@ -170,6 +174,11 @@ export class Sales implements ResolutionListener {
     });
     this.repo.setState(sub.id, 'buyer');
     const product = PRODUCTS[offer.product_id as Product['id']];
+    if (opts.paid) {
+      await this.publisher.deliver(sub, null, 'text', () =>
+        this.sender.sendText(sub, `✅ <b>Payment received.</b> Here is your ${esc(product.name)}.`),
+      );
+    }
     await this.deliverProduct(sub, product);
     return 'Payment confirmed ✅';
   }

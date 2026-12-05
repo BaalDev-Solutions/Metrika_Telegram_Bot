@@ -4,7 +4,9 @@ import { Repo } from './db/repo.js';
 import { MockEngine, createEngine } from './engine/index.js';
 import { Sales } from './core/sales.js';
 import { PRODUCTS } from './core/products.js';
-import { SimulatedPayments } from './payments/index.js';
+import { KunfupayPayments, SimulatedPayments } from './payments/index.js';
+import { KunfupayClient } from './payments/kunfupay.js';
+import { startWebhookServer } from './payments/webhookServer.js';
 import { Publisher, type Sender } from './core/publisher.js';
 import { createTelegramBot } from './telegram/bot.js';
 
@@ -45,13 +47,31 @@ publisher.productOf = (id) => PRODUCTS[id as keyof typeof PRODUCTS];
 // Paid products are built from fresh picks: the mock makes new ones, Metrika uses its latest batch.
 const candidates = async () =>
   engine instanceof MockEngine ? engine.generatePicks(12) : ((await engine.getLatestBatch())?.picks ?? []);
-const sales = new Sales(repo, publisher, sender, new SimulatedPayments(), candidates, {
+// Payments: simulated by default; Kunfupay when PAYMENTS=kunfupay.
+let kunfupay: KunfupayPayments | undefined;
+if (config.payments === 'kunfupay') {
+  kunfupay = new KunfupayPayments(new KunfupayClient(config.kunfupayApiKey, config.kunfupayApiUrl), repo, {
+    productDescription: (offer) => `Metrika ${PRODUCTS[offer.product_id as keyof typeof PRODUCTS]?.name ?? offer.product_id}`,
+  });
+}
+const payments = kunfupay ?? new SimulatedPayments();
+const sales = new Sales(repo, publisher, sender, payments, candidates, {
   triggerRun: config.summaryMinRun,
   offerCap: config.offerCap,
   offerMinutes: config.offerMinutes,
   warmupDelayMs: config.warmupDelaySec * 1000,
 });
 publisher.setListener(sales);
+if (kunfupay) {
+  const kp = kunfupay;
+  kp.setOnPaid(async (subscriberId, offerId, ref) => {
+    const sub = repo.getSubscriberById(subscriberId);
+    if (sub) await sales.confirmPurchase(sub, offerId, ref, { paid: true });
+  });
+  // Polling fallback every 30 s (Kunfupay allows 60 requests/min per endpoint).
+  setInterval(() => kp.pollPending().catch((e) => console.error('Kunfupay poll failed', e)), 30_000);
+  if (config.kunfupayWebhookSecret) startWebhookServer(config.webhookPort, config.kunfupayWebhookSecret, kp);
+}
 setSales(sales);
 
 await bot.api.setMyCommands([
@@ -74,5 +94,5 @@ if (config.engine !== 'mock') {
 process.once('SIGINT', () => bot.stop());
 process.once('SIGTERM', () => bot.stop());
 
-console.log(`Metrika Publisher running (engine: ${engine.name}, db: ${config.dbPath})`);
+console.log(`Metrika Publisher running (engine: ${engine.name}, payments: ${payments.name}, db: ${config.dbPath})`);
 await bot.start({ onStart: (me) => console.log(`Bot @${me.username} is polling`) });

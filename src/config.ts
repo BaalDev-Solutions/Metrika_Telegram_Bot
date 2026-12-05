@@ -28,6 +28,11 @@ export const config = {
   offerCap: num('OFFER_CAP', 100),
   offerMinutes: num('OFFER_MINUTES', 120),
   warmupDelaySec: num('WARMUP_DELAY_SEC', 4),
+  payments: (process.env.PAYMENTS ?? 'simulated') as 'simulated' | 'kunfupay',
+  kunfupayApiUrl: process.env.KUNFUPAY_API_URL ?? 'https://api.kunfupay.com',
+  kunfupayApiKey: process.env.KUNFUPAY_API_KEY ?? '',
+  kunfupayWebhookSecret: process.env.KUNFUPAY_WEBHOOK_SECRET ?? '',
+  webhookPort: num('WEBHOOK_PORT', 8787),
   metrikaUrl: process.env.METRIKA_URL ?? 'https://www.metrika.tips/dashboard/picks-explorer',
 };
 

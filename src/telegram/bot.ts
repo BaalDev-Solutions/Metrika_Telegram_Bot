@@ -92,6 +92,7 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
   // --- Sales: offer buttons ----------------------------------------------------
 
   bot.callbackQuery(/^buy:(\d+)$/, async (ctx) => {
+    if (!sales.payments.simulated) return ctx.answerCallbackQuery('Use the payment link');
     const sub = repo.getSubscriber(String(ctx.chat!.id));
     if (!sub) return ctx.answerCallbackQuery('Send /start first');
     const result = await sales.confirmPurchase(sub, Number(ctx.match[1]), `sim-${Date.now()}`);
@@ -100,6 +101,24 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
       await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
     } else {
       await ctx.reply(result);
+    }
+  });
+
+  // Real payments: the buyer pays on Kunfupay, then taps "I've paid" (webhook/polling also confirm it).
+  bot.callbackQuery(/^paid:(\d+)$/, async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat!.id));
+    if (!sub || !sales.payments.checkNow) return ctx.answerCallbackQuery();
+    try {
+      const state = await sales.payments.checkNow(Number(ctx.match[1]), sub.id);
+      if (state === 'paid') {
+        await ctx.answerCallbackQuery('Payment confirmed ✅');
+        await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+      } else {
+        await ctx.answerCallbackQuery({ text: 'We haven’t received the payment yet. It can take a minute.', show_alert: true });
+      }
+    } catch (e) {
+      console.error('checkNow failed', e);
+      await ctx.answerCallbackQuery('Could not check the payment. Try again in a minute.');
     }
   });
 

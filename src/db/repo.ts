@@ -13,6 +13,17 @@ export interface Subscriber {
   created_at: string;
 }
 
+export interface Checkout {
+  id: number;
+  provider: string;
+  session_id: string;
+  offer_id: number;
+  subscriber_id: number;
+  url: string;
+  status: 'pending' | 'completed' | 'failed';
+  created_at: string;
+}
+
 export interface Testimonial {
   id: number;
   subscriber_id: number;
@@ -231,6 +242,43 @@ export class Repo {
       .prepare(`INSERT INTO purchases (offer_id, subscriber_id, provider, payment_ref, amount, currency) VALUES (?, ?, ?, ?, ?, ?)`)
       .run(p.offerId, p.subscriberId, p.provider, p.paymentRef, p.amount, p.currency);
     return Number(res.lastInsertRowid);
+  }
+
+  // Payment checkouts ---------------------------------------------------------------
+
+  getCheckout(offerId: number, subscriberId: number): Checkout | undefined {
+    return this.db
+      .prepare(`SELECT * FROM checkouts WHERE offer_id = ? AND subscriber_id = ?`)
+      .get(offerId, subscriberId) as Checkout | undefined;
+  }
+
+  getCheckoutBySession(sessionId: string): Checkout | undefined {
+    return this.db.prepare(`SELECT * FROM checkouts WHERE session_id = ?`).get(sessionId) as Checkout | undefined;
+  }
+
+  insertCheckout(c: { provider: string; sessionId: string; offerId: number; subscriberId: number; url: string }): void {
+    this.db
+      .prepare(`INSERT OR IGNORE INTO checkouts (provider, session_id, offer_id, subscriber_id, url) VALUES (?, ?, ?, ?, ?)`)
+      .run(c.provider, c.sessionId, c.offerId, c.subscriberId, c.url);
+  }
+
+  setCheckoutStatus(sessionId: string, status: Checkout['status']): void {
+    this.db.prepare(`UPDATE checkouts SET status = ? WHERE session_id = ?`).run(status, sessionId);
+  }
+
+  /** Pending checkouts younger than 24 h (Kunfupay sessions expire after 24 h). */
+  pendingCheckouts(): Checkout[] {
+    return this.db
+      .prepare(`SELECT * FROM checkouts WHERE status = 'pending' AND created_at > datetime('now', '-1 day') ORDER BY id`)
+      .all() as unknown as Checkout[];
+  }
+
+  /** Stores a webhook event once. Returns false if this eventId was already received. */
+  recordWebhookEvent(eventId: string, provider: string, eventType: string, body: string): boolean {
+    const res = this.db
+      .prepare(`INSERT OR IGNORE INTO webhook_events (event_id, provider, event_type, body) VALUES (?, ?, ?, ?)`)
+      .run(eventId, provider, eventType, body);
+    return res.changes > 0;
   }
 
   // Testimonials (real comments from members who agreed to share them) ---------
