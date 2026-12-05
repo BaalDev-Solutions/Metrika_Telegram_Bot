@@ -3,12 +3,14 @@ import { fileURLToPath } from 'node:url';
 
 const SAMPLE_CARD = fileURLToPath(new URL('../../assets/sample-card.png', import.meta.url));
 let sampleCardId: string | undefined;
+const productImageIds = new Map<string, string>();
 import type { Publication, Repo } from '../db/repo.js';
 import type { Publisher, Sender } from '../core/publisher.js';
 import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
 import { MockEngine } from '../engine/mockEngine.js';
 import { isAdmin } from '../config.js';
 import type { Sales } from '../core/sales.js';
+import { productCardPng } from '../images/productCard.js';
 import {
   LANGUAGES,
   SUBSCRIPTION_TEXT,
@@ -67,7 +69,11 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
     },
     async sendOffer(sub, offer, product, offerCtx) {
       const { text, keyboard } = offerPost(offer, product, offerCtx);
-      const msg = await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: keyboard });
+      // Product image (template with real catalog data); Telegram's file_id is reused after the first upload.
+      const photo = productImageIds.get(product.id) ?? new InputFile(productCardPng(product), `${product.id}.png`);
+      const msg = await bot.api.sendPhoto(sub.external_id, photo, { caption: text, parse_mode: 'HTML', reply_markup: keyboard });
+      const fileId = msg.photo.at(-1)?.file_id;
+      if (fileId && !productImageIds.has(product.id)) productImageIds.set(product.id, fileId);
       return msg.message_id;
     },
     async sendText(sub, html, buttons) {
