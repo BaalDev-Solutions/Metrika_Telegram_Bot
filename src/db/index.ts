@@ -68,6 +68,17 @@ CREATE TABLE IF NOT EXISTS purchases (
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS testimonials (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  subscriber_id  INTEGER NOT NULL,
+  publication_id INTEGER,                    -- the winning pick it refers to
+  author         TEXT NOT NULL,              -- first name, as shown to others
+  text           TEXT NOT NULL,
+  consent        INTEGER NOT NULL DEFAULT 0, -- the member agreed to share it
+  approved       INTEGER NOT NULL DEFAULT 0, -- an admin checked it
+  created_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS summaries (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
   destination      TEXT NOT NULL,
@@ -88,6 +99,7 @@ export function openDb(path: string): DB {
   db.exec(SCHEMA);
   // Columns added after the first prototype run.
   addColumn(db, 'publications', 'product', "TEXT NOT NULL DEFAULT 'free'");
+  addColumn(db, 'subscribers', 'awaiting', 'TEXT');
   return db;
 }
 

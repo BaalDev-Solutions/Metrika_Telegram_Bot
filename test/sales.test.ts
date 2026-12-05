@@ -33,7 +33,7 @@ function setup() {
   const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 1, minLeadMinutes: 30, summaryMinRun: 4, summaryWindow: 18 });
   publisher.productOf = (pid) => PRODUCTS[pid as keyof typeof PRODUCTS];
   const pool = () => Promise.resolve([mk(1.8, 75), mk(1.9, 74), mk(1.3, 90), mk(2.0, 50)]);
-  const sales = new Sales(repo, publisher, sender, new SimulatedPayments(), pool, { triggerRun: 4, offerCap: 100, offerMinutes: 120 });
+  const sales = new Sales(repo, publisher, sender, new SimulatedPayments(), pool, { triggerRun: 4, offerCap: 100, offerMinutes: 120, warmupDelayMs: 0 });
   publisher.setListener(sales);
   const sub = repo.upsertSubscriber('1', 'u');
   repo.setLanguage(sub.id, 'en');
@@ -46,8 +46,12 @@ test('sales: 4th free win in a row sends the STAKE 10 offer', async () => {
     engine.generateBatch(10);
     const [pick] = (await publisher.publishLatest()).selected;
     await publisher.resolve({ pickId: pick!.id, status: 'won' });
+    await new Promise((r) => setTimeout(r, 10)); // warm-up runs in the background
     assert.equal(log.includes('offer streak taken=0'), i === 3, `offer only after win ${i + 1}`);
   }
+  // Warm-up: streak, get ready, scarcity (no approved testimonials yet), then the offer.
+  const tail = log.slice(log.indexOf('summary') + 1);
+  assert.deepEqual(tail, ['text', 'text', 'text', 'offer streak taken=0']);
   assert.equal(repo.getSubscriberById(sub.id)!.state, 'offered');
 });
 
@@ -67,6 +71,7 @@ test('sales: buy → STAKE 10 pick; loss → free recovery; win → next offer',
 
   await publisher.resolve({ pickId: sent.recovery!.id, status: 'won' });
   assert.ok(log.includes('offer after_win taken=0'));
+  assert.equal(log.at(-2), 'text', 'asks for a testimonial before the next offer');
   assert.equal(repo.getSubscriberById(sub.id)!.state, 'offered');
 });
 

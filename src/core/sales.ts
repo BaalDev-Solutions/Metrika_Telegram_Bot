@@ -2,6 +2,7 @@ import type { Offer, Repo, Subscriber } from '../db/repo.js';
 import type { Pick } from '../engine/types.js';
 import type { PaymentProvider } from '../payments/index.js';
 import type { Publisher, ResolutionListener, Sender } from './publisher.js';
+import { esc } from './text.js';
 import { PRODUCTS, formatPrice, productCandidates, type Product } from './products.js';
 
 export interface SalesSettings {
@@ -11,6 +12,8 @@ export interface SalesSettings {
   offerCap: number;
   /** Real deadline, minutes after the offer is created. */
   offerMinutes: number;
+  /** Pause between warm-up messages. */
+  warmupDelayMs: number;
 }
 
 /**
@@ -30,6 +33,67 @@ export class Sales implements ResolutionListener {
     private readonly settings: SalesSettings,
   ) {}
 
+  private sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  /**
+   * Warm-up before a sale (every step uses real data):
+   *   1. the winning run, from the record
+   *   2. "the next one is our best pick of the day" (STAKE 10 = top confidence that passes its rules)
+   *   3. comments from members who won and agreed to share them (skipped if there are none)
+   *   4. scarcity: the real cap of the offer
+   *   5. the offer itself
+   */
+  async warmUpThenOffer(sub: Subscriber, run: number): Promise<void> {
+    const product = PRODUCTS.stake10;
+    const send = (html: string) => this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, html));
+    const stats = this.publisher.stats();
+    const lastRun = this.repo
+      .resolved(Math.max(run, 1))
+      .reverse()
+      .map((p) => JSON.parse(p.snapshot) as Pick);
+
+    await send(
+      [
+        `🔥 <b>${run} wins in a row</b>`,
+        '',
+        ...lastRun.map((p) => `✅ ${esc(p.homeTeam)} vs ${esc(p.awayTeam)} @${p.odds.toFixed(2)}`),
+        '',
+        `📊 Record ${stats.wins}/${stats.total} ✅  (${stats.rate}%)`,
+      ].join('\n'),
+    );
+    await this.sleep(this.settings.warmupDelayMs);
+
+    await send(
+      [
+        '⏳ <b>Get ready.</b>',
+        '',
+        `The next prediction is our <b>best of the day</b>: the highest-confidence pick that passes our ${product.name} rules.`,
+      ].join('\n'),
+    );
+    await this.sleep(this.settings.warmupDelayMs);
+
+    const testimonials = this.repo.approvedTestimonials(3);
+    if (testimonials.length > 0) {
+      await send(
+        [
+          '💬 <b>Members who won</b>',
+          '',
+          ...testimonials.map((t) => {
+            const pick = t.snapshot ? (JSON.parse(t.snapshot) as Pick) : null;
+            const detail = pick ? ` — won @${pick.odds.toFixed(2)}` : '';
+            return `“${esc(t.text)}”\n<i>${esc(t.author)}${detail}</i>`;
+          }),
+        ].join('\n\n'),
+      );
+      await this.sleep(this.settings.warmupDelayMs);
+    }
+
+    await send(`⚠️ <b>Only ${this.settings.offerCap} places.</b> The fastest get it. When they’re gone, it’s closed.`);
+    await this.sleep(this.settings.warmupDelayMs);
+
+    await this.makeOffer(sub, 'streak', run);
+  }
+
   async onResolved(e: Parameters<ResolutionListener['onResolved']>[0]): Promise<void> {
     const { publication, status } = e;
     if (publication.product === 'free') {
@@ -48,6 +112,7 @@ export class Sales implements ResolutionListener {
         await this.deliverProduct(sub, PRODUCTS.recovery);
       } else if (status === 'won') {
         this.repo.setState(sub.id, 'buyer');
+        await this.askForTestimonial(sub, publication.id);
         await this.makeOffer(sub, 'after_win', e.stats.run);
       } else {
         // Draw, or a lost recovery pick: back to buyer, next offer on the next trigger.
@@ -59,7 +124,11 @@ export class Sales implements ResolutionListener {
   /** The win run is on: offer STAKE 10 to every user still on the free plan. */
   async offerToFreeUsers(run: number): Promise<number> {
     const users = this.repo.subscribersInState('free');
-    for (const sub of users) await this.makeOffer(sub, 'streak', run);
+    // Warm-ups run in the background so resolving a pick is not held up by the pauses.
+    for (const sub of users) {
+      this.repo.setState(sub.id, 'warming');
+      void this.warmUpThenOffer(sub, run).catch((e) => console.error('warm-up failed', e));
+    }
     return users.length;
   }
 
@@ -103,6 +172,15 @@ export class Sales implements ResolutionListener {
     const product = PRODUCTS[offer.product_id as Product['id']];
     await this.deliverProduct(sub, product);
     return 'Payment confirmed ✅';
+  }
+
+  /** After a paid win: invite the member to share a comment (used in future warm-ups, with consent). */
+  async askForTestimonial(sub: Subscriber, publicationId: number): Promise<void> {
+    await this.publisher.deliver(sub, null, 'text', () =>
+      this.sender.sendText(sub, '🙌 Congratulations! Want to tell other members how it went?', [
+        { text: '✍️ Share my win', data: `testi:${publicationId}` },
+      ]),
+    );
   }
 
   async decline(sub: Subscriber): Promise<void> {

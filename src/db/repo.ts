@@ -9,6 +9,18 @@ export interface Subscriber {
   language: string | null;
   status: 'active' | 'blocked';
   state: string;
+  awaiting: string | null;
+  created_at: string;
+}
+
+export interface Testimonial {
+  id: number;
+  subscriber_id: number;
+  publication_id: number | null;
+  author: string;
+  text: string;
+  consent: number;
+  approved: number;
   created_at: string;
 }
 
@@ -219,6 +231,40 @@ export class Repo {
       .prepare(`INSERT INTO purchases (offer_id, subscriber_id, provider, payment_ref, amount, currency) VALUES (?, ?, ?, ?, ?, ?)`)
       .run(p.offerId, p.subscriberId, p.provider, p.paymentRef, p.amount, p.currency);
     return Number(res.lastInsertRowid);
+  }
+
+  // Testimonials (real comments from members who agreed to share them) ---------
+
+  setAwaiting(id: number, awaiting: string | null): void {
+    this.db.prepare(`UPDATE subscribers SET awaiting = ? WHERE id = ?`).run(awaiting, id);
+  }
+
+  insertTestimonial(t: { subscriberId: number; publicationId: number | null; author: string; text: string }): number {
+    const res = this.db
+      .prepare(`INSERT INTO testimonials (subscriber_id, publication_id, author, text, consent) VALUES (?, ?, ?, ?, 1)`)
+      .run(t.subscriberId, t.publicationId, t.author, t.text);
+    return Number(res.lastInsertRowid);
+  }
+
+  pendingTestimonials(): Testimonial[] {
+    return this.db.prepare(`SELECT * FROM testimonials WHERE approved = 0 ORDER BY id`).all() as unknown as Testimonial[];
+  }
+
+  setTestimonialApproved(id: number, approved: 1 | -1): void {
+    this.db.prepare(`UPDATE testimonials SET approved = ? WHERE id = ?`).run(approved, id);
+  }
+
+  approvedTestimonials(limit: number): Array<Testimonial & { snapshot: string | null }> {
+    return this.db
+      .prepare(
+        `SELECT t.*, p.snapshot FROM testimonials t LEFT JOIN publications p ON p.id = t.publication_id
+         WHERE t.approved = 1 AND t.consent = 1 ORDER BY t.id DESC LIMIT ?`,
+      )
+      .all(limit) as unknown as Array<Testimonial & { snapshot: string | null }>;
+  }
+
+  getPublication(id: number): Publication | undefined {
+    return this.db.prepare(`SELECT * FROM publications WHERE id = ?`).get(id) as Publication | undefined;
   }
 
   // Summaries -------------------------------------------------------------------

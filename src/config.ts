@@ -27,6 +27,7 @@ export const config = {
   simulation: (process.env.SIMULATION ?? ((process.env.ENGINE ?? 'mock') === 'mock' ? 'true' : 'false')) === 'true',
   offerCap: num('OFFER_CAP', 100),
   offerMinutes: num('OFFER_MINUTES', 120),
+  warmupDelaySec: num('WARMUP_DELAY_SEC', 4),
   metrikaUrl: process.env.METRIKA_URL ?? 'https://www.metrika.tips/dashboard/picks-explorer',
 };
 

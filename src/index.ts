@@ -49,6 +49,7 @@ const sales = new Sales(repo, publisher, sender, new SimulatedPayments(), candid
   triggerRun: config.summaryMinRun,
   offerCap: config.offerCap,
   offerMinutes: config.offerMinutes,
+  warmupDelayMs: config.warmupDelaySec * 1000,
 });
 publisher.setListener(sales);
 setSales(sales);

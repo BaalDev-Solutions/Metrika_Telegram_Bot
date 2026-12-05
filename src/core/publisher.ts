@@ -29,7 +29,7 @@ export interface Sender {
   sendResult(sub: Subscriber, replyTo: number, pick: Pick, status: Resolution['status'], stats: Stats, product?: Product): Promise<number>;
   sendSummary(sub: Subscriber, window: SummaryRow[], stats: Stats): Promise<number>;
   sendOffer(sub: Subscriber, offer: Offer, product: Product, ctx: OfferContext): Promise<number>;
-  sendText(sub: Subscriber, html: string): Promise<number>;
+  sendText(sub: Subscriber, html: string, buttons?: Array<{ text: string; data?: string; url?: string }>): Promise<number>;
 }
 
 /** Notified after a pick is resolved and its replies are sent (used by Sales). */

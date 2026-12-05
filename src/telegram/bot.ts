@@ -70,8 +70,13 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
       const msg = await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: keyboard });
       return msg.message_id;
     },
-    async sendText(sub, html) {
-      const msg = await bot.api.sendMessage(sub.external_id, html, { parse_mode: 'HTML' });
+    async sendText(sub, html, buttons) {
+      let reply_markup: InlineKeyboard | undefined;
+      if (buttons?.length) {
+        reply_markup = new InlineKeyboard();
+        for (const b of buttons) b.url ? reply_markup.url(b.text, b.url).row() : reply_markup.text(b.text, b.data!).row();
+      }
+      const msg = await bot.api.sendMessage(sub.external_id, html, { parse_mode: 'HTML', reply_markup });
       return msg.message_id;
     },
     async sendSummary(sub, window, stats) {
@@ -172,7 +177,8 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
         '/open – list open picks with result buttons',
         '/resolve &lt;pickId&gt; won|lost|void [score]',
         '/summary – force the summary post',
-        '/offer – send yourself the STAKE 10 offer now',
+        '/offer – warm-up + STAKE 10 offer now',
+        '/testimonials – approve shared comments',
         '/poll – poll the engine for results',
       );
     }
@@ -286,7 +292,38 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
     if (!admin(ctx.from?.id)) return;
     const sub = repo.getSubscriber(String(ctx.chat.id));
     if (!sub?.language) return ctx.reply('Send /start and choose a language first.');
-    await sales.makeOffer(sub, 'streak', publisher.stats().run);
+    await sales.warmUpThenOffer(sub, publisher.stats().run);
+  });
+
+  // --- Testimonials: real comments, shared only with consent and after admin approval ---
+
+  bot.callbackQuery(/^testi:(\d+)$/, async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat!.id));
+    if (!sub) return ctx.answerCallbackQuery();
+    repo.setAwaiting(sub.id, `testimonial:${ctx.match[1]}`);
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+    await ctx.reply(
+      '✍️ Write it in one message.\n\nBy sending it you agree we may share it with other members, with your first name only.',
+    );
+  });
+
+  bot.command('testimonials', async (ctx) => {
+    if (!admin(ctx.from?.id)) return;
+    const pending = repo.pendingTestimonials();
+    if (pending.length === 0) return ctx.reply('No testimonials waiting for approval.');
+    for (const t of pending) {
+      await ctx.reply(`“${t.text}”\n— ${t.author}`, {
+        reply_markup: new InlineKeyboard().text('✅ Approve', `tapprove:${t.id}`).text('🗑 Reject', `treject:${t.id}`),
+      });
+    }
+  });
+
+  bot.callbackQuery(/^t(approve|reject):(\d+)$/, async (ctx) => {
+    if (!admin(ctx.from.id)) return ctx.answerCallbackQuery('Admins only');
+    repo.setTestimonialApproved(Number(ctx.match[2]), ctx.match[1] === 'approve' ? 1 : -1);
+    await ctx.answerCallbackQuery(ctx.match[1] === 'approve' ? 'Approved' : 'Rejected');
+    await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
   });
 
   bot.command('summary', async (ctx) => {
@@ -298,6 +335,21 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
   bot.command('poll', async (ctx) => {
     if (!admin(ctx.from?.id)) return;
     await ctx.reply(`Polled: ${await publisher.pollResults()} resolved.`);
+  });
+
+  // Free text: only used when we asked the member for a testimonial.
+  bot.on('message:text', async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat.id));
+    const awaiting = sub?.awaiting ?? '';
+    if (!sub || !awaiting.startsWith('testimonial:')) return;
+    repo.insertTestimonial({
+      subscriberId: sub.id,
+      publicationId: Number(awaiting.split(':')[1]) || null,
+      author: ctx.from.first_name,
+      text: ctx.message.text.slice(0, 280),
+    });
+    repo.setAwaiting(sub.id, null);
+    await ctx.reply('🙏 Thanks! We’ll share it once it’s reviewed.');
   });
 
   bot.catch((err) => {
