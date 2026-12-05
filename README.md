@@ -38,6 +38,17 @@ Admin commands are open to everyone while `ADMIN_IDS` is empty.
 - Record = wins/(wins+losses); draws excluded; a draw does not break the win run, a loss resets it.
 - Summary when the win run ≥ `SUMMARY_MIN_RUN` (4), over the last `SUMMARY_WINDOW` (18) results, once per window.
 
+## Admin
+
+Set `ADMIN_IDS` in `.env` (comma-separated Telegram user ids). Only those users can use:
+
+- `/admin` — dashboard: overview (subscribers, paying users, revenue), Premium, sales, picks, funnel, health, controls
+- `/users`, `/user <id|@username>` — accounts and full profiles
+- `/grant <user> <days>`, `/block <user>`, `/unblock <user>`, `/broadcast <text>` (asks to confirm)
+- Controls: pause/resume automatic sales and new picks
+
+Money is always shown as real vs test (simulated payments).
+
 ## METRIKA picks feed (ENGINE=metrika)
 
 1. In `https://www.metrika.tips/admin?tab=api-integrations` → **Metrika Telegram Bot** → **Credentials** → **Generate token**.

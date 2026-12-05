@@ -1,0 +1,371 @@
+import { InlineKeyboard, type Bot } from 'grammy';
+import { statSync } from 'node:fs';
+import type { AdminStats, Money } from '../core/adminStats.js';
+import type { Publisher, Sender } from '../core/publisher.js';
+import type { Sales } from '../core/sales.js';
+import type { Repo, Subscriber } from '../db/repo.js';
+import { getPlan } from '../core/plans.js';
+import { getProduct } from '../core/products.js';
+import { isOwner } from '../config.js';
+
+/**
+ * Admin panel: /admin opens one dashboard message; its buttons switch section by editing
+ * that same message (the chat stays clean). Only users listed in ADMIN_IDS can use it.
+ *
+ * Sections: overview, premium, sales, picks, funnel, health, controls.
+ * Commands: /grant, /block, /unblock, /broadcast (with confirmation).
+ */
+export interface AdminDeps {
+  repo: Repo;
+  stats: AdminStats;
+  publisher: Publisher;
+  sender: Sender;
+  sales: () => Sales;
+  runtime: { engine: string; payments: string; simulation: boolean; dbPath: string; startedAt: number };
+}
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const eur = (v: number) => `€${v.toFixed(2)}`;
+/** Real money first; test money only when there is some. */
+const money = (m: Money) => `<b>${eur(m.real)}</b>` + (m.test ? ` <i>(+${eur(m.test)} test)</i>` : '');
+const pctOf = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : '—');
+const when = (iso: string) => iso.slice(0, 16).replace('T', ' ');
+const who = (u: { id: number; username: string | null; first_name: string | null }) =>
+  `#${u.id} ${u.username ? '@' + esc(u.username) : esc(u.first_name ?? '')}`.trim();
+const productName = (id: string) => getProduct(id)?.name ?? getPlan(id)?.label.replace(/^/, 'Premium ') ?? id;
+
+type Section = 'overview' | 'premium' | 'sales' | 'picks' | 'funnel' | 'health' | 'controls';
+
+export type AdminSection = Section;
+
+/** Text and buttons of each dashboard section (also used to check them outside the bot). */
+export function adminViews(deps: Pick<AdminDeps, 'repo' | 'stats' | 'runtime'>): (section: Section) => { text: string; kb: InlineKeyboard } {
+  const { repo, stats, runtime } = deps;
+
+  const menu = (current: Section) => {
+    const b = (label: string, s: Section) => [`${current === s ? '• ' : ''}${label}`, `adm:${s}`] as const;
+    const kb = new InlineKeyboard()
+      .text(...b('📊 Overview', 'overview'))
+      .text(...b('💎 Premium', 'premium'))
+      .row()
+      .text(...b('💰 Sales', 'sales'))
+      .text(...b('🎯 Picks', 'picks'))
+      .row()
+      .text(...b('🔻 Funnel', 'funnel'))
+      .text(...b('🩺 Health', 'health'))
+      .row()
+      .text(...b('⚙️ Controls', 'controls'))
+      .text('🔄 Refresh', `adm:${current}`);
+    if (current === 'controls') {
+      kb.row()
+        .text(repo.flag('sales_paused') ? '▶️ Resume sales' : '⏸ Pause sales', 'adm:toggle:sales_paused')
+        .text(repo.flag('publishing_paused') ? '▶️ Resume picks' : '⏸ Pause picks', 'adm:toggle:publishing_paused');
+    }
+    return kb;
+  };
+
+  const stamp = () => `<i>Updated ${new Date().toISOString().slice(11, 19)} UTC</i>`;
+
+  const render: Record<Section, () => string> = {
+    overview() {
+      const o = stats.overview();
+      const settled = o.picks.won7d + o.picks.lost7d;
+      return [
+        '📊 <b>ADMIN · OVERVIEW</b>',
+        '',
+        '<b>Subscribers</b>',
+        `Total: <b>${o.users.total}</b> · receiving picks: <b>${o.users.active}</b>`,
+        `No language yet: ${o.users.noLanguage} · blocked/stopped: ${o.users.blocked}`,
+        `New: today <b>${o.users.newToday}</b> · 7 days <b>${o.users.new7d}</b>`,
+        `Active: 24 h ${o.users.seen24h} · 7 days ${o.users.seen7d}`,
+        '',
+        '<b>Paying</b>',
+        `Premium active: <b>${o.premium.active}</b>` + (o.premium.expiring3d ? ` · ending in 3 days: ${o.premium.expiring3d}` : ''),
+        `Paying users (ever): <b>${o.payers.real}</b> · last 30 days: ${o.payers.real30d}` + (o.payers.test ? ` <i>(+${o.payers.test} test)</i>` : ''),
+        '',
+        '<b>Revenue</b>',
+        `Today: ${money(o.revenue.today)}`,
+        `7 days: ${money(o.revenue.d7)}`,
+        `30 days: ${money(o.revenue.d30)}`,
+        `All time: ${money(o.revenue.all)}`,
+        '',
+        '<b>Picks</b>',
+        `Sent today: <b>${o.picks.sentToday}</b> · waiting for result: ${o.picks.open}`,
+        `Last 7 days: <b>${o.picks.won7d}W-${o.picks.lost7d}L</b> (${pctOf(o.picks.won7d, settled)})`,
+        '',
+        (repo.flag('sales_paused') ? '⏸ Sales paused · ' : '') + (repo.flag('publishing_paused') ? '⏸ Picks paused · ' : '') + stamp(),
+      ].join('\n');
+    },
+
+    premium() {
+      const p = stats.premium();
+      const now = Date.now();
+      return [
+        '💎 <b>ADMIN · PREMIUM</b>',
+        '',
+        `Active subscribers: <b>${p.active.length}</b>`,
+        `Renewed at least once: ${p.renewedUsers} · ended in the last 7 days (not renewed): ${p.endedLast7d}`,
+        '',
+        '<b>Plans sold</b>',
+        ...(p.byPlan.length
+          ? p.byPlan.map((x) => `${esc(productName(x.plan_id))}: <b>${x.sold}</b> · ${money({ real: x.revenueReal, test: x.revenueTest })}`)
+          : ['None yet']),
+        '',
+        '<b>Active now</b> (soonest to end first)',
+        ...(p.active.length
+          ? p.active.slice(0, 25).map((u) => {
+              const days = Math.max(0, (Date.parse(u.ends_at) - now) / 86_400_000);
+              return `${who(u)} · ${esc(productName(u.plan_id))} · ends ${when(u.ends_at)} (${days < 1 ? '<b>today</b>' : `${Math.floor(days)} d`})`;
+            })
+          : ['Nobody']),
+        ...(p.active.length > 25 ? [`… and ${p.active.length - 25} more`] : []),
+        '',
+        stamp(),
+      ].join('\n');
+    },
+
+    sales() {
+      const s = stats.sales();
+      return [
+        '💰 <b>ADMIN · SALES</b>',
+        '',
+        '<b>Revenue by product</b>',
+        ...(s.byProduct.length
+          ? s.byProduct.map((x) => `${esc(productName(x.product))}: <b>${x.purchases}</b> sales · ${x.buyers} buyers · ${money({ real: x.real, test: x.test })}`)
+          : ['No sales yet']),
+        '',
+        '<b>Offers → purchases</b>',
+        ...(s.offers.length
+          ? s.offers.map(
+              (x) =>
+                `${esc(productName(x.product))}: shown ${x.shown} → bought <b>${x.bought}</b> (${pctOf(x.bought, x.bought + x.declined + x.expired)}) · no ${x.declined} · expired ${x.expired} · open ${x.open}`,
+            )
+          : ['No offers yet']),
+        '',
+        `Repeat buyers: <b>${s.repeatBuyers}</b>`,
+        `Guarantees: offered ${s.guarantees.offered} · claimed ${s.guarantees.claimed}`,
+        '',
+        'What the sales agent has learned: /sales',
+        stamp(),
+      ].join('\n');
+    },
+
+    picks() {
+      const p = stats.picks();
+      const votes = p.votes7d.likes + p.votes7d.skips;
+      return [
+        '🎯 <b>ADMIN · PICKS</b>',
+        '',
+        `Today: <b>${p.today.won}W-${p.today.lost}L</b>` + (p.today.void ? `-${p.today.void}D` : ''),
+        p.lastBatch ? `Last batch: ${when(p.lastBatch.publishedAt)} UTC (${esc(p.lastBatch.source)})` : 'No batch published yet',
+        '',
+        '<b>Record by product</b> (all time)',
+        ...p.byProduct.map(
+          (x) =>
+            `${esc(x.product === 'free' ? 'Free picks' : productName(x.product))}: <b>${x.won}W-${x.lost}L</b>` +
+            (x.void ? `-${x.void}D` : '') +
+            ` (${pctOf(x.won, x.won + x.lost)}) · open ${x.open}`,
+        ),
+        '',
+        `Follow buttons, 7 days: 👍 ${p.votes7d.likes} · 👎 ${p.votes7d.skips}` + (votes ? ` (${pctOf(p.votes7d.likes, votes)} in)` : ''),
+        '',
+        'Open picks with result buttons: /open',
+        stamp(),
+      ].join('\n');
+    },
+
+    funnel() {
+      const f = stats.funnel();
+      const step = (label: string, value: number, prev: number) => `${label}: <b>${value}</b>` + (prev ? ` <i>(${pctOf(value, prev)})</i>` : '');
+      return [
+        '🔻 <b>ADMIN · FUNNEL</b>',
+        '<i>Users who reached each step (% of the step before)</i>',
+        '',
+        step('1. Started the bot', f.joined, 0),
+        step('2. Chose a language', f.choseLanguage, f.joined),
+        step('3. Received a pick', f.gotPick, f.choseLanguage),
+        step('4. Saw a win', f.sawWin, f.gotPick),
+        step('5. Got an offer', f.offered, f.sawWin),
+        step('6. Bought', f.bought, f.offered),
+        step('7. Bought again', f.boughtAgain, f.bought),
+        '',
+        `Premium (ever): <b>${f.premium}</b>`,
+        `Invites: ${f.inviters} users brought <b>${f.invited}</b> friends`,
+        '',
+        stamp(),
+      ].join('\n');
+    },
+
+    health() {
+      const h = stats.health();
+      let dbSize = '—';
+      try {
+        // SQLite keeps recent writes in a side file (-wal): count both.
+        let bytes = statSync(runtime.dbPath).size;
+        try {
+          bytes += statSync(`${runtime.dbPath}-wal`).size;
+        } catch {
+          /* no side file */
+        }
+        dbSize = bytes < 1_048_576 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1_048_576).toFixed(1)} MB`;
+      } catch {
+        /* in-memory or missing */
+      }
+      const up = Math.floor((Date.now() - runtime.startedAt) / 60_000);
+      const failed = h.jobs.filter((j) => j.status === 'failed');
+      const pending = h.jobs.filter((j) => j.status === 'pending');
+      return [
+        '🩺 <b>ADMIN · HEALTH</b>',
+        '',
+        `Picks from: <b>${esc(runtime.engine)}</b> · payments: <b>${esc(runtime.payments)}</b>`,
+        `Test buttons: ${runtime.simulation ? '<b>ON</b>' : 'off'} · running for ${up >= 60 ? `${Math.floor(up / 60)} h ${up % 60} min` : `${up} min`}`,
+        '',
+        '<b>Last 24 hours</b>',
+        `Messages sent: <b>${h.sent24h}</b> · failed: <b>${h.sendErrors24h}</b>`,
+        `Events logged: ${h.events24h}`,
+        ...(h.lastError ? [`Last error (${when(h.lastError.at)}): <code>${esc(h.lastError.error)}</code>`] : []),
+        '',
+        '<b>Waiting</b>',
+        `Scheduled jobs: ${pending.length ? pending.map((j) => `${esc(j.kind)} ×${j.n}`).join(', ') : 'none'}`,
+        `Failed jobs: ${failed.length ? `<b>${failed.map((j) => `${esc(j.kind)} ×${j.n}`).join(', ')}</b>` : 'none'}`,
+        `Sale follow-ups pending: ${h.followupsPending} · users mid-sale or waiting on a pick: ${h.waitingUsers}`,
+        '',
+        `Blocked the bot (7 days): ${h.blocked7d}`,
+        `Images cached: ${h.imagesCached} · database: ${dbSize}`,
+        '',
+        stamp(),
+      ].join('\n');
+    },
+
+    controls() {
+      return [
+        '⚙️ <b>ADMIN · CONTROLS</b>',
+        '',
+        `Automatic sales: <b>${repo.flag('sales_paused') ? '⏸ PAUSED' : '▶️ running'}</b>`,
+        `New picks: <b>${repo.flag('publishing_paused') ? '⏸ PAUSED' : '▶️ running'}</b>`,
+        '<i>Results are always sent. /subscription keeps working while sales are paused.</i>',
+        '',
+        '<b>Users</b>',
+        '/users — every account with its numbers',
+        '/user &lt;id or @username&gt; — everything about one account',
+        '/grant &lt;id or @username&gt; &lt;days&gt; — give Premium',
+        '/block &lt;id or @username&gt; — stop sending to a user',
+        '/unblock &lt;id or @username&gt; — bring them back',
+        '',
+        '<b>Messages</b>',
+        '/broadcast &lt;text&gt; — message to every active user (asks to confirm)',
+        '',
+        '<b>Other</b>',
+        '/sales — what the sales agent has learned',
+        '/testimonials — approve shared comments',
+        '/open — open picks with result buttons',
+      ].join('\n');
+    },
+  };
+
+  return (section: Section) => ({ text: render[section](), kb: menu(section) });
+}
+
+export function registerAdminPanel(bot: Bot, deps: AdminDeps): void {
+  const { repo, publisher, sender } = deps;
+  const show = adminViews(deps);
+
+  bot.command('admin', async (ctx) => {
+    if (!isOwner(ctx.from?.id)) return;
+    const { text, kb } = show('overview');
+    await ctx.reply(text, { parse_mode: 'HTML', reply_markup: kb, link_preview_options: { is_disabled: true } });
+  });
+
+  bot.callbackQuery(/^adm:toggle:(sales_paused|publishing_paused)$/, async (ctx) => {
+    if (!isOwner(ctx.from.id)) return ctx.answerCallbackQuery('Admins only');
+    const key = ctx.match[1] as 'sales_paused' | 'publishing_paused';
+    const on = !repo.flag(key);
+    repo.setMeta(key, on ? '1' : '0');
+    repo.logEvent(repo.getSubscriber(String(ctx.chat!.id))?.id ?? null, 'admin.toggle', { key, on });
+    await ctx.answerCallbackQuery(on ? 'Paused' : 'Running again');
+    const { text, kb } = show('controls');
+    await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: kb }).catch(() => {});
+  });
+
+  bot.callbackQuery(/^adm:(overview|premium|sales|picks|funnel|health|controls)$/, async (ctx) => {
+    if (!isOwner(ctx.from.id)) return ctx.answerCallbackQuery('Admins only');
+    await ctx.answerCallbackQuery();
+    const { text, kb } = show(ctx.match[1] as Section);
+    // "message is not modified" when nothing changed: ignore.
+    await ctx.editMessageText(text, { parse_mode: 'HTML', reply_markup: kb, link_preview_options: { is_disabled: true } }).catch(() => {});
+  });
+
+  // --- Actions ------------------------------------------------------------------------
+
+  const find = (q: string | undefined): Subscriber | undefined => (q ? repo.findSubscriber(q) : undefined);
+  const audit = (ctx: { chat?: { id: number } }, action: string, data: object) =>
+    repo.logEvent(ctx.chat ? (repo.getSubscriber(String(ctx.chat.id))?.id ?? null) : null, `admin.${action}`, data);
+
+  bot.command('grant', async (ctx) => {
+    if (!isOwner(ctx.from?.id)) return;
+    const [q, daysRaw] = ctx.match.trim().split(/\s+/);
+    const days = Number(daysRaw);
+    const user = find(q);
+    if (!user || !Number.isInteger(days) || days < 1 || days > 365) return ctx.reply('Usage: /grant <id or @username> <days 1–365>');
+    if (!user.language || user.status !== 'active') return ctx.reply('That user is not active (no language chosen, or blocked).');
+    await deps.sales().grantPremium(user, days);
+    audit(ctx, 'grant', { userId: user.id, days });
+    const until = repo.activeSubscription(user.id)!.ends_at;
+    await ctx.reply(`💎 Premium given to ${who(user)} for ${days} day(s). Active until ${when(until)} UTC.`, { parse_mode: 'HTML' });
+  });
+
+  bot.command('block', async (ctx) => {
+    if (!isOwner(ctx.from?.id)) return;
+    const user = find(ctx.match.trim());
+    if (!user) return ctx.reply('Usage: /block <id or @username>');
+    repo.setBlocked(user.id);
+    audit(ctx, 'block', { userId: user.id });
+    await ctx.reply(`⛔ ${who(user)} will not receive anything more. Undo with /unblock ${user.id}`, { parse_mode: 'HTML' });
+  });
+
+  bot.command('unblock', async (ctx) => {
+    if (!isOwner(ctx.from?.id)) return;
+    const user = find(ctx.match.trim());
+    if (!user) return ctx.reply('Usage: /unblock <id or @username>');
+    repo.setUnblocked(user.id);
+    audit(ctx, 'unblock', { userId: user.id });
+    await ctx.reply(`✅ ${who(user)} is active again.`, { parse_mode: 'HTML' });
+  });
+
+  // Broadcast: preview first, sent only after the admin confirms. One pending text per admin.
+  const pendingBroadcast = new Map<number, string>();
+
+  bot.command('broadcast', async (ctx) => {
+    if (!isOwner(ctx.from?.id)) return;
+    const text = ctx.match.trim();
+    if (!text) return ctx.reply('Usage: /broadcast <text>  (HTML allowed: <b>bold</b>, <i>italic</i>, links)');
+    pendingBroadcast.set(ctx.from!.id, text);
+    const count = repo.activeSubscribers().length;
+    try {
+      await ctx.reply(`📣 <b>Preview</b> · will go to <b>${count}</b> active user(s):\n\n${text}`, {
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true },
+        reply_markup: new InlineKeyboard().text(`✅ Send to ${count}`, 'adm:bc:send').text('Cancel', 'adm:bc:cancel'),
+      });
+    } catch {
+      pendingBroadcast.delete(ctx.from!.id);
+      await ctx.reply('That text has broken HTML (an unclosed tag?). Fix it and try again.');
+    }
+  });
+
+  bot.callbackQuery(/^adm:bc:(send|cancel)$/, async (ctx) => {
+    if (!isOwner(ctx.from.id)) return ctx.answerCallbackQuery('Admins only');
+    const text = pendingBroadcast.get(ctx.from.id);
+    pendingBroadcast.delete(ctx.from.id);
+    await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+    if (ctx.match[1] === 'cancel' || !text) return ctx.answerCallbackQuery(text ? 'Cancelled' : 'Nothing to send');
+    await ctx.answerCallbackQuery('Sending…');
+    const users = repo.activeSubscribers();
+    let sent = 0;
+    for (const u of users) {
+      if (await publisher.deliver(u, null, 'text', () => sender.sendText(u, text), { what: 'broadcast' })) sent++;
+    }
+    audit(ctx, 'broadcast', { sent, failed: users.length - sent, length: text.length });
+    await ctx.reply(`📣 Sent to ${sent} of ${users.length} user(s).` + (sent < users.length ? ` ${users.length - sent} failed (see Health).` : ''));
+  });
+}

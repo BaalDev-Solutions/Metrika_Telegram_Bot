@@ -12,6 +12,8 @@ import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
 import { MockEngine } from '../engine/mockEngine.js';
 import { isAdmin } from '../config.js';
 import type { Sales } from '../core/sales.js';
+import type { AdminStats } from '../core/adminStats.js';
+import { registerAdminPanel, type AdminDeps } from './admin.js';
 import { buildProfile } from '../core/profile.js';
 import { fmtUnits } from '../core/units.js';
 import { comboCardPng, premiumCardPng, productCardPng } from '../images/productCard.js';
@@ -34,6 +36,8 @@ import {
 
 interface Deps {
   token: string;
+  stats: AdminStats;
+  runtime: AdminDeps['runtime'];
   simulation: boolean;
   repo: Repo;
   publisher: Publisher;
@@ -42,7 +46,7 @@ interface Deps {
 }
 
 /** Telegram module: transport (Sender) + user commands + admin test commands. */
-export function createTelegramBot({ token, simulation, repo, publisher, engine, metrikaUrl }: Deps) {
+export function createTelegramBot({ token, stats, runtime, simulation, repo, publisher, engine, metrikaUrl }: Deps) {
   const bot = new Bot(token);
 
   // Every user action is logged (commands, button taps, messages) and the profile kept fresh.
@@ -77,7 +81,8 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
     if (status === 'kicked') {
       repo.setBlocked(sub.id);
       repo.logEvent(sub.id, 'user.blocked', {});
-    } else if (status === 'member') {
+    } else if (status === 'member' && sub.status === 'blocked') {
+      repo.setUnblocked(sub.id);
       repo.logEvent(sub.id, 'user.unblocked', {});
     }
   });
@@ -184,6 +189,9 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
       return msg.message_id;
     },
   };
+
+  // Admin panel (/admin). Registered before the catch-all text handler.
+  registerAdminPanel(bot, { repo, stats, publisher, sender, sales: () => sales, runtime });
 
   // --- Sales: offer buttons ----------------------------------------------------
 
@@ -376,6 +384,7 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
         '/offer – warm-up + STAKE 10 offer now',
         '/testimonials – approve shared comments',
         '/sales – what the sales agent has learned',
+        '/admin – dashboard and controls (owners only)',
         '/users – every account with its key numbers',
         '/user &lt;id or @username&gt; – everything about one account',
         '/poll – poll the engine for results',

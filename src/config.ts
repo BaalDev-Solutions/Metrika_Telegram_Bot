@@ -45,6 +45,14 @@ export const config = {
   metrikaUrl: process.env.METRIKA_URL ?? 'https://www.metrika.tips/dashboard/picks-explorer',
 };
 
+/**
+ * Owners of the admin panel (/admin and its controls). Unlike the test commands, this is
+ * never open to everybody: the user id must be listed in ADMIN_IDS.
+ */
+export function isOwner(userId: number | undefined): boolean {
+  return userId !== undefined && config.adminIds.includes(userId);
+}
+
 export function isAdmin(userId: number): boolean {
   return config.adminIds.length === 0 || config.adminIds.includes(userId);
 }

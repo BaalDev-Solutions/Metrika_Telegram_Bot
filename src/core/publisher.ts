@@ -117,6 +117,7 @@ export class Publisher {
    * picked up again by sendOwedPicks().
    */
   async publishLatest(opts: { count?: number } = {}): Promise<PublishReport> {
+    if (this.repo.flag('publishing_paused')) return { batchId: null, skipped: 'publishing is paused', selected: [], deliveries: 0, errors: 0 };
     const batch = await this.engine.getLatestBatch();
     if (!batch) return { batchId: null, skipped: 'no batch available', selected: [], deliveries: 0, errors: 0 };
     if (this.repo.batchPublished(batch.id)) {
@@ -144,6 +145,7 @@ export class Publisher {
   async sendOwedPicks(): Promise<{ deliveries: number; errors: number }> {
     let deliveries = 0;
     let errors = 0;
+    if (this.repo.flag('publishing_paused')) return { deliveries, errors }; // admin switch; results are still sent
     for (const { publication, subscriber } of this.repo.owedPicks(this.settings.premiumDailyCap ?? 10)) {
       const pick = JSON.parse(publication.snapshot) as Pick;
       const deadline = Date.parse(pick.expiresAt ?? pick.kickoffAt);

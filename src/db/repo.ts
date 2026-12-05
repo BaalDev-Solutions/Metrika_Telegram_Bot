@@ -465,6 +465,22 @@ export class Repo {
     this.db.prepare(`DELETE FROM media_cache WHERE key = ?`).run(key);
   }
 
+  setMeta(key: string, value: string): void {
+    this.db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`).run(key, value);
+  }
+
+  /** Admin switch stored in meta ('1' = on). */
+  flag(key: 'sales_paused' | 'publishing_paused'): boolean {
+    return this.getMeta(key) === '1';
+  }
+
+  /** Brings a blocked user back (admin action or the user unblocked the bot). */
+  setUnblocked(id: number): void {
+    this.db
+      .prepare(`UPDATE subscribers SET status = 'active', state = CASE WHEN language IS NULL THEN 'new' ELSE 'free' END, blocked_at = NULL WHERE id = ?`)
+      .run(id);
+  }
+
   getMeta(key: string): string | undefined {
     return (this.db.prepare(`SELECT value FROM meta WHERE key = ?`).get(key) as { value: string } | undefined)?.value;
   }

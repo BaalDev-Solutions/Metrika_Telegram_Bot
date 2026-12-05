@@ -3,6 +3,7 @@ import { openDb } from './db/index.js';
 import { Repo } from './db/repo.js';
 import { MockEngine, createEngine } from './engine/index.js';
 import { Sales } from './core/sales.js';
+import { AdminStats } from './core/adminStats.js';
 import { getProduct } from './core/products.js';
 import { KunfupayPayments, SimulatedPayments } from './payments/index.js';
 import { KunfupayClient } from './payments/kunfupay.js';
@@ -18,7 +19,8 @@ if (!config.telegramToken) {
   process.exit(1);
 }
 
-const repo = new Repo(openDb(config.dbPath));
+const db = openDb(config.dbPath);
+const repo = new Repo(db);
 // Everything logged while test buttons or simulated payments are on is flagged as test data.
 repo.testMode = config.simulation || config.payments === 'simulated';
 const engine = createEngine();
@@ -42,6 +44,8 @@ const publisher = new Publisher(repo, engine, placeholder, {
 
 const { bot, sender, setSales } = createTelegramBot({
   token: config.telegramToken,
+  stats: new AdminStats(db),
+  runtime: { engine: engine.name, payments: config.payments, simulation: config.simulation, dbPath: config.dbPath, startedAt: Date.now() },
   simulation: config.simulation,
   repo,
   publisher,
@@ -112,6 +116,7 @@ await bot.api.setMyCommands([
   ...(config.simulation ? [{ command: 'sim', description: 'Simulation: next pick' }] : []),
   { command: 'help', description: 'All commands' },
 ]);
+if (config.adminIds.length === 0) console.warn('ADMIN_IDS is empty: /admin is disabled and the test commands are open to everybody.');
 
 // Metrika webhooks (batch.published, pick.resolved) when a signing secret is set.
 if (config.engine === 'metrika' && config.metrikaWebhookSecret) {

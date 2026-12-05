@@ -226,6 +226,7 @@ export class Sales implements ResolutionListener {
       }
       // Free pick: when the user's own run is long enough and no offer is open, warm up and sell.
       if (this.isPremium(sub)) continue; // subscribers already get everything, STAKE 10 included
+      if (this.repo.flag('sales_paused')) continue; // admin switch
       if (status !== 'won' || ['warming', 'recovery'].includes(sub.state) || this.repo.hasOpenOffer(sub.id)) continue;
       const run = this.publisher.userStats(sub.id).run;
       if (run < this.settings.triggerRun) continue;
@@ -267,8 +268,13 @@ export class Sales implements ResolutionListener {
     });
   }
 
+  /** Admin: give Premium for some days without a payment (courtesy, test, compensation). */
+  async grantPremium(sub: Subscriber, days: number): Promise<void> {
+    await this.activateSubscription(sub, { id: 'premium-grant', label: `${days} days`, days, price: 0, currency: 'EUR' }, 'admin');
+  }
+
   /** Payment confirmed for a plan: start (or extend) Premium and deliver what it includes. */
-  async activateSubscription(sub: Subscriber, plan: Plan): Promise<void> {
+  async activateSubscription(sub: Subscriber, plan: Omit<Plan, 'id'> & { id: string }, provider = this.payments.name): Promise<void> {
     const wasPremium = this.isPremium(sub);
     const s = this.repo.addSubscription({
       subscriberId: sub.id,
@@ -276,7 +282,7 @@ export class Sales implements ResolutionListener {
       days: plan.days,
       amount: plan.price,
       currency: plan.currency,
-      provider: this.payments.name,
+      provider,
     });
     // Leave any pay-per-pick sale in progress: the subscriber now has it all.
     this.repo.cancelJobs(sub.id, 'warmup:');
@@ -407,6 +413,10 @@ export class Sales implements ResolutionListener {
 
   async makeOffer(sub: Subscriber, reason: Offer['reason'], run: number): Promise<void> {
     if (this.isPremium(sub)) return; // no pay-per-pick sales while Premium is active
+    if (this.repo.flag('sales_paused')) {
+      if (sub.state === 'warming') this.repo.setState(sub.id, 'free');
+      return; // admin switch: no automatic offers
+    }
     const choice = await this.chooseProduct(sub);
     if (!choice) {
       // Nothing to sell right now (no pick fits any product): no offer rather than a promise we can't keep.

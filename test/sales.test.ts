@@ -400,3 +400,60 @@ test('premium: plans, activation, extra picks with daily cap, daily STAKE 10, en
   const p = (await import('../src/core/profile.js')).buildProfile(repo, repo.getSubscriberById(sub.id)!);
   assert.deepEqual([p.premium.plans, p.premium.days], [2, 37]);
 });
+
+test('admin: stats split real and test money; pause switches; grant Premium', async () => {
+  const { AdminStats } = await import('../src/core/adminStats.js');
+  const { openDb: open } = await import('../src/db/index.js');
+  const { Repo: R } = await import('../src/db/repo.js');
+  // Own database so the stats object can read it.
+  const db = open(':memory:');
+  const repo = new R(db);
+  const stats = new AdminStats(db);
+  const a = repo.upsertSubscriber('1', 'ana');
+  const b = repo.upsertSubscriber('2', 'bob');
+  repo.setLanguage(a.id, 'en');
+  repo.setLanguage(b.id, 'en');
+  repo.upsertSubscriber('3', null); // never chose a language
+  const offer = repo.createOffer({ product_id: 'stake10', price: 4.99, currency: 'EUR', cap: 100, deadline: new Date(Date.now() + 3600_000).toISOString(), reason: 'streak' });
+  repo.insertPurchase({ offerId: offer.id, subscriberId: a.id, provider: 'kunfupay', paymentRef: 'x', amount: 4.99, currency: 'EUR' });
+  repo.insertPurchase({ offerId: offer.id, subscriberId: b.id, provider: 'simulated', paymentRef: 'y', amount: 9.99, currency: 'EUR' });
+  repo.addSubscription({ subscriberId: a.id, planId: 'premium-week', days: 7, amount: 19.99, currency: 'EUR', provider: 'kunfupay' });
+  repo.setBlocked(b.id);
+
+  const o = stats.overview();
+  assert.deepEqual([o.users.total, o.users.active, o.users.noLanguage, o.users.blocked], [3, 1, 1, 1]);
+  assert.deepEqual(o.revenue.all, { real: 4.99, test: 9.99 });
+  assert.deepEqual([o.payers.real, o.payers.test], [1, 1]);
+  assert.deepEqual([o.premium.active, o.premium.expiring3d], [1, 0]);
+  assert.equal(stats.premium().active[0]!.username, 'ana');
+  assert.equal(stats.sales().byProduct[0]!.purchases, 2);
+  const f = stats.funnel();
+  assert.deepEqual([f.joined, f.choseLanguage, f.bought, f.premium], [3, 2, 2, 1]);
+  assert.equal(stats.health().sendErrors24h, 0);
+
+  // Switches.
+  assert.equal(repo.flag('sales_paused'), false);
+  repo.setMeta('sales_paused', '1');
+  assert.equal(repo.flag('sales_paused'), true);
+  repo.setUnblocked(b.id);
+  assert.equal(repo.getSubscriberById(b.id)!.status, 'active');
+});
+
+test('admin: paused sales send no offers; paused picks send no picks; grant gives Premium for free', async () => {
+  const { engine, publisher, repo, sales, sub, log } = setup();
+  repo.setMeta('sales_paused', '1');
+  await sales.makeOffer(sub, 'streak', 5);
+  assert.ok(!log.some((l) => l.startsWith('offer')), 'no offer while paused');
+  repo.setMeta('sales_paused', '0');
+
+  repo.setMeta('publishing_paused', '1');
+  engine.generateBatch(10);
+  assert.equal((await publisher.publishLatest()).skipped, 'publishing is paused');
+  repo.setMeta('publishing_paused', '0');
+  assert.ok((await publisher.publishLatest()).selected.length > 0);
+
+  await sales.grantPremium(sub, 3);
+  const s = repo.activeSubscription(sub.id)!;
+  assert.deepEqual([s.provider, s.amount, s.plan_id], ['admin', 0, 'premium-grant']);
+  assert.equal(repo.purchasesBy(sub.id), 0, 'a grant is not a purchase');
+});
