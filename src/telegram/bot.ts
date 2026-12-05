@@ -11,6 +11,7 @@ import { MockEngine } from '../engine/mockEngine.js';
 import { isAdmin } from '../config.js';
 import type { Sales } from '../core/sales.js';
 import { comboCardPng, productCardPng } from '../images/productCard.js';
+import { inviteCardPng } from '../images/inviteCard.js';
 import { PRODUCTS } from '../core/products.js';
 import {
   LANGUAGES,
@@ -216,21 +217,20 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
     const sub = repo.upsertSubscriber(String(ctx.chat.id), ctx.from?.username ?? null);
     const per = 5;
     const joined = repo.qualifiedReferrals(sub.id);
-    await ctx.reply(
-      [
-        '🎁 <b>INVITE YOUR FRIENDS</b>',
-        '',
-        `Every <b>${per} friends</b> who join with your link = <b>1 free STAKE 10</b>.`,
-        `👥 Joined so far: <b>${joined}</b> · next gift at <b>${(Math.floor(joined / per) + 1) * per}</b>`,
-        '',
-        `🔗 ${inviteLink(sub)}`,
-      ].join('\n'),
-      {
-        parse_mode: 'HTML',
-        link_preview_options: { is_disabled: true },
-        reply_markup: new InlineKeyboard().url('📣 Share my link', shareUrl(sub, '🔥 Free winning picks from METRIKA. Join here:')),
-      },
-    );
+    const caption = [
+      '🎁 <b>INVITE YOUR FRIENDS</b>',
+      '',
+      `Every <b>${per} friends</b> who join with your link = <b>1 free STAKE 10</b>.`,
+      `👥 Joined: <b>${joined}</b> · next gift at <b>${(Math.floor(joined / per) + 1) * per}</b>`,
+      '',
+      `🔗 ${inviteLink(sub)}`,
+    ].join('\n');
+    const image = inviteCardPng({ perGift: per, joined, gifts: repo.referralGifts(sub.id) });
+    await ctx.replyWithPhoto(new InputFile(image, 'invite.png'), {
+      caption,
+      parse_mode: 'HTML',
+      reply_markup: new InlineKeyboard().url('📣 Share my link', shareUrl(sub, '🔥 Free winning picks from METRIKA. Join here:')),
+    });
   });
 
   bot.callbackQuery(/^guar:(\d+):(yes|no)$/, async (ctx) => {
