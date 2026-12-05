@@ -38,6 +38,7 @@ function setup() {
     sendSummary: async () => (log.push('summary'), ++id),
     sendOffer: async (_s, offer, _p, ctx) => (log.push(`offer ${offer.reason} taken=${ctx.taken} price=${ctx.price} head=${ctx.headline}`), ++id),
     sendImage: async () => 0,
+    sendPlans: async (sub: any, view: any) => (log.push(`plans ${view.reason} active=${!!view.activeUntil}`), ++id),
     sendText: async () => (log.push('text'), ++id),
   };
   const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 1, minLeadMinutes: 30, summaryMinRun: 4, summaryWindow: 18 });
@@ -348,4 +349,54 @@ test('profile: events, units, funnel and tags describe each account', async () =
   assert.ok(repo.userEvents(sub.id).every((e) => e.is_test === 1), 'test mode flags every event');
   const result = repo.userEvents(sub.id).find((e) => e.type === 'sent.result' && JSON.parse(e.data).product === 'stake10')!;
   assert.equal(JSON.parse(result.data).units, -10);
+});
+
+test('premium: plans, activation, extra picks with daily cap, daily STAKE 10, end notice', async () => {
+  const { engine, publisher, repo, sales, sub, log } = setup(); // free picks per batch = 1 in this setup
+  const free = repo.upsertSubscriber('2', 'freeuser');
+  repo.setLanguage(free.id, 'en');
+  const count = (who: string) => log.filter((l) => l === `pick free`).length; void count;
+
+  // A batch: the top pick goes to everybody, the rest are Premium extras.
+  const batch = engine.generateBatch(12);
+  const eligible = batch.picks.filter((p) => p.odds >= 1.4).length;
+  await publisher.publishLatest();
+  assert.equal(repo.picksToday(sub.id), 1);
+  assert.equal(repo.picksToday(free.id), 1);
+
+  // Plans menu, then buy 7 days (simulated).
+  await sales.showPlans(sub);
+  assert.ok(log.includes('plans menu active=false'));
+  const week = repo.activeOffer('premium-week', 'subscription')!;
+  assert.equal(await sales.confirmPurchase(sub, week.id, 'ref'), 'Payment confirmed ✅');
+  const active = repo.activeSubscription(sub.id)!;
+  assert.equal(Math.round((Date.parse(active.ends_at) - Date.now()) / 86_400_000), 7);
+  assert.ok(sales.isPremium(repo.getSubscriberById(sub.id)!));
+
+  // On activation the subscriber gets the open Premium extras (up to 10 a day); the free user does not.
+  assert.equal(repo.picksToday(sub.id), Math.min(eligible, 10));
+  assert.equal(repo.picksToday(free.id), 1);
+
+  // Daily STAKE 10: delivered once today, next one scheduled for tomorrow.
+  await sales.processJobs(new Date(Date.now() + 1000));
+  await sales.processJobs(new Date(Date.now() + 2000));
+  assert.equal(log.filter((l) => l === 'pick daily10').length, 1);
+  assert.ok(repo.deliveredToday(sub.id, 'daily10'));
+  assert.equal(repo.pendingJobs(sub.id, 'daily10'), 1);
+
+  // Extending: 30 more days start when the current plan ends.
+  await sales.showPlans(repo.getSubscriberById(sub.id)!);
+  assert.ok(log.includes('plans menu active=true'));
+  await sales.confirmPurchase(sub, repo.activeOffer('premium-month', 'subscription')!.id, 'ref2');
+  assert.equal(Math.round((Date.parse(repo.activeSubscription(sub.id)!.ends_at) - Date.now()) / 86_400_000), 37);
+
+  // No pay-per-pick sales while Premium; a free win run does not start a warm-up.
+  await sales.makeOffer(repo.getSubscriberById(sub.id)!, 'streak', 5);
+  assert.ok(!log.some((l) => l.startsWith('offer streak')));
+
+  // When the plan ends: notice with the plans, daily STAKE 10 stops.
+  await sales.processJobs(new Date(Date.now() + 38 * 86_400_000));
+  assert.ok(log.includes('plans ended active=false'));
+  const p = (await import('../src/core/profile.js')).buildProfile(repo, repo.getSubscriberById(sub.id)!);
+  assert.deepEqual([p.premium.plans, p.premium.days], [2, 37]);
 });

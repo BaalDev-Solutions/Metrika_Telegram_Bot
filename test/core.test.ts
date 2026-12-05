@@ -56,6 +56,7 @@ test('publisher: publish once, reply to each pick post, summary after run of 4',
     sendSummary: async (sub, _w, stats) => (log.push(`summary ${sub.external_id} ${stats.wins}/${stats.total}`), ++id),
     sendOffer: async (sub) => (log.push(`offer ${sub.external_id}`), ++id),
     sendImage: async () => 0,
+    sendPlans: async (sub: any, view: any) => (log.push(`plans ${view.reason} active=${!!view.activeUntil}`), ++id),
     sendText: async (sub) => (log.push(`text ${sub.external_id}`), ++id),
   };
   const publisher = new Publisher(repo, engine, sender, {

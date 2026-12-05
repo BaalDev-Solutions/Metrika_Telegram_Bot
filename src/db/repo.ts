@@ -53,6 +53,18 @@ export interface Followup {
   status: 'pending' | 'sent' | 'cancelled';
 }
 
+export interface Subscription {
+  id: number;
+  subscriber_id: number;
+  plan_id: string;
+  starts_at: string;
+  ends_at: string;
+  amount: number;
+  currency: string;
+  provider: string;
+  created_at: string;
+}
+
 export interface Job {
   id: number;
   kind: string;
@@ -85,7 +97,8 @@ export interface Publication {
   published_at: string;
   resolved_at: string | null;
   product: string;
-  audience: 'all' | 'direct';
+  /** all = every subscriber · premium = Premium subscribers only · direct = chosen users. */
+  audience: 'all' | 'premium' | 'direct';
 }
 
 export interface Offer {
@@ -95,7 +108,7 @@ export interface Offer {
   currency: string;
   cap: number;
   deadline: string;
-  reason: 'streak' | 'after_win';
+  reason: 'streak' | 'after_win' | 'subscription';
   created_at: string;
 }
 
@@ -266,7 +279,7 @@ export class Repo {
       .run(batchId, source, generatedAt);
   }
 
-  insertPublication(pick: Pick, batchId: string, product = 'free', audience: 'all' | 'direct' = 'direct'): number {
+  insertPublication(pick: Pick, batchId: string, product = 'free', audience: Publication['audience'] = 'direct'): number {
     const res = this.db
       .prepare(`INSERT INTO publications (pick_id, batch_id, destination, snapshot, product, audience) VALUES (?, ?, ?, ?, ?, ?)`)
       .run(pick.id, batchId, DEST, JSON.stringify(pick), product, audience);
@@ -459,24 +472,86 @@ export class Repo {
   // Resumable sends ------------------------------------------------------------------
 
   /**
-   * Broadcast picks still owed: open 'all' publications × active subscribers who were
-   * already subscribed when it was published and have no successful pick delivery
-   * (and fewer than 3 failed attempts).
+   * Broadcast picks still owed to a subscriber (no successful delivery, fewer than 3 failed
+   * attempts, published in the last day and still open):
+   *   - 'all' picks → every active subscriber who was subscribed when it was published
+   *   - 'all' and 'premium' picks → Premium subscribers, up to `premiumDailyCap` picks a day
    */
-  owedPicks(): Array<{ publication: Publication; subscriber: Subscriber }> {
+  owedPicks(premiumDailyCap = 10, now = new Date()): Array<{ publication: Publication; subscriber: Subscriber }> {
     const rows = this.db
       .prepare(
-        `SELECT p.id AS pid, s.id AS sid FROM publications p JOIN subscribers s
-           ON s.channel = p.destination AND s.status = 'active' AND s.language IS NOT NULL AND s.created_at <= p.published_at
-         WHERE p.audience = 'all' AND p.status = 'open' AND p.published_at > datetime('now', '-1 day')
+        `SELECT p.id AS pid, s.id AS sid,
+                (p.audience = 'all' AND s.created_at <= p.published_at) AS basic
+         FROM publications p JOIN subscribers s
+           ON s.channel = p.destination AND s.status = 'active' AND s.language IS NOT NULL
+         WHERE p.audience IN ('all', 'premium') AND p.status = 'open' AND p.published_at > datetime('now', '-1 day')
+           AND ((p.audience = 'all' AND s.created_at <= p.published_at)
+                OR EXISTS (SELECT 1 FROM subscriptions u WHERE u.subscriber_id = s.id AND u.ends_at > ?))
            AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.publication_id = p.id AND d.subscriber_id = s.id
                            AND d.kind = 'pick' AND d.message_id IS NOT NULL)
            AND (SELECT COUNT(*) FROM deliveries d WHERE d.publication_id = p.id AND d.subscriber_id = s.id
                 AND d.kind = 'pick' AND d.message_id IS NULL) < 3
          ORDER BY p.id, s.id`,
       )
-      .all() as Array<{ pid: number; sid: number }>;
-    return rows.map((r) => ({ publication: this.getPublication(r.pid)!, subscriber: this.getSubscriberById(r.sid)! }));
+      .all(now.toISOString()) as Array<{ pid: number; sid: number; basic: number }>;
+    // Premium extras count against the subscriber's daily cap.
+    const sentToday = new Map<number, number>();
+    const out: Array<{ publication: Publication; subscriber: Subscriber }> = [];
+    for (const r of rows) {
+      if (!r.basic) {
+        const n = sentToday.get(r.sid) ?? this.picksToday(r.sid);
+        if (n >= premiumDailyCap) continue;
+        sentToday.set(r.sid, n + 1);
+      }
+      out.push({ publication: this.getPublication(r.pid)!, subscriber: this.getSubscriberById(r.sid)! });
+    }
+    return out;
+  }
+
+  /** Regular picks (not paid products) delivered to a subscriber today (UTC). */
+  picksToday(subscriberId: number): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM deliveries d JOIN publications p ON p.id = d.publication_id
+         WHERE d.subscriber_id = ? AND d.kind = 'pick' AND d.message_id IS NOT NULL AND p.product = 'free'
+           AND d.sent_at >= date('now')`,
+      )
+      .get(subscriberId) as { n: number };
+    return row.n;
+  }
+
+  // Subscriptions ---------------------------------------------------------------------
+
+  /** The subscription that is active now, if any (the one ending last). */
+  activeSubscription(subscriberId: number, now = new Date()): Subscription | undefined {
+    return this.db
+      .prepare(`SELECT * FROM subscriptions WHERE subscriber_id = ? AND ends_at > ? ORDER BY ends_at DESC LIMIT 1`)
+      .get(subscriberId, now.toISOString()) as Subscription | undefined;
+  }
+
+  /** Starts a plan, or extends the current one: the new period begins when the active one ends. */
+  addSubscription(s: { subscriberId: number; planId: string; days: number; amount: number; currency: string; provider: string }, now = new Date()): Subscription {
+    const current = this.activeSubscription(s.subscriberId, now);
+    const start = current ? new Date(current.ends_at) : now;
+    const end = new Date(start.getTime() + s.days * 86_400_000);
+    this.db
+      .prepare(`INSERT INTO subscriptions (subscriber_id, plan_id, starts_at, ends_at, amount, currency, provider) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .run(s.subscriberId, s.planId, start.toISOString(), end.toISOString(), s.amount, s.currency, s.provider);
+    return this.activeSubscription(s.subscriberId, now)!;
+  }
+
+  userSubscriptions(subscriberId: number): Subscription[] {
+    return this.db.prepare(`SELECT * FROM subscriptions WHERE subscriber_id = ? ORDER BY id`).all(subscriberId) as unknown as Subscription[];
+  }
+
+  /** A pick of this product was delivered to the user today (UTC). */
+  deliveredToday(subscriberId: number, product: string): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM deliveries d JOIN publications p ON p.id = d.publication_id
+         WHERE d.subscriber_id = ? AND d.kind = 'pick' AND d.message_id IS NOT NULL AND p.product = ? AND d.sent_at >= date('now')`,
+      )
+      .get(subscriberId, product);
   }
 
   /**

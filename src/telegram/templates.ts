@@ -2,7 +2,8 @@ import { InlineKeyboard } from 'grammy';
 import type { Pick, Resolution } from '../engine/types.js';
 import type { Stats } from '../core/stats.js';
 import type { Publication } from '../db/repo.js';
-import type { OfferContext, SummaryRow } from '../core/publisher.js';
+import type { OfferContext, PlansView, SummaryRow } from '../core/publisher.js';
+import { PREMIUM, perDay } from '../core/plans.js';
 import { discountPct, formatPrice, type Product } from '../core/products.js';
 import { comboUnits, fmtUnits } from '../core/units.js';
 import type { UserProfile } from '../core/profile.js';
@@ -211,7 +212,31 @@ export function statsMessage(stats: Stats, last: Array<{ pick: Pick; status: Pub
     .join('\n');
 }
 
-export const SUBSCRIPTION_TEXT = '💎 The service is free for the moment. Enjoy the picks!';
+/** Premium plans message: what it includes, each plan with its price per day, one pay button per plan. */
+export function plansPost(view: PlansView): { text: string; keyboard: InlineKeyboard } {
+  const head = view.activeUntil
+    ? [`💎 <b>YOU ARE PREMIUM</b>`, `📅 Active until <b>${view.activeUntil.slice(0, 16).replace('T', ' ')} UTC</b>`, '', 'Extend it:']
+    : view.reason === 'ended'
+      ? ['⌛ <b>YOUR PREMIUM HAS ENDED</b>', '', 'Keep the full experience:']
+      : [`💎 <b>${PREMIUM.name}</b>`];
+  const text = [
+    ...head,
+    '',
+    `✅ <b>5–10 picks</b> every day`,
+    '✅ <b>1 STAKE 10</b> every day, included',
+    '',
+    ...view.plans.map(({ plan }) => `▪️ <b>${plan.label}</b> · <b>${formatPrice(plan.price, plan.currency)}</b>` + (plan.days > 1 ? `  <i>(${formatPrice(perDay(plan), plan.currency)}/day)</i>` : '')),
+    '',
+    '🔞 <i>Play responsibly</i>',
+  ].join('\n');
+  const kb = new InlineKeyboard();
+  for (const { checkout } of view.plans) {
+    if (checkout.url) kb.url(checkout.text, checkout.url).row();
+    else kb.text(checkout.text, checkout.data!).row();
+  }
+  // Real payments: one "I've paid" check per plan would clutter; the webhook and polling confirm it.
+  return { text, keyboard: kb };
+}
 
 function truncate(s: string, max: number): string {
   return s.length <= max ? s : `${s.slice(0, max - 1)}…`;
@@ -251,6 +276,7 @@ export function profileMessage(p: UserProfile): string {
     `Spent: <b>${formatPrice(p.spent.total, p.spent.currency)}</b> in ${p.spent.purchases} purchase(s) · ${esc(list(p.spent.byProduct))}`,
     `First / last purchase: ${p.spent.firstAt?.slice(0, 16) ?? '—'} / ${p.spent.lastAt?.slice(0, 16) ?? '—'}`,
     `Guarantees: offered ${p.guarantees.offered}, claimed ${p.guarantees.claimed}`,
+    `Premium: ${p.premium.activeUntil ? `<b>active</b> until ${p.premium.activeUntil.slice(0, 16).replace('T', ' ')} UTC` : 'no'} · plans bought: ${p.premium.plans} · days: ${p.premium.days}`,
     '',
     '<b>Engagement</b>',
     `Invited friends: ${p.referrals.joined} · gifts won: ${p.referrals.gifts} · invited by: ${p.referrals.invitedBy ? `#${p.referrals.invitedBy}` : '—'}`,

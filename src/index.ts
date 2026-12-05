@@ -29,6 +29,7 @@ const placeholder: Sender = {
   sendSummary: async () => 0,
   sendOffer: async () => 0,
   sendImage: async () => 0,
+  sendPlans: async () => 0,
   sendText: async () => 0,
 };
 const publisher = new Publisher(repo, engine, placeholder, {
@@ -105,7 +106,7 @@ setSales(sales);
 await bot.api.setMyCommands([
   { command: 'start', description: 'Choose language and get picks' },
   { command: 'stats', description: 'Latest stats' },
-  { command: 'subscription', description: 'Your plan' },
+  { command: 'subscription', description: 'Premium: 5–10 picks + STAKE 10 daily' },
   { command: 'invite', description: 'Invite friends, earn free picks' },
   { command: 'stop', description: 'Stop receiving picks' },
   ...(config.simulation ? [{ command: 'sim', description: 'Simulation: next pick' }] : []),

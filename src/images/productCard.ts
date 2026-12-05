@@ -65,3 +65,18 @@ export function comboCardPng(product: Product, combo: { odds: number; legs?: unk
   });
   return renderPng(svg);
 }
+
+/** Premium plans card: what it includes and the three prices. */
+export function premiumCardPng(name: string, tagline: string, plans: Array<{ label: string; price: string; best?: boolean }>): Buffer {
+  const cx = CANVAS.width / 2;
+  const svg = frame({
+    accent: 'gold',
+    tag: 'Subscription',
+    content: `
+  <text x="${cx}" y="300" text-anchor="middle" font-family="${FONT}" font-size="${heroFontSize('PREMIUM')}" font-weight="900" fill="url(#gold)" letter-spacing="4">PREMIUM</text>
+  <text x="${cx}" y="364" text-anchor="middle" font-family="${FONT}" font-size="${TYPE.subtitle}" font-weight="700" fill="${COLORS.ink}">${esc(name.replace(/^PREMIUM\s*/i, ''))}</text>
+  <text x="${cx}" y="416" text-anchor="middle" font-family="${FONT}" font-size="${TYPE.subtitle}" font-weight="500" fill="${COLORS.inkMuted}">${esc(tagline)}</text>
+  ${chips(plans.map((p) => ({ text: `${p.label} ${p.price}`, width: 300, primary: p.best })), 480)}`,
+  });
+  return renderPng(svg);
+}

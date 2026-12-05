@@ -1,6 +1,7 @@
 import type { Offer, Repo, Publication, Subscriber } from '../db/repo.js';
 import type { CheckoutButton } from '../payments/index.js';
 import type { Product } from './products.js';
+import type { Plan } from './plans.js';
 import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
 import { selectPicks } from './selection.js';
 import { computeStats, type Stats } from './stats.js';
@@ -39,7 +40,17 @@ export interface Sender {
   /** An image (PNG) with an HTML caption. */
   /** `cacheKey`: same key = same image, so it is uploaded to Telegram only once. */
   sendImage(sub: Subscriber, png: Buffer, caption: string, cacheKey?: string): Promise<number>;
+  /** The Premium plans (or the current subscription) with a pay button per plan. */
+  sendPlans(sub: Subscriber, view: PlansView): Promise<number>;
   sendText(sub: Subscriber, html: string, buttons?: Array<{ text: string; data?: string; url?: string }>): Promise<number>;
+}
+
+export interface PlansView {
+  /** Why it is shown: asked by the user, the plan ended, or after activation. */
+  reason: 'menu' | 'ended';
+  /** Active subscription end (ISO), if any. */
+  activeUntil?: string;
+  plans: Array<{ plan: Plan; offerId: number; checkout: CheckoutButton }>;
 }
 
 /** Notified after a pick is resolved and its replies are sent (used by Sales). */
@@ -67,6 +78,8 @@ export interface PublisherSettings {
   minLeadMinutes: number;
   summaryMinRun: number;
   summaryWindow: number;
+  /** Most regular picks a Premium subscriber gets per day. */
+  premiumDailyCap?: number;
 }
 
 export interface PublishReport {
@@ -110,14 +123,18 @@ export class Publisher {
       return { batchId: batch.id, skipped: 'batch already published', selected: [], deliveries: 0, errors: 0 };
     }
 
-    const selected = selectPicks(batch.picks, {
+    // Every pick that passes the rules, best first: the top ones go to everybody, the rest
+    // are Premium extras (subscribers get them all, up to their daily cap).
+    const ranked = selectPicks(batch.picks, {
       minOdds: this.settings.minOdds,
-      count: opts.count ?? this.settings.picksPerBatch,
+      count: batch.picks.length,
       minLeadMinutes: this.settings.minLeadMinutes,
     });
-    for (const pick of selected) {
-      if (!this.repo.getPublicationByPick(pick.id)) this.repo.insertPublication(pick, batch.id, 'free', 'all');
-    }
+    const freeCount = opts.count ?? this.settings.picksPerBatch;
+    const selected = ranked.slice(0, freeCount);
+    ranked.forEach((pick, i) => {
+      if (!this.repo.getPublicationByPick(pick.id)) this.repo.insertPublication(pick, batch.id, 'free', i < freeCount ? 'all' : 'premium');
+    });
     this.repo.markBatchPublished(batch.id, this.engine.name, batch.generatedAt);
     const { deliveries, errors } = await this.sendOwedPicks();
     return { batchId: batch.id, selected, deliveries, errors };
@@ -127,7 +144,7 @@ export class Publisher {
   async sendOwedPicks(): Promise<{ deliveries: number; errors: number }> {
     let deliveries = 0;
     let errors = 0;
-    for (const { publication, subscriber } of this.repo.owedPicks()) {
+    for (const { publication, subscriber } of this.repo.owedPicks(this.settings.premiumDailyCap ?? 10)) {
       const pick = JSON.parse(publication.snapshot) as Pick;
       const deadline = Date.parse(pick.expiresAt ?? pick.kickoffAt);
       if (deadline <= Date.now()) continue;

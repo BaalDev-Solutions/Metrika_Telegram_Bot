@@ -14,12 +14,13 @@ import { isAdmin } from '../config.js';
 import type { Sales } from '../core/sales.js';
 import { buildProfile } from '../core/profile.js';
 import { fmtUnits } from '../core/units.js';
-import { comboCardPng, productCardPng } from '../images/productCard.js';
+import { comboCardPng, premiumCardPng, productCardPng } from '../images/productCard.js';
+import { PREMIUM } from '../core/plans.js';
 import { inviteCardPng } from '../images/inviteCard.js';
-import { PRODUCTS } from '../core/products.js';
+import { PRODUCTS, formatPrice } from '../core/products.js';
 import {
   LANGUAGES,
-  SUBSCRIPTION_TEXT,
+  plansPost,
   esc,
   metrikaButton,
   offerPost,
@@ -150,6 +151,13 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
       const key = `offer:${product.id}:${offerCtx.price}:${offerCtx.referencePrice ?? ''}`;
       const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: keyboard };
       return (await media.send(key, () => productCardPng(product, offerCtx.price, offerCtx.referencePrice), photoTo(sub.external_id, extra)))!;
+    },
+    async sendPlans(sub, view) {
+      const { text, keyboard } = plansPost(view);
+      const prices = view.plans.map(({ plan }) => ({ label: plan.label, price: formatPrice(plan.price, plan.currency), best: plan.days === 30 }));
+      const key = `premium:${prices.map((p) => p.label + p.price).join('|')}`;
+      const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: keyboard };
+      return (await media.send(key, () => premiumCardPng(PREMIUM.name, PREMIUM.tagline, prices), photoTo(sub.external_id, extra)))!;
     },
     async sendImage(sub, png, caption, cacheKey) {
       const extra = { caption, parse_mode: 'HTML' as const };
@@ -334,8 +342,10 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
     await ctx.reply(statsMessage(stats, last), { parse_mode: 'HTML', reply_markup: metrikaButton(metrikaUrl) });
   });
 
-  bot.command('subscription', async (ctx) => {
-    await ctx.reply(SUBSCRIPTION_TEXT, { reply_markup: metrikaButton(metrikaUrl) });
+  bot.command(['subscription', 'premium'], async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat.id));
+    if (!sub?.language) return ctx.reply('Send /start first.');
+    await sales.showPlans(sub);
   });
 
   bot.command('stop', async (ctx) => {

@@ -6,7 +6,8 @@ import { chooseArm, probabilityBest } from './policy.js';
 import { PRICING, STAKE10_PRICING, choosePrice, type PriceDecision, type PricingPolicy } from './pricing.js';
 import type { Pick } from '../engine/types.js';
 import type { PaymentProvider } from '../payments/index.js';
-import { pickMeta, type Publisher, type ResolutionListener, type Sender } from './publisher.js';
+import { pickMeta, type PlansView, type Publisher, type ResolutionListener, type Sender } from './publisher.js';
+import { PLANS, PREMIUM, getPlan, type Plan } from './plans.js';
 import { esc } from './text.js';
 import type { StreakCardData } from '../images/streakCard.js';
 import { PAID_PRODUCTS, PRODUCTS, comboCandidates, formatPrice, getProduct, productCandidates, usualPrice, type Product } from './products.js';
@@ -83,7 +84,14 @@ export class Sales implements ResolutionListener {
       }
       try {
         const payload = JSON.parse(job.payload) as Record<string, any>;
-        const finished = job.kind === 'deliver' ? await this.runDeliverJob(sub, payload) : await this.runWarmUpStep(sub, job.kind, payload);
+        const finished =
+          job.kind === 'deliver'
+            ? await this.runDeliverJob(sub, payload)
+            : job.kind === 'daily10'
+              ? await this.runDailyStake10(sub, now)
+              : job.kind === 'premium:end'
+                ? await this.runPremiumEnd(sub, now)
+                : await this.runWarmUpStep(sub, job.kind, payload);
         if (finished) {
           this.repo.setJobStatus(job.id, 'done');
           done++;
@@ -217,11 +225,105 @@ export class Sales implements ResolutionListener {
         continue;
       }
       // Free pick: when the user's own run is long enough and no offer is open, warm up and sell.
+      if (this.isPremium(sub)) continue; // subscribers already get everything, STAKE 10 included
       if (status !== 'won' || ['warming', 'recovery'].includes(sub.state) || this.repo.hasOpenOffer(sub.id)) continue;
       const run = this.publisher.userStats(sub.id).run;
       if (run < this.settings.triggerRun) continue;
       this.startWarmUp(sub, run);
     }
+  }
+
+  // --- Premium subscription ------------------------------------------------------------
+
+  isPremium(sub: Subscriber): boolean {
+    return !!this.repo.activeSubscription(sub.id);
+  }
+
+  /** Shows the plans (or the active subscription and how to extend it), one pay button per plan. */
+  async showPlans(sub: Subscriber, reason: PlansView['reason'] = 'menu', now = new Date()): Promise<void> {
+    const plans: PlansView['plans'] = [];
+    for (const plan of PLANS) {
+      // One open offer per plan; a new one if this user already bought the current one (renewal).
+      let offer = this.repo.activeOffer(plan.id, 'subscription');
+      if (!offer || this.repo.hasPurchased(offer.id, sub.id)) {
+        offer = this.repo.createOffer({
+          product_id: plan.id,
+          price: plan.price,
+          currency: plan.currency,
+          cap: 1_000_000,
+          deadline: new Date(Date.now() + 24 * 3600_000).toISOString(),
+          reason: 'subscription',
+        });
+      }
+      this.repo.insertDecision(sub.id, offer.id, 'plan', plan.id);
+      const checkout = await this.payments.checkoutButton(offer, sub, `${plan.label} – ${formatPrice(plan.price, plan.currency)}`, plan.price);
+      plans.push({ plan, offerId: offer.id, checkout });
+    }
+    const activeUntil = this.repo.activeSubscription(sub.id, now)?.ends_at;
+    await this.publisher.deliver(sub, null, 'offer', () => this.sender.sendPlans(sub, { reason, activeUntil, plans }), {
+      what: 'plans',
+      reason,
+      active: !!activeUntil,
+    });
+  }
+
+  /** Payment confirmed for a plan: start (or extend) Premium and deliver what it includes. */
+  async activateSubscription(sub: Subscriber, plan: Plan): Promise<void> {
+    const wasPremium = this.isPremium(sub);
+    const s = this.repo.addSubscription({
+      subscriberId: sub.id,
+      planId: plan.id,
+      days: plan.days,
+      amount: plan.price,
+      currency: plan.currency,
+      provider: this.payments.name,
+    });
+    // Leave any pay-per-pick sale in progress: the subscriber now has it all.
+    this.repo.cancelJobs(sub.id, 'warmup:');
+    this.repo.setState(sub.id, 'buyer');
+    this.repo.logEvent(sub.id, 'subscription.started', { plan: plan.id, days: plan.days, amount: plan.price, endsAt: s.ends_at, renewal: wasPremium });
+    const until = s.ends_at.slice(0, 16).replace('T', ' ');
+    await this.publisher.deliver(sub, null, 'text', () =>
+      this.sender.sendText(
+        sub,
+        [
+          wasPremium ? '💎 <b>PREMIUM EXTENDED</b>' : '💎 <b>WELCOME TO PREMIUM</b>',
+          '',
+          `✅ Up to <b>${PREMIUM.dailyPickCap} picks</b> every day`,
+          '✅ <b>1 STAKE 10</b> every day, included',
+          `📅 Active until <b>${until} UTC</b>`,
+        ].join('\n'),
+      ),
+    );
+    // The plan-end notice, the daily STAKE 10 (first one now) and today's open picks.
+    this.repo.cancelJobs(sub.id, 'premium:end');
+    this.repo.addJob('premium:end', sub.id, {}, new Date(s.ends_at));
+    if (!wasPremium) {
+      this.repo.cancelJobs(sub.id, 'daily10');
+      this.repo.addJob('daily10', sub.id, {}, new Date());
+      await this.publisher.sendOwedPicks();
+    }
+  }
+
+  /** One STAKE 10 a day while Premium is active. Returns false when no pick fits yet (checked again later). */
+  private async runDailyStake10(sub: Subscriber, now: Date): Promise<boolean> {
+    if (!this.repo.activeSubscription(sub.id, now)) return true; // plan ended: stop
+    if (!this.repo.deliveredToday(sub.id, PRODUCTS.daily10.id)) {
+      if (!(await this.tryDeliver(sub, PRODUCTS.daily10))) return false;
+    }
+    // Next one tomorrow (UTC), as soon as a pick fits.
+    const tomorrow = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 5));
+    this.repo.addJob('daily10', sub.id, {}, tomorrow);
+    return true;
+  }
+
+  /** The plan ended (and was not extended): say so and show the plans again. */
+  private async runPremiumEnd(sub: Subscriber, now: Date): Promise<boolean> {
+    if (this.repo.activeSubscription(sub.id, now)) return true; // extended meanwhile
+    this.repo.cancelJobs(sub.id, 'daily10');
+    this.repo.logEvent(sub.id, 'subscription.ended', {});
+    await this.showPlans(sub, 'ended', now);
+    return true;
   }
 
   // --- Guarantee: after a lost paid product, a free STAKE 10 if the user wants it ---------
@@ -304,6 +406,7 @@ export class Sales implements ResolutionListener {
   }
 
   async makeOffer(sub: Subscriber, reason: Offer['reason'], run: number): Promise<void> {
+    if (this.isPremium(sub)) return; // no pay-per-pick sales while Premium is active
     const choice = await this.chooseProduct(sub);
     if (!choice) {
       // Nothing to sell right now (no pick fits any product): no offer rather than a promise we can't keep.
@@ -386,6 +489,11 @@ export class Sales implements ResolutionListener {
       provider: this.payments.name,
       minutesAfterOffer: Math.round((Date.now() - Date.parse(offer.created_at.replace(' ', 'T') + 'Z')) / 60_000),
     });
+    const plan = getPlan(offer.product_id);
+    if (plan) {
+      await this.activateSubscription(sub, plan);
+      return 'Payment confirmed ✅';
+    }
     const product = getProduct(offer.product_id) ?? PRODUCTS.stake10;
     if (opts.paid) {
       await this.publisher.deliver(sub, null, 'text', () =>

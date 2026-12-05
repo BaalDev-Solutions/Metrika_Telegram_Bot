@@ -23,6 +23,7 @@ export interface UserProfile {
   funnel: { offers: number; bought: number; declined: number; expired: number; conversion: number };
   spent: { total: number; currency: string; purchases: number; byProduct: Record<string, number>; firstAt: string | null; lastAt: string | null };
   guarantees: { offered: number; claimed: number };
+  premium: { activeUntil: string | null; plans: number; days: number };
   referrals: { joined: number; gifts: number; invitedBy: number | null };
   activity: { commands: Record<string, number>; taps: number; messages: number; shares: number; lastMessages: string[] };
   /** Short labels that describe the user at a glance. */
@@ -112,8 +113,11 @@ export function buildProfile(repo: Repo, sub: Subscriber, now = Date.now()): Use
   const lastSeen = sub.last_seen_at;
   const idleDays = lastSeen ? Math.floor((now - Date.parse(lastSeen.replace(' ', 'T') + 'Z')) / 86_400_000) : null;
 
+  const subs = repo.userSubscriptions(sub.id);
   const tags: string[] = [];
   if (sub.status === 'blocked') tags.push('blocked');
+  if (repo.activeSubscription(sub.id)) tags.push('PREMIUM');
+  else if (subs.length) tags.push('ex-Premium');
   if (purchases.length === 0) tags.push(offers.length ? 'offered, never bought' : 'free user');
   else if (purchases.length === 1) tags.push('first-time buyer');
   else tags.push('repeat buyer');
@@ -142,6 +146,11 @@ export function buildProfile(repo: Repo, sub: Subscriber, now = Date.now()): Use
       lastAt: purchases.at(-1)?.created_at ?? null,
     },
     guarantees: repo.userGuarantees(sub.id),
+    premium: {
+      activeUntil: repo.activeSubscription(sub.id)?.ends_at ?? null,
+      plans: subs.length,
+      days: Math.round(subs.reduce((d, x) => d + (Date.parse(x.ends_at) - Date.parse(x.starts_at)) / 86_400_000, 0)),
+    },
     referrals: { joined: repo.qualifiedReferrals(sub.id), gifts: repo.referralGifts(sub.id), invitedBy: sub.referred_by },
     activity: { commands, taps, messages, shares, lastMessages: lastMessages.slice(-3) },
     tags,

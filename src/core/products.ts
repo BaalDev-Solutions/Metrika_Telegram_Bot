@@ -13,12 +13,12 @@ import type { Pick } from '../engine/types.js';
  * single at stake 10 (singleStakeUnits). Losing a paid product offers the guarantee:
  * a free STAKE 10, if the buyer wants it.
  */
-export type ProductId = 'stake10' | 'superodds' | 'megacuota' | 'recovery' | 'gift';
+export type ProductId = 'stake10' | 'superodds' | 'megacuota' | 'recovery' | 'gift' | 'daily10';
 
 export interface Product {
   id: ProductId;
   name: string;
-  type: 'paid' | 'recovery' | 'gift';
+  type: 'paid' | 'recovery' | 'gift' | 'included';
   kind: 'single' | 'combo';
   /** Price ladder, lowest first (see pricing.ts). The top one is the usual price. */
   prices: number[];
@@ -71,6 +71,12 @@ export const PRODUCTS: Record<ProductId, Product> = {
     prices: [0], price: 0, currency: 'EUR',
     minOdds: 1.6, maxOdds: 2.1, confidenceMargin: 5, groups: 2,
     tagline: 'Your guarantee',
+  },
+  daily10: {
+    id: 'daily10', name: 'STAKE 10 · PREMIUM', type: 'included', kind: 'single',
+    prices: [0], price: 0, currency: 'EUR',
+    minOdds: 1.6, maxOdds: 2.1, confidenceMargin: 5, groups: 2,
+    tagline: 'Your daily STAKE 10, included in Premium',
   },
   gift: {
     id: 'gift', name: 'STAKE 10 · GIFT', type: 'gift', kind: 'single',

@@ -177,6 +177,20 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_sub ON events (subscriber_id, type, created_at);
 CREATE INDEX IF NOT EXISTS events_type ON events (type, created_at);
 
+-- Premium subscriptions. Active while ends_at is in the future; a renewal extends ends_at.
+CREATE TABLE IF NOT EXISTS subscriptions (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  subscriber_id INTEGER NOT NULL,
+  plan_id       TEXT NOT NULL,
+  starts_at     TEXT NOT NULL,               -- ISO
+  ends_at       TEXT NOT NULL,               -- ISO
+  amount        REAL NOT NULL,
+  currency      TEXT NOT NULL,
+  provider      TEXT NOT NULL,
+  created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS subscriptions_sub ON subscriptions (subscriber_id, ends_at);
+
 CREATE TABLE IF NOT EXISTS testimonials (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   subscriber_id  INTEGER NOT NULL,
