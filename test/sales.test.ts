@@ -5,6 +5,13 @@ import { Sales } from '../src/core/sales.js';
 import { PRODUCTS } from '../src/core/products.js';
 import { PLAYBOOKS } from '../src/core/playbooks.js';
 import { chooseArm } from '../src/core/policy.js';
+import type { Experiment } from '../src/core/experiments.js';
+
+const TEST_EXPERIMENTS: Experiment[] = [
+  { id: 'followups', description: 'f', mode: 'bandit', goal: 'conversion', variants: [{ id: PLAYBOOKS[0]!.id, description: '', playbook: PLAYBOOKS[0]!.id }] },
+  { id: 'price', description: 'p', mode: 'ab', goal: 'revenue', variants: [{ id: 'p9.99', description: '', price: 9.99 }] },
+  { id: 'offer-copy', description: 'c', mode: 'ab', goal: 'conversion', variants: [{ id: 'best-pick', description: '', headline: 'BEST {run}' }] },
+];
 import { openDb } from '../src/db/index.js';
 import { Repo } from '../src/db/repo.js';
 import { MockEngine } from '../src/engine/mockEngine.js';
@@ -29,14 +36,14 @@ function setup() {
     sendPick: async (_s, pick, product) => { log.push(`pick ${product?.id ?? 'free'}`); sent[product?.id ?? 'free'] = pick; return ++id; },
     sendResult: async (_s, _r, _p, status, _st, product) => (log.push(`result ${product?.id ?? 'free'} ${status}`), ++id),
     sendSummary: async () => (log.push('summary'), ++id),
-    sendOffer: async (_s, offer, _p, ctx) => (log.push(`offer ${offer.reason} taken=${ctx.taken}`), ++id),
+    sendOffer: async (_s, offer, _p, ctx) => (log.push(`offer ${offer.reason} taken=${ctx.taken} price=${ctx.price} head=${ctx.headline}`), ++id),
     sendImage: async () => 0,
     sendText: async () => (log.push('text'), ++id),
   };
   const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 1, minLeadMinutes: 30, summaryMinRun: 4, summaryWindow: 18 });
   publisher.productOf = (pid) => PRODUCTS[pid as keyof typeof PRODUCTS];
   const pool = () => Promise.resolve([mk(1.8, 75), mk(1.9, 74), mk(1.3, 90), mk(2.0, 50)]);
-  const sales = new Sales(repo, publisher, sender, new SimulatedPayments(), pool, { triggerRun: 4, offerCap: 100, offerMinutes: 120, warmupDelayMs: 0, timeUnitMs: 60_000, playbooks: [PLAYBOOKS[0]!] });
+  const sales = new Sales(repo, publisher, sender, new SimulatedPayments(), pool, { triggerRun: 4, offerCap: 100, offerMinutes: 120, warmupDelayMs: 0, timeUnitMs: 60_000, experiments: TEST_EXPERIMENTS });
   publisher.setListener(sales);
   const sub = repo.upsertSubscriber('1', 'u');
   repo.setLanguage(sub.id, 'en');
@@ -50,11 +57,11 @@ test('sales: 4th free win in a row sends the STAKE 10 offer', async () => {
     const [pick] = (await publisher.publishLatest()).selected;
     await publisher.resolve({ pickId: pick!.id, status: 'won' });
     await new Promise((r) => setTimeout(r, 10)); // warm-up runs in the background
-    assert.equal(log.includes('offer streak taken=0'), i === 3, `offer only after win ${i + 1}`);
+    assert.equal(log.includes('offer streak taken=0 price=9.99 head=BEST 4'), i === 3, `offer only after win ${i + 1}`);
   }
   // Warm-up: streak, get ready + scarcity (no approved testimonials yet), then the offer.
   const tail = log.slice(log.indexOf('summary') + 1);
-  assert.deepEqual(tail, ['text', 'text', 'offer streak taken=0']);
+  assert.deepEqual(tail, ['text', 'text', 'offer streak taken=0 price=9.99 head=BEST 4']);
   assert.equal(repo.getSubscriberById(sub.id)!.state, 'offered');
 });
 
@@ -73,7 +80,7 @@ test('sales: buy → STAKE 10 pick; loss → free recovery; win → next offer',
   assert.notEqual(sent.recovery!.id, sent.stake10!.id);
 
   await publisher.resolve({ pickId: sent.recovery!.id, status: 'won' });
-  assert.ok(log.includes('offer after_win taken=0'));
+  assert.ok(log.some((l) => l.startsWith('offer after_win taken=0 price=9.99')), log.join(' | '));
   assert.equal(log.at(-2), 'text', 'asks for a testimonial before the next offer');
   assert.equal(repo.getSubscriberById(sub.id)!.state, 'offered');
 });
@@ -126,9 +133,12 @@ test('learning: decisions record their outcome', async () => {
   await sales.makeOffer(repo.getSubscriberById(other.id)!, 'streak', 4);
   await sales.processFollowups(new Date(Date.now() + 200 * 60_000)); // offer closed
   assert.equal(repo.getDecision(other.id, offer.id, 'followups')?.outcome, 'expired');
-  const report = sales.learningReport()[0]!;
+  const report = sales.learningReport()[0]!.variants[0]!;
   assert.equal(report.bought, 1);
   assert.equal(report.failed, 1);
+  // Price test: the purchase was charged at the tested price.
+  assert.equal(repo.getDecision(sub.id, offer.id, 'price')?.arm, 'p9.99');
+  assert.equal(sales.priceFor(sub, offer), 9.99);
 });
 
 test('policy: the playbook that sells more is chosen more often', () => {
@@ -141,4 +151,15 @@ test('policy: the playbook that sells more is chosen more often', () => {
   for (let i = 0; i < 2000; i++) picks[chooseArm(stats)]!++;
   assert.ok(picks.strong! > picks.weak! * 5, JSON.stringify(picks));
   assert.ok(picks.new! > 0, 'untried playbooks still get explored');
+});
+
+test('policy: revenue goal weighs conversion by price', () => {
+  // Same conversion (50%), so the higher price brings more money and should win.
+  const stats = [
+    { arm: 'cheap', successes: 50, failures: 50 },
+    { arm: 'dear', successes: 50, failures: 50 },
+  ];
+  const picks: Record<string, number> = { cheap: 0, dear: 0 };
+  for (let i = 0; i < 500; i++) picks[chooseArm(stats, Math.random, { cheap: 9.99, dear: 19.99 })]!++;
+  assert.ok(picks.dear! > 450, JSON.stringify(picks));
 });

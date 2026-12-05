@@ -21,6 +21,10 @@ export interface OfferContext {
   /** Real number of purchases of this offer so far. */
   taken: number;
   checkout: CheckoutButton;
+  /** Price shown to this user (price test). */
+  price: number;
+  /** Headline chosen by the offer-copy test; {run} already filled. */
+  headline?: string;
 }
 
 export interface Sender {

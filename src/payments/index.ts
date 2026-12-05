@@ -19,7 +19,8 @@ export interface PaymentProvider {
   readonly name: string;
   /** True when the button only simulates a payment. */
   readonly simulated: boolean;
-  checkoutButton(offer: Offer, sub: Subscriber, label: string): Promise<CheckoutButton>;
+  /** `price` = the price this user was offered (it can differ per user in a price test). */
+  checkoutButton(offer: Offer, sub: Subscriber, label: string, price: number): Promise<CheckoutButton>;
   /** Ask the provider whether this user's checkout for the offer is paid ("I've paid" button). */
   checkNow?(offerId: number, subscriberId: number): Promise<'paid' | 'pending' | 'none'>;
 }
@@ -28,7 +29,7 @@ export interface PaymentProvider {
 export class SimulatedPayments implements PaymentProvider {
   readonly name = 'simulated';
   readonly simulated = true;
-  async checkoutButton(offer: Offer, _sub: Subscriber, label: string): Promise<CheckoutButton> {
+  async checkoutButton(offer: Offer, _sub: Subscriber, label: string, _price: number): Promise<CheckoutButton> {
     return { text: `💳 ${label}`, data: `buy:${offer.id}` };
   }
 }
@@ -52,13 +53,13 @@ export class KunfupayPayments implements PaymentProvider {
     this.onPaid = fn;
   }
 
-  async checkoutButton(offer: Offer, sub: Subscriber, label: string): Promise<CheckoutButton> {
+  async checkoutButton(offer: Offer, sub: Subscriber, label: string, price: number): Promise<CheckoutButton> {
     const existing = this.repo.getCheckout(offer.id, sub.id);
     if (existing) return { text: `💳 ${label}`, url: existing.url };
 
     const ref = `metrika-offer${offer.id}-sub${sub.id}`;
     const session = await this.client.createSession({
-      amount: offer.price,
+      amount: price,
       currency: offer.currency as 'EUR' | 'USD',
       description: this.opts.productDescription(offer),
       externalReference: ref,

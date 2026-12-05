@@ -70,10 +70,11 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
     async sendOffer(sub, offer, product, offerCtx) {
       const { text, keyboard } = offerPost(offer, product, offerCtx);
       // Product image (template with real catalog data); Telegram's file_id is reused after the first upload.
-      const photo = productImageIds.get(product.id) ?? new InputFile(productCardPng(product), `${product.id}.png`);
+      const imageKey = `${product.id}:${offerCtx.price}`;
+      const photo = productImageIds.get(imageKey) ?? new InputFile(productCardPng(product, offerCtx.price), `${product.id}.png`);
       const msg = await bot.api.sendPhoto(sub.external_id, photo, { caption: text, parse_mode: 'HTML', reply_markup: keyboard });
       const fileId = msg.photo.at(-1)?.file_id;
-      if (fileId && !productImageIds.has(product.id)) productImageIds.set(product.id, fileId);
+      if (fileId && !productImageIds.has(imageKey)) productImageIds.set(imageKey, fileId);
       return msg.message_id;
     },
     async sendImage(sub, png, caption) {
@@ -366,14 +367,22 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
 
   bot.command('sales', async (ctx) => {
     if (!admin(ctx.from?.id)) return;
-    const rows = sales.learningReport().sort((a, b) => b.pBest - a.pBest);
-    const lines = rows.map(
-      (r) =>
-        `<b>${esc(r.playbook.id)}</b>  ${Math.round(r.pBest * 100)}% chance best\n` +
-        `<i>${esc(r.playbook.description)}</i>\n` +
-        `Shown ${r.shown} · bought <b>${r.bought}</b> · lost ${r.failed} · open ${r.pending} · conv <b>${Math.round(r.conversion * 100)}%</b>`,
-    );
-    await ctx.reply(['🧠 <b>Sales agent: push playbooks</b>', '', ...lines].join('\n\n'), { parse_mode: 'HTML' });
+    // One message per experiment: variants sorted by chance of being the best.
+    for (const { experiment: exp, variants } of sales.learningReport()) {
+      const lines = variants
+        .slice()
+        .sort((a, b) => b.pBest - a.pBest)
+        .map(
+          (r) =>
+            `<b>${esc(r.variant.id)}</b> · ${Math.round(r.pBest * 100)}% chance best\n` +
+            `<i>${esc(r.variant.description)}</i>\n` +
+            `Shown ${r.shown} · bought <b>${r.bought}</b> · lost ${r.failed} · open ${r.pending}\n` +
+            `Conv <b>${Math.round(r.conversion * 100)}%</b>` +
+            (exp.goal === 'revenue' ? ` · €${r.revenuePerOffer.toFixed(2)} per offer` : ''),
+        );
+      const mode = exp.mode === 'ab' ? 'A/B equal split' : `agent learns (${exp.goal})`;
+      await ctx.reply([`🧪 <b>${esc(exp.description)}</b>  <i>${mode}</i>`, '', ...lines].join('\n\n'), { parse_mode: 'HTML' });
+    }
   });
 
   bot.command('summary', async (ctx) => {

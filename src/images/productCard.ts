@@ -6,10 +6,10 @@ import { CANVAS, COLORS, FONT, TYPE, chips, esc, frame } from './brand.js';
  * Product image for offers, built on the Metrika design system (brand.ts).
  * Numbers always come from the catalog, never from an image model.
  */
-export function productCardSvg(product: Product): string {
+export function productCardSvg(product: Product, priceOverride?: number): string {
   const cx = CANVAS.width / 2;
   const odds = `Odds ${product.minOdds.toFixed(2)}–${product.maxOdds.toFixed(2)}`;
-  const price = formatPrice(product.price, product.currency);
+  const price = formatPrice(priceOverride ?? product.price, product.currency);
   const accent = product.type === 'paid' ? 'gold' : 'green';
   return frame({
     accent,
@@ -33,11 +33,11 @@ export function renderPng(svg: string): Buffer {
   return new Resvg(svg, { font: { loadSystemFonts: true } }).render().asPng();
 }
 
-export function productCardPng(product: Product): Buffer {
-  const key = `${product.id}:${product.name}:${product.price}:${product.minOdds}:${product.maxOdds}`;
+export function productCardPng(product: Product, price = product.price): Buffer {
+  const key = `${product.id}:${product.name}:${price}:${product.minOdds}:${product.maxOdds}`;
   let png = cache.get(key);
   if (!png) {
-    png = renderPng(productCardSvg(product));
+    png = renderPng(productCardSvg(product, price));
     cache.set(key, png);
   }
   return png;

@@ -1,6 +1,7 @@
 import type { Followup, Offer, Repo, Subscriber } from '../db/repo.js';
 import { computeStats } from './stats.js';
-import { PLAYBOOKS, scheduleTimes, type Playbook } from './playbooks.js';
+import { PLAYBOOKS, scheduleTimes } from './playbooks.js';
+import { EXPERIMENTS, getExperiment, type Experiment, type Variant } from './experiments.js';
 import { chooseArm, probabilityBest } from './policy.js';
 import type { Pick } from '../engine/types.js';
 import type { PaymentProvider } from '../payments/index.js';
@@ -20,8 +21,8 @@ export interface SalesSettings {
   warmupDelayMs: number;
   /** One time unit: 60 000 ms in production (minutes), 1 000 ms in fast test mode (seconds). */
   timeUnitMs: number;
-  /** Push playbooks the agent chooses from (default: PLAYBOOKS). */
-  playbooks?: Playbook[];
+  /** A/B tests the agent runs (default: EXPERIMENTS). */
+  experiments?: Experiment[];
 }
 
 const FOLLOWUP_POLICY = 'followups';
@@ -164,10 +165,15 @@ export class Sales implements ResolutionListener {
         deadline: new Date(Date.now() + this.settings.offerMinutes * this.settings.timeUnitMs).toISOString(),
         reason,
       });
-    const checkout = await this.payments.checkoutButton(offer, sub, `Get ${product.name} – ${formatPrice(offer.price, offer.currency)}`);
+    // A/B tests: this user's headline and price for this offer.
+    const copy = this.assignVariant(sub, offer, 'offer-copy');
+    this.assignVariant(sub, offer, 'price');
+    const price = this.priceFor(sub, offer);
+    const checkout = await this.payments.checkoutButton(offer, sub, `Get ${product.name} – ${formatPrice(price, offer.currency)}`, price);
     const taken = this.repo.purchaseCount(offer.id);
+    const headline = copy?.headline?.replace('{run}', String(run));
     const ok = await this.publisher.deliver(sub, null, 'offer', () =>
-      this.sender.sendOffer(sub, offer, product, { run, taken, checkout }),
+      this.sender.sendOffer(sub, offer, product, { run, taken, checkout, price, headline }),
     );
     if (ok) {
       this.repo.setState(sub.id, 'offered');
@@ -192,7 +198,7 @@ export class Sales implements ResolutionListener {
       subscriberId: sub.id,
       provider: this.payments.name,
       paymentRef,
-      amount: offer.price,
+      amount: this.priceFor(sub, offer),
       currency: offer.currency,
     });
     this.repo.setState(sub.id, 'buyer');
@@ -219,53 +225,86 @@ export class Sales implements ResolutionListener {
 
   // --- Follow-ups: pushes after the offer --------------------------------------------
 
-  private get playbooks(): Playbook[] {
-    return this.settings.playbooks ?? PLAYBOOKS;
+  private get experiments(): Experiment[] {
+    return this.settings.experiments ?? EXPERIMENTS;
   }
 
   /**
-   * The sales agent's decision: which push playbook to run for this user and offer.
-   * Chosen by Thompson sampling over past outcomes, so it shifts towards what sells.
+   * The sales agent's A/B decision for one experiment: which variant this user sees for
+   * this offer. Kept for the whole offer (showing it again reuses it).
+   *   'ab'     → equal random split.
+   *   'bandit' → Thompson sampling on past outcomes (by revenue when goal = 'revenue').
    */
+  assignVariant(sub: Subscriber, offer: Offer, experimentId: string): Variant | undefined {
+    const exp = getExperiment(experimentId, this.experiments);
+    if (!exp || exp.variants.length === 0) return undefined;
+    const existing = this.repo.getDecision(sub.id, offer.id, exp.id);
+    if (existing) return exp.variants.find((v) => v.id === existing.arm);
+
+    let chosen: Variant;
+    if (exp.mode === 'ab') {
+      chosen = exp.variants[Math.floor(Math.random() * exp.variants.length)]!;
+    } else {
+      const byArm = new Map(this.repo.armStats(exp.id).map((r) => [r.arm, r]));
+      const id = chooseArm(
+        exp.variants.map((v) => ({ arm: v.id, successes: byArm.get(v.id)?.bought ?? 0, failures: byArm.get(v.id)?.failed ?? 0 })),
+        Math.random,
+        exp.goal === 'revenue' ? Object.fromEntries(exp.variants.map((v) => [v.id, v.price ?? 1])) : undefined,
+      );
+      chosen = exp.variants.find((v) => v.id === id)!;
+    }
+    this.repo.insertDecision(sub.id, offer.id, exp.id, chosen.id);
+    return chosen;
+  }
+
+  /** Price this user was offered (price test), else the offer price. */
+  priceFor(sub: Subscriber, offer: Offer): number {
+    const d = this.repo.getDecision(sub.id, offer.id, 'price');
+    const v = d && getExperiment('price', this.experiments)?.variants.find((x) => x.id === d.arm);
+    return v?.price ?? offer.price;
+  }
+
+  /** Schedules the push playbook chosen by the followups experiment. */
   private scheduleFollowups(sub: Subscriber, offer: Offer): void {
-    const existing = this.repo.getDecision(sub.id, offer.id, FOLLOWUP_POLICY);
-    if (existing) return; // offer shown again (e.g. after "Yes"): keep the running playbook
-    const byArm = new Map(this.repo.armStats(FOLLOWUP_POLICY).map((r) => [r.arm, r]));
-    const arm = chooseArm(
-      this.playbooks.map((pb) => ({
-        arm: pb.id,
-        successes: byArm.get(pb.id)?.bought ?? 0,
-        failures: byArm.get(pb.id)?.failed ?? 0,
-      })),
-    );
-    this.repo.insertDecision(sub.id, offer.id, FOLLOWUP_POLICY, arm);
-    const pb = this.playbooks.find((p) => p.id === arm)!;
+    const fresh = !this.repo.getDecision(sub.id, offer.id, FOLLOWUP_POLICY);
+    const variant = this.assignVariant(sub, offer, FOLLOWUP_POLICY);
+    if (!fresh || !variant?.playbook) return; // offer shown again (e.g. after "Yes"): keep the running playbook
+    const pb = PLAYBOOKS.find((p) => p.id === variant.playbook);
+    if (!pb) return;
     scheduleTimes(pb, Date.now(), Date.parse(offer.deadline), this.settings.timeUnitMs).forEach((step, i) =>
       this.repo.scheduleFollowup(sub.id, offer.id, i, step.kind, new Date(step.at)),
     );
   }
 
-  /** What the agent has learned so far, per playbook. */
-  learningReport(): Array<{ playbook: Playbook; shown: number; bought: number; failed: number; pending: number; conversion: number; pBest: number }> {
-    const byArm = new Map(this.repo.armStats(FOLLOWUP_POLICY).map((r) => [r.arm, r]));
-    const stats = this.playbooks.map((pb) => ({
-      arm: pb.id,
-      successes: byArm.get(pb.id)?.bought ?? 0,
-      failures: byArm.get(pb.id)?.failed ?? 0,
-    }));
-    const pBest = probabilityBest(stats);
-    return this.playbooks.map((pb) => {
-      const r = byArm.get(pb.id);
-      const bought = r?.bought ?? 0;
-      const failed = r?.failed ?? 0;
+  /** What the agent has learned, per experiment and variant. */
+  learningReport(): Array<{
+    experiment: Experiment;
+    variants: Array<{ variant: Variant; shown: number; bought: number; failed: number; pending: number; conversion: number; revenuePerOffer: number; pBest: number }>;
+  }> {
+    return this.experiments.map((exp) => {
+      const byArm = new Map(this.repo.armStats(exp.id).map((r) => [r.arm, r]));
+      const stats = exp.variants.map((v) => ({ arm: v.id, successes: byArm.get(v.id)?.bought ?? 0, failures: byArm.get(v.id)?.failed ?? 0 }));
+      const values = exp.goal === 'revenue' ? Object.fromEntries(exp.variants.map((v) => [v.id, v.price ?? 1])) : undefined;
+      const pBest = probabilityBest(stats, values);
       return {
-        playbook: pb,
-        shown: r?.shown ?? 0,
-        bought,
-        failed,
-        pending: r?.pending ?? 0,
-        conversion: bought + failed ? bought / (bought + failed) : 0,
-        pBest: pBest[pb.id] ?? 0,
+        experiment: exp,
+        variants: exp.variants.map((v) => {
+          const r = byArm.get(v.id);
+          const bought = r?.bought ?? 0;
+          const failed = r?.failed ?? 0;
+          const decided = bought + failed;
+          const conversion = decided ? bought / decided : 0;
+          return {
+            variant: v,
+            shown: r?.shown ?? 0,
+            bought,
+            failed,
+            pending: r?.pending ?? 0,
+            conversion,
+            revenuePerOffer: conversion * (v.price ?? PRODUCTS.stake10.price),
+            pBest: pBest[v.id] ?? 0,
+          };
+        }),
       };
     });
   }
@@ -319,7 +358,8 @@ export class Sales implements ResolutionListener {
     // expiring
     const minutes = Math.max(1, Math.round((Date.parse(offer.deadline) - now.getTime()) / 60_000));
     const left = offer.cap - this.repo.purchaseCount(offer.id);
-    const checkout = await this.payments.checkoutButton(offer, sub, `Get ${product.name} – ${formatPrice(offer.price, offer.currency)}`);
+    const price = this.priceFor(sub, offer);
+    const checkout = await this.payments.checkoutButton(offer, sub, `Get ${product.name} – ${formatPrice(price, offer.currency)}`, price);
     return text(
       [`⏰ <b>EXPIRING IN ${minutes} MIN</b>`, `👥 Only <b>${left}</b> places left`].join('\n'),
       [{ text: checkout.text, url: checkout.url, data: checkout.data }],
@@ -342,7 +382,7 @@ export class Sales implements ResolutionListener {
     }
     this.repo.setState(sub.id, 'slowed');
     await this.publisher.deliver(sub, null, 'text', () =>
-      this.sender.sendText(sub, '👍 No problem. We keep sending you free picks.'),
+      this.sender.sendText(sub, '👍 <b>Understood.</b> You can keep winning, although slower, with the free picks.'),
     );
   }
 

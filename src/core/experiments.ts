@@ -1,0 +1,69 @@
+import { PLAYBOOKS } from './playbooks.js';
+
+/**
+ * Sales experiments (A/B tests). Every offer shown to a user gets one variant of each
+ * experiment; the outcome (bought / no / expired) is recorded per variant.
+ *
+ *   mode 'ab'     — fixed equal split: a clean comparison, decide by reading /sales.
+ *   mode 'bandit' — the agent shifts traffic to what works (Thompson sampling), still
+ *                   trying the others now and then.
+ *
+ * `goal: 'revenue'` makes the bandit compare expected revenue (conversion × price)
+ * instead of conversion, so a cheaper price only wins if it brings in more money.
+ * Add, edit or retire variants here; a retired variant just stops being chosen.
+ */
+
+export interface Variant {
+  id: string;
+  description: string;
+  /** Offer headline with {run} placeholder (offer-copy experiment). */
+  headline?: string;
+  /** Price in the offer currency (price experiment). */
+  price?: number;
+  /** Playbook id (followups experiment). */
+  playbook?: string;
+}
+
+export interface Experiment {
+  id: string;
+  description: string;
+  mode: 'ab' | 'bandit';
+  goal: 'conversion' | 'revenue';
+  variants: Variant[];
+}
+
+export const EXPERIMENTS: Experiment[] = [
+  {
+    id: 'offer-copy',
+    description: 'Headline of the offer message',
+    mode: 'ab',
+    goal: 'conversion',
+    variants: [
+      { id: 'streak', description: 'Lead with the winning run', headline: '🔥 <b>{run} WINS IN A ROW</b>. Your turn.' },
+      { id: 'best-pick', description: 'Lead with the best pick', headline: '🎯 <b>TODAY’S BEST PICK</b> is ready.' },
+      { id: 'money', description: 'Lead with the payout', headline: '💰 <b>RIDE THE STREAK</b>. Next one is the big one.' },
+    ],
+  },
+  {
+    id: 'price',
+    description: 'STAKE 10 price',
+    mode: 'bandit',
+    goal: 'revenue',
+    variants: [
+      { id: 'p9.99', description: '€9.99', price: 9.99 },
+      { id: 'p14.99', description: '€14.99', price: 14.99 },
+      { id: 'p19.99', description: '€19.99', price: 19.99 },
+    ],
+  },
+  {
+    id: 'followups',
+    description: 'Push sequence after the offer',
+    mode: 'bandit',
+    goal: 'conversion',
+    variants: PLAYBOOKS.map((pb) => ({ id: pb.id, description: pb.description, playbook: pb.id })),
+  },
+];
+
+export function getExperiment(id: string, list = EXPERIMENTS): Experiment | undefined {
+  return list.find((e) => e.id === id);
+}

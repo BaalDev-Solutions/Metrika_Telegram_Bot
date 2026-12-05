@@ -86,12 +86,14 @@ export function resultReply(
 export function offerPost(offer: Offer, product: Product, ctx: OfferContext): { text: string; keyboard: InlineKeyboard } {
   const closes = new Date(offer.deadline).toUTCString().slice(17, 22);
   const head =
-    offer.reason === 'streak' ? `🔥 <b>${ctx.run} WINS IN A ROW</b>. Your turn.` : '✅ <b>YOU WON</b>. Go again?';
+    offer.reason === 'streak'
+      ? (ctx.headline ?? `🔥 <b>${ctx.run} WINS IN A ROW</b>. Your turn.`)
+      : '✅ <b>YOU WON</b>. Go again?';
   const left = offer.cap - ctx.taken;
   const text = [
     head,
     '',
-    `⭐ <b>${esc(product.name)}</b> · <b>${formatPrice(offer.price, offer.currency)}</b>`,
+    `⭐ <b>${esc(product.name)}</b> · <b>${formatPrice(ctx.price, offer.currency)}</b>`,
     `🎯 Odds <b>${product.minOdds.toFixed(2)}–${product.maxOdds.toFixed(2)}</b>`,
     '',
     `👥 <b>${left} of ${offer.cap}</b> places left`,

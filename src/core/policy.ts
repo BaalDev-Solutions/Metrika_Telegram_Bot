@@ -14,12 +14,16 @@ export interface ArmStats {
   failures: number;
 }
 
-export function chooseArm(stats: ArmStats[], random = Math.random): string {
+/**
+ * `values` (optional) multiplies each draw, e.g. the price, so arms are compared on
+ * expected revenue instead of conversion.
+ */
+export function chooseArm(stats: ArmStats[], random = Math.random, values?: Record<string, number>): string {
   if (stats.length === 0) throw new Error('No arms to choose from');
   let best = stats[0]!.arm;
   let bestDraw = -1;
   for (const s of stats) {
-    const draw = sampleBeta(1 + s.successes, 1 + s.failures, random);
+    const draw = sampleBeta(1 + s.successes, 1 + s.failures, random) * (values?.[s.arm] ?? 1);
     if (draw > bestDraw) {
       bestDraw = draw;
       best = s.arm;
@@ -29,9 +33,14 @@ export function chooseArm(stats: ArmStats[], random = Math.random): string {
 }
 
 /** Share of draws in which each arm is the best: "how sure are we it is the winner". */
-export function probabilityBest(stats: ArmStats[], draws = 4000, random = Math.random): Record<string, number> {
+export function probabilityBest(
+  stats: ArmStats[],
+  values?: Record<string, number>,
+  draws = 4000,
+  random = Math.random,
+): Record<string, number> {
   const wins: Record<string, number> = Object.fromEntries(stats.map((s) => [s.arm, 0]));
-  for (let i = 0; i < draws; i++) wins[chooseArm(stats, random)]!++;
+  for (let i = 0; i < draws; i++) wins[chooseArm(stats, random, values)]!++;
   return Object.fromEntries(Object.entries(wins).map(([k, v]) => [k, v / draws]));
 }
 

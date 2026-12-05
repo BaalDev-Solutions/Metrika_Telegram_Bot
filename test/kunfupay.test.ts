@@ -32,8 +32,8 @@ test('kunfupay: one checkout session per user and offer', async () => {
   let status = 'pending';
   const calls = fakeFetch(() => status);
   const { sub, offer, kp, paid } = setup();
-  const b1 = await kp.checkoutButton(offer, sub, 'Get STAKE 10 – €14.99');
-  const b2 = await kp.checkoutButton(offer, sub, 'Get STAKE 10 – €14.99');
+  const b1 = await kp.checkoutButton(offer, sub, 'Get STAKE 10 – €14.99', 14.99);
+  const b2 = await kp.checkoutButton(offer, sub, 'Get STAKE 10 – €14.99', 14.99);
   assert.equal(b1.url, 'https://store.kunfupay.com/simple-x/1');
   assert.equal(b2.url, b1.url);
   const posts = calls.filter((c) => c.method === 'POST');
@@ -52,7 +52,7 @@ test('kunfupay: one checkout session per user and offer', async () => {
 test('kunfupay: signed webhook confirms once, duplicates ignored', async () => {
   fakeFetch(() => 'pending');
   const { sub, offer, kp, paid } = setup();
-  await kp.checkoutButton(offer, sub, 'x');
+  await kp.checkoutButton(offer, sub, 'x', 14.99);
   const event = { eventId: 'evt_1', eventType: 'payment.completed', payload: { checkoutSessionId: 'sess_1', status: 'completed' }, timestamp: Date.now() };
   const raw = Buffer.from(JSON.stringify(event));
   const sig = 'sha256=' + createHmac('sha256', 'whsec').update(raw).digest('hex');
