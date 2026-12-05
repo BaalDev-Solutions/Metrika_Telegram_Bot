@@ -36,7 +36,8 @@ export interface Sender {
   sendSummary(sub: Subscriber, window: SummaryRow[], stats: Stats): Promise<number>;
   sendOffer(sub: Subscriber, offer: Offer, product: Product, ctx: OfferContext): Promise<number>;
   /** An image (PNG) with an HTML caption. */
-  sendImage(sub: Subscriber, png: Buffer, caption: string): Promise<number>;
+  /** `cacheKey`: same key = same image, so it is uploaded to Telegram only once. */
+  sendImage(sub: Subscriber, png: Buffer, caption: string, cacheKey?: string): Promise<number>;
   sendText(sub: Subscriber, html: string, buttons?: Array<{ text: string; data?: string; url?: string }>): Promise<number>;
 }
 
@@ -82,7 +83,11 @@ export class Publisher {
   /** Product lookup for paid publications, injected to avoid a circular import. */
   productOf: (id: string) => Product | undefined = () => undefined;
 
-  /** Publish the latest batch to every active subscriber. Safe to call repeatedly. */
+  /**
+   * Publish the latest batch to every active subscriber. Safe to call repeatedly: the
+   * picks are stored first, then sent; anything not sent (crash, restart, error) is
+   * picked up again by sendOwedPicks().
+   */
   async publishLatest(opts: { count?: number } = {}): Promise<PublishReport> {
     const batch = await this.engine.getLatestBatch();
     if (!batch) return { batchId: null, skipped: 'no batch available', selected: [], deliveries: 0, errors: 0 };
@@ -95,19 +100,33 @@ export class Publisher {
       count: opts.count ?? this.settings.picksPerBatch,
       minLeadMinutes: this.settings.minLeadMinutes,
     });
+    for (const pick of selected) {
+      if (!this.repo.getPublicationByPick(pick.id)) this.repo.insertPublication(pick, batch.id, 'free', 'all');
+    }
     this.repo.markBatchPublished(batch.id, this.engine.name, batch.generatedAt);
+    const { deliveries, errors } = await this.sendOwedPicks();
+    return { batchId: batch.id, selected, deliveries, errors };
+  }
 
-    const subs = this.repo.activeSubscribers();
+  /** Sends every broadcast pick still owed to a subscriber (skips picks that can no longer be bet on). */
+  async sendOwedPicks(): Promise<{ deliveries: number; errors: number }> {
     let deliveries = 0;
     let errors = 0;
-    for (const pick of selected) {
-      const publicationId = this.repo.insertPublication(pick, batch.id);
-      for (const sub of subs) {
-        const ok = await this.deliver(sub, publicationId, 'pick', () => this.sender.sendPick(sub, pick));
-        ok ? deliveries++ : errors++;
-      }
+    for (const { publication, subscriber } of this.repo.owedPicks()) {
+      const pick = JSON.parse(publication.snapshot) as Pick;
+      const deadline = Date.parse(pick.expiresAt ?? pick.kickoffAt);
+      if (deadline <= Date.now()) continue;
+      const ok = await this.deliver(subscriber, publication.id, 'pick', () => this.sender.sendPick(subscriber, pick));
+      ok ? deliveries++ : errors++;
     }
-    return { batchId: batch.id, selected, deliveries, errors };
+    return { deliveries, errors };
+  }
+
+  /** Catch-up after a crash or restart: picks and result replies that were never sent. */
+  async reconcile(): Promise<{ picks: number; results: number }> {
+    const picks = (await this.sendOwedPicks()).deliveries;
+    const results = (await this.sendOwedResults()).replies;
+    return { picks, results };
   }
 
   /**
@@ -167,37 +186,44 @@ export class Publisher {
     const statuses = [...legs.values()];
     if (statuses.length === 0 || statuses.includes('open')) return null;
     const status = statuses.includes('lost') ? 'lost' : statuses.every((x) => x === 'void') ? 'void' : 'won';
-    const snap = JSON.parse(pub.snapshot) as Pick;
-    const pick: Pick = { ...snap, legs: snap.legs?.map((l) => ({ ...l, status: (legs.get(l.id) ?? 'open') as Pick['status'] })) };
-    return this.resolvePublication(pub, status, undefined, pick);
+    return this.resolvePublication(pub, status);
   }
 
   private async resolvePublication(
     pub: Publication,
     status: Resolution['status'],
     score?: string,
-    pickOverride?: Pick,
   ): Promise<{ replies: number; summarySent: boolean }> {
+    // The result is stored first; the replies are then sent from the database, so a crash
+    // in the middle is finished later by reconcile().
     this.repo.resolvePublication(pub.id, status, score ?? null);
-    const pick = pickOverride ?? { ...(JSON.parse(pub.snapshot) as Pick), score };
-    const isFree = pub.product === 'free';
-    const product = isFree ? undefined : this.productOf(pub.product);
+    return this.sendOwedResults(pub.id);
+  }
 
+  /** The pick as it ended: snapshot + score, and each leg's result for combos. */
+  private resolvedPick(pub: Publication): Pick {
+    const snap = JSON.parse(pub.snapshot) as Pick;
+    if (!snap.legs?.length) return { ...snap, score: pub.score ?? undefined };
+    const legs = this.repo.legStatuses(pub.id);
+    return { ...snap, legs: snap.legs.map((l) => ({ ...l, status: (legs.get(l.id) ?? 'open') as Pick['status'] })) };
+  }
+
+  /** Sends owed result replies (one publication, or every recent one), then each user's summary and sale step. */
+  async sendOwedResults(publicationId?: number): Promise<{ replies: number; summarySent: boolean }> {
     let replies = 0;
     let summarySent = false;
-    const subscriberIds: number[] = [];
-    for (const d of this.repo.pickDeliveries(pub.id)) {
-      if (d.status !== 'active') continue;
-      const sub = this.repo.getSubscriber(d.external_id)!;
-      subscriberIds.push(sub.id);
+    for (const { publication: pub, subscriber: sub, messageId } of this.repo.owedResults(publicationId)) {
+      const status = pub.status as Resolution['status'];
+      const pick = this.resolvedPick(pub);
+      const product = pub.product === 'free' ? undefined : this.productOf(pub.product);
       // Every user sees their own record: everything they received, free and paid.
       const stats = this.userStats(sub.id);
-      const ok = await this.deliver(sub, pub.id, 'result', () => this.sender.sendResult(sub, d.message_id!, pick, status, stats, product));
-      if (ok) replies++;
+      const ok = await this.deliver(sub, pub.id, 'result', () => this.sender.sendResult(sub, messageId, pick, status, stats, product));
+      if (!ok) continue; // retried by reconcile(), up to 3 attempts
+      replies++;
       if (await this.maybeSendUserSummary(sub)) summarySent = true;
+      await this.listener?.onResolved({ publication: pub, status, subscriberIds: [sub.id], stats: this.stats() });
     }
-    const resolved = { ...pub, status, product: pub.product };
-    await this.listener?.onResolved({ publication: resolved, status, subscriberIds, stats: this.stats() });
     return { replies, summarySent };
   }
 

@@ -139,6 +139,31 @@ CREATE TABLE IF NOT EXISTS guarantees (
   PRIMARY KEY (subscriber_id, publication_id)
 );
 
+-- Durable jobs: warm-up steps and deliveries that are waiting for a pick. Survive restarts.
+CREATE TABLE IF NOT EXISTS jobs (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind          TEXT NOT NULL,               -- warmup:streak | warmup:testimonials | warmup:ready | warmup:offer | deliver
+  subscriber_id INTEGER NOT NULL,
+  payload       TEXT NOT NULL DEFAULT '{}',
+  due_at        TEXT NOT NULL,               -- ISO
+  status        TEXT NOT NULL DEFAULT 'pending', -- pending | done | failed | cancelled
+  attempts      INTEGER NOT NULL DEFAULT 0,
+  created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS jobs_due ON jobs (status, due_at);
+
+-- Telegram file ids of images already uploaded: each image is fetched and uploaded once.
+CREATE TABLE IF NOT EXISTS media_cache (
+  key        TEXT PRIMARY KEY,
+  file_id    TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS testimonials (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   subscriber_id  INTEGER NOT NULL,
@@ -174,13 +199,23 @@ export function openDb(path: string): DB {
   // Columns added after the first prototype run.
   addColumn(db, 'publications', 'product', "TEXT NOT NULL DEFAULT 'free'");
   addColumn(db, 'subscribers', 'awaiting', 'TEXT');
+  // 'all' = broadcast to every subscriber (resumable); 'direct' = sent to chosen users only.
+  // Rows from before this column existed are marked direct so they are never re-broadcast.
+  if (addColumn(db, 'publications', 'audience', "TEXT NOT NULL DEFAULT 'direct'")) {
+    db.exec(`UPDATE publications SET audience = 'direct'`);
+  }
+  // Results resolved before this moment are never re-sent by the reconciler.
+  db.prepare(`INSERT OR IGNORE INTO meta (key, value) VALUES ('reconcile_since', datetime('now'))`).run();
   addColumn(db, 'subscribers', 'ref_code', 'TEXT');
   addColumn(db, 'subscribers', 'referred_by', 'INTEGER');
   addColumn(db, 'subscribers', 'referral_gifts', 'INTEGER NOT NULL DEFAULT 0');
   return db;
 }
 
-function addColumn(db: DB, table: string, column: string, definition: string): void {
+/** Adds a column if missing. Returns true when it was added now. */
+function addColumn(db: DB, table: string, column: string, definition: string): boolean {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
-  if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  if (cols.some((c) => c.name === column)) return false;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  return true;
 }

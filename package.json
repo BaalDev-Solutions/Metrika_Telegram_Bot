@@ -11,6 +11,8 @@
     "test": "tsx --test test/*.test.ts"
   },
   "dependencies": {
+    "@grammyjs/auto-retry": "^2.0.2",
+    "@grammyjs/transformer-throttler": "^1.2.1",
     "@resvg/resvg-js": "^2.6.2",
     "dotenv": "^17.2.3",
     "grammy": "^1.48.0"

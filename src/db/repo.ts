@@ -37,6 +37,16 @@ export interface Followup {
   status: 'pending' | 'sent' | 'cancelled';
 }
 
+export interface Job {
+  id: number;
+  kind: string;
+  subscriber_id: number;
+  payload: string;
+  due_at: string;
+  status: 'pending' | 'done' | 'failed' | 'cancelled';
+  attempts: number;
+}
+
 export interface Testimonial {
   id: number;
   subscriber_id: number;
@@ -59,6 +69,7 @@ export interface Publication {
   published_at: string;
   resolved_at: string | null;
   product: string;
+  audience: 'all' | 'direct';
 }
 
 export interface Offer {
@@ -151,10 +162,10 @@ export class Repo {
       .run(batchId, source, generatedAt);
   }
 
-  insertPublication(pick: Pick, batchId: string, product = 'free'): number {
+  insertPublication(pick: Pick, batchId: string, product = 'free', audience: 'all' | 'direct' = 'direct'): number {
     const res = this.db
-      .prepare(`INSERT INTO publications (pick_id, batch_id, destination, snapshot, product) VALUES (?, ?, ?, ?, ?)`)
-      .run(pick.id, batchId, DEST, JSON.stringify(pick), product);
+      .prepare(`INSERT INTO publications (pick_id, batch_id, destination, snapshot, product, audience) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(pick.id, batchId, DEST, JSON.stringify(pick), product, audience);
     return Number(res.lastInsertRowid);
   }
 
@@ -273,6 +284,117 @@ export class Repo {
       .prepare(`INSERT INTO purchases (offer_id, subscriber_id, provider, payment_ref, amount, currency) VALUES (?, ?, ?, ?, ?, ?)`)
       .run(p.offerId, p.subscriberId, p.provider, p.paymentRef, p.amount, p.currency);
     return Number(res.lastInsertRowid);
+  }
+
+  // Durable jobs -----------------------------------------------------------------------
+
+  addJob(kind: string, subscriberId: number, payload: object, dueAt: Date): number {
+    const res = this.db
+      .prepare(`INSERT INTO jobs (kind, subscriber_id, payload, due_at) VALUES (?, ?, ?, ?)`)
+      .run(kind, subscriberId, JSON.stringify(payload), dueAt.toISOString());
+    return Number(res.lastInsertRowid);
+  }
+
+  dueJobs(now = new Date()): Job[] {
+    return this.db
+      .prepare(`SELECT * FROM jobs WHERE status = 'pending' AND due_at <= ? ORDER BY due_at, id`)
+      .all(now.toISOString()) as unknown as Job[];
+  }
+
+  setJobStatus(id: number, status: Job['status']): void {
+    this.db.prepare(`UPDATE jobs SET status = ? WHERE id = ?`).run(status, id);
+  }
+
+  retryJob(id: number, dueAt: Date): void {
+    this.db.prepare(`UPDATE jobs SET attempts = attempts + 1, due_at = ? WHERE id = ?`).run(dueAt.toISOString(), id);
+  }
+
+  /** Pending jobs of a subscriber whose kind starts with `prefix`. */
+  pendingJobs(subscriberId: number, prefix: string): number {
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS n FROM jobs WHERE subscriber_id = ? AND status = 'pending' AND kind LIKE ?`)
+      .get(subscriberId, `${prefix}%`) as { n: number };
+    return row.n;
+  }
+
+  cancelJobs(subscriberId: number, prefix: string): void {
+    this.db
+      .prepare(`UPDATE jobs SET status = 'cancelled' WHERE subscriber_id = ? AND status = 'pending' AND kind LIKE ?`)
+      .run(subscriberId, `${prefix}%`);
+  }
+
+  /** The user holds a recovery/gift pick that is still waiting for its result. */
+  hasOpenFreebie(subscriberId: number): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM publications p JOIN deliveries d ON d.publication_id = p.id
+         WHERE d.subscriber_id = ? AND d.kind = 'pick' AND d.message_id IS NOT NULL
+           AND p.status = 'open' AND p.product IN ('recovery', 'gift')`,
+      )
+      .get(subscriberId);
+  }
+
+  // Media cache and meta -------------------------------------------------------------
+
+  getMedia(key: string): string | undefined {
+    return (this.db.prepare(`SELECT file_id FROM media_cache WHERE key = ?`).get(key) as { file_id: string } | undefined)?.file_id;
+  }
+
+  setMedia(key: string, fileId: string): void {
+    this.db.prepare(`INSERT OR REPLACE INTO media_cache (key, file_id) VALUES (?, ?)`).run(key, fileId);
+  }
+
+  deleteMedia(key: string): void {
+    this.db.prepare(`DELETE FROM media_cache WHERE key = ?`).run(key);
+  }
+
+  getMeta(key: string): string | undefined {
+    return (this.db.prepare(`SELECT value FROM meta WHERE key = ?`).get(key) as { value: string } | undefined)?.value;
+  }
+
+  // Resumable sends ------------------------------------------------------------------
+
+  /**
+   * Broadcast picks still owed: open 'all' publications × active subscribers who were
+   * already subscribed when it was published and have no successful pick delivery
+   * (and fewer than 3 failed attempts).
+   */
+  owedPicks(): Array<{ publication: Publication; subscriber: Subscriber }> {
+    const rows = this.db
+      .prepare(
+        `SELECT p.id AS pid, s.id AS sid FROM publications p JOIN subscribers s
+           ON s.channel = p.destination AND s.status = 'active' AND s.language IS NOT NULL AND s.created_at <= p.published_at
+         WHERE p.audience = 'all' AND p.status = 'open' AND p.published_at > datetime('now', '-1 day')
+           AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.publication_id = p.id AND d.subscriber_id = s.id
+                           AND d.kind = 'pick' AND d.message_id IS NOT NULL)
+           AND (SELECT COUNT(*) FROM deliveries d WHERE d.publication_id = p.id AND d.subscriber_id = s.id
+                AND d.kind = 'pick' AND d.message_id IS NULL) < 3
+         ORDER BY p.id, s.id`,
+      )
+      .all() as Array<{ pid: number; sid: number }>;
+    return rows.map((r) => ({ publication: this.getPublication(r.pid)!, subscriber: this.getSubscriberById(r.sid)! }));
+  }
+
+  /**
+   * Result replies still owed: resolved publications × subscribers who got the pick but
+   * no result yet (fewer than 3 failed attempts). Only results after 'reconcile_since'.
+   */
+  owedResults(publicationId?: number): Array<{ publication: Publication; subscriber: Subscriber; messageId: number }> {
+    const since = this.getMeta('reconcile_since') ?? '9999';
+    const rows = this.db
+      .prepare(
+        `SELECT p.id AS pid, s.id AS sid, MAX(d.message_id) AS mid FROM publications p
+           JOIN deliveries d ON d.publication_id = p.id AND d.kind = 'pick' AND d.message_id IS NOT NULL
+           JOIN subscribers s ON s.id = d.subscriber_id AND s.status = 'active'
+         WHERE p.status != 'open' AND (p.id = ? OR (? IS NULL AND p.resolved_at >= ? AND p.resolved_at > datetime('now', '-1 day')))
+           AND NOT EXISTS (SELECT 1 FROM deliveries r WHERE r.publication_id = p.id AND r.subscriber_id = s.id
+                           AND r.kind = 'result' AND r.message_id IS NOT NULL)
+           AND (SELECT COUNT(*) FROM deliveries r WHERE r.publication_id = p.id AND r.subscriber_id = s.id
+                AND r.kind = 'result' AND r.message_id IS NULL) < 3
+         GROUP BY p.id, s.id ORDER BY p.id, s.id`,
+      )
+      .all(publicationId ?? null, publicationId ?? null, since) as Array<{ pid: number; sid: number; mid: number }>;
+    return rows.map((r) => ({ publication: this.getPublication(r.pid)!, subscriber: this.getSubscriberById(r.sid)!, messageId: r.mid }));
   }
 
   // Sale follow-ups ---------------------------------------------------------------

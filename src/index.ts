@@ -68,8 +68,25 @@ const sales = new Sales(repo, publisher, sender, payments, candidates, {
   warmupDelayMs: config.warmupDelaySec * 1000,
   timeUnitMs: config.fastTime ? 1000 : 60_000,
 }, { streak: streakCardPng }, async () => (engine.getCombos ? engine.getCombos() : []));
-// Send due sale follow-ups every 5 seconds.
-setInterval(() => sales.processFollowups().catch((e) => console.error('follow-ups failed', e)), 5_000);
+// Nobody stays stuck after a restart; then run durable jobs and follow-ups every 2 seconds.
+const unstuck = sales.recoverStuck();
+if (unstuck) console.log(`recovered ${unstuck} stuck user(s)`);
+let working = false;
+setInterval(async () => {
+  if (working) return; // one run at a time
+  working = true;
+  try {
+    await sales.processJobs();
+    await sales.processFollowups();
+  } catch (e) {
+    console.error('jobs failed', e);
+  } finally {
+    working = false;
+  }
+}, 2_000);
+// Catch-up for sends cut short by a crash or restart (picks and result replies), every minute.
+setInterval(() => publisher.reconcile().then((r) => (r.picks || r.results) && console.log('reconciled', r)).catch((e) => console.error('reconcile failed', e)), 60_000);
+setTimeout(() => publisher.reconcile().catch((e) => console.error('reconcile failed', e)), 5_000);
 publisher.setListener(sales);
 if (kunfupay) {
   const kp = kunfupay;

@@ -118,3 +118,53 @@ test('publisher: sendNextPickTo gives each user the next pick they have not rece
   assert.equal(await publisher.sendNextPickTo(sub), null, 'nothing left in this batch');
   assert.equal(new Set(got).size, eligible, 'never the same pick twice');
 });
+
+test('reliability: picks and results cut short by a crash are sent on the next run, never twice', async () => {
+  const repo = new Repo(openDb(':memory:'));
+  const engine = new MockEngine();
+  let failFor: string | null = '2';
+  const log: string[] = [];
+  let id = 0;
+  const sender = {
+    sendPick: async (s: any, p: Pick) => { if (s.external_id === failFor) throw new Error('network down'); log.push(`pick ${s.external_id} ${p.id}`); return ++id; },
+    sendResult: async (s: any, _r: number, p: Pick) => { if (s.external_id === failFor) throw new Error('network down'); log.push(`result ${s.external_id} ${p.id}`); return ++id; },
+    sendSummary: async () => ++id,
+  } as unknown as Sender;
+  const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 1, minLeadMinutes: 30, summaryMinRun: 99, summaryWindow: 18 });
+  for (const ext of ['1', '2']) repo.setLanguage(repo.upsertSubscriber(ext, null).id, 'en');
+
+  engine.generateBatch(10);
+  const report = await publisher.publishLatest();
+  const pick = report.selected[0]!;
+  assert.deepEqual([report.deliveries, report.errors], [1, 1]);
+
+  failFor = null; // "restart": the connection is back
+  assert.deepEqual(await publisher.reconcile(), { picks: 1, results: 0 });
+  assert.deepEqual(await publisher.reconcile(), { picks: 0, results: 0 }, 'nothing is sent twice');
+  assert.equal(log.filter((l) => l.startsWith('pick')).length, 2);
+
+  failFor = '2';
+  assert.equal((await publisher.resolve({ pickId: pick.id, status: 'won' }))?.replies, 1);
+  failFor = null;
+  assert.deepEqual(await publisher.reconcile(), { picks: 0, results: 1 });
+  assert.deepEqual(await publisher.reconcile(), { picks: 0, results: 0 });
+  assert.equal(log.filter((l) => l.startsWith('result')).length, 2);
+});
+
+test('media: an image is loaded and uploaded once, then reused by file id', async () => {
+  const { MediaCache } = await import('../src/telegram/media.js');
+  const store = new Map<string, string>();
+  const cache = new MediaCache({ getMedia: (k) => store.get(k), setMedia: (k, v) => void store.set(k, v), deleteMedia: (k) => void store.delete(k) });
+  let loads = 0;
+  const sent: string[] = [];
+  const load = async () => (loads++, Buffer.from('png'));
+  const sendPhoto = async (photo: string | Buffer) => {
+    sent.push(typeof photo === 'string' ? `id:${photo}` : 'upload');
+    return { messageId: sent.length, fileId: 'F1' };
+  };
+  for (let i = 0; i < 1000; i++) await cache.send('card:p1', load, sendPhoto);
+  assert.equal(loads, 1, 'fetched from Metrika once for 1,000 subscribers');
+  assert.equal(sent.filter((s) => s === 'upload').length, 1, 'uploaded to Telegram once');
+  assert.equal(sent.filter((s) => s === 'id:F1').length, 999);
+  assert.equal(await cache.send('card:missing', async () => null, sendPhoto), null);
+});

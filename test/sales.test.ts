@@ -51,12 +51,12 @@ function setup() {
 }
 
 test('sales: 4th free win in a row sends the STAKE 10 offer', async () => {
-  const { engine, publisher, repo, sub, log } = setup();
+  const { engine, publisher, repo, sub, log, sales } = setup();
   for (let i = 0; i < 4; i++) {
     engine.generateBatch(10);
     const [pick] = (await publisher.publishLatest()).selected;
     await publisher.resolve({ pickId: pick!.id, status: 'won' });
-    await new Promise((r) => setTimeout(r, 10)); // warm-up runs in the background
+    await sales.processJobs(new Date(Date.now() + 1000)); // warm-up steps are durable jobs
     assert.equal(log.includes('offer streak taken=0 price=9.99 head=BEST 4'), i === 3, `offer only after win ${i + 1}`);
   }
   // Warm-up: streak, get ready + scarcity (no approved testimonials yet), then the offer.
@@ -191,7 +191,7 @@ test('sales: pricing rule — first sale cheapest, reserved pick delivered on pu
 });
 
 test('personal: a new user sees only their own record, no summary and no sale', async () => {
-  const { engine, publisher, repo, sub, log } = setup();
+  const { engine, publisher, repo, sub, log, sales } = setup();
   const results: string[] = [];
   const orig = (publisher as any).sender.sendResult;
   (publisher as any).sender.sendResult = async (s: any, r: any, p: any, status: any, st: any, prod: any) => {
@@ -210,7 +210,7 @@ test('personal: a new user sees only their own record, no summary and no sale', 
   engine.generateBatch(10);
   const [pick] = (await publisher.publishLatest()).selected;
   await publisher.resolve({ pickId: pick!.id, status: 'won' });
-  await new Promise((r) => setTimeout(r, 10));
+  await sales.processJobs(new Date(Date.now() + 1000));
 
   assert.ok(results.includes('1 4/4'), results.join(' | '));
   assert.ok(results.includes('2 1/1'), 'newcomer sees 1/1, not the global 4/4');
@@ -271,4 +271,39 @@ test('referrals: every 5 friends who join → 1 free STAKE 10', async () => {
   assert.equal(repo.referralGifts(sub.id), 1);
   assert.equal(repo.qualifiedReferrals(sub.id), 6);
   assert.ok(!repo.setReferredBy(sub.id, sub.id), 'cannot invite yourself');
+});
+
+test('reliability: a restart in the middle of a warm-up never leaves the user stuck', async () => {
+  const { sales, repo, sub, log } = setup();
+  sales.startWarmUp(sub, 4);
+  assert.equal(repo.getSubscriberById(sub.id)!.state, 'warming');
+  // "Restart": the jobs are in the database, so a new run picks them up and finishes the sale.
+  assert.equal(sales.recoverStuck(), 0, 'jobs pending: nothing to recover');
+  await sales.processJobs(new Date(Date.now() + 1000));
+  assert.equal(repo.getSubscriberById(sub.id)!.state, 'offered');
+  assert.ok(log.some((l) => l.startsWith('offer streak')));
+  // A user left in 'warming' with no jobs (old bug) is put back to free.
+  repo.setState(sub.id, 'warming');
+  assert.equal(sales.recoverStuck(), 1);
+  assert.equal(repo.getSubscriberById(sub.id)!.state, 'free');
+});
+
+test('reliability: a delivery with no pick available waits as a job and is sent later', async () => {
+  const { sales, repo, sub, log, publisher } = setup();
+  let available = false;
+  (sales as any).candidates = async () => (available ? [mk(1.8, 75), mk(1.9, 74)] : []);
+  // Lost paid pick → guarantee claimed, but no pick fits right now.
+  const lost = repo.insertPublication(mk(1.8, 70), 'paid-stake10', 'stake10');
+  repo.offerGuarantee(sub.id, lost);
+  await sales.answerGuarantee(sub, lost, true);
+  assert.equal(log.filter((l) => l === 'pick recovery').length, 0);
+  assert.equal(repo.pendingJobs(sub.id, 'deliver'), 1, 'the promise is stored');
+  assert.equal(sales.recoverStuck(), 0, 'waiting for a delivery is not stuck');
+  await sales.processJobs(new Date(Date.now() + 3600_000));
+  assert.equal(repo.pendingJobs(sub.id, 'deliver'), 1, 'still waiting');
+  available = true;
+  await sales.processJobs(new Date(Date.now() + 2 * 3600_000));
+  assert.equal(log.filter((l) => l === 'pick recovery').length, 1, 'delivered when a pick appears');
+  assert.equal(repo.pendingJobs(sub.id, 'deliver'), 0);
+  void publisher;
 });

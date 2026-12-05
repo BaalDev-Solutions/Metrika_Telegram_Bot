@@ -55,73 +55,136 @@ export class Sales implements ResolutionListener {
     private readonly engineCombos: () => Promise<Pick[]> = async () => [],
   ) {}
 
-  private sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
   /**
-   * Warm-up before a sale (every step uses real data):
-   *   1. the winning run, from the record
-   *   2. "the next one is our best pick of the day" (STAKE 10 = top confidence that passes its rules)
-   *   3. comments from members who won and agreed to share them (skipped if there are none)
-   *   4. scarcity: the real cap of the offer
-   *   5. the offer itself
+   * Warm-up before a sale, as durable jobs (they survive a restart). Every step uses real data:
+   *   1. the user's winning run   2. comments from members who won (skipped if none)
+   *   3. "get ready" + the real cap   4. the offer itself
    */
-  async warmUpThenOffer(sub: Subscriber, run: number): Promise<void> {
-    const send = (html: string) => this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, html));
-    // Everything below is this user's own record (the free picks they received).
-    const stats = this.publisher.userStats(sub.id);
-    const lastRun = this.repo
-      .userResolved(sub.id, Math.max(run, 1))
-      .reverse()
-      .map((p) => JSON.parse(p.snapshot) as Pick);
+  startWarmUp(sub: Subscriber, run: number): void {
+    this.repo.cancelJobs(sub.id, 'warmup:');
+    this.repo.setState(sub.id, 'warming');
+    const d = this.settings.warmupDelayMs;
+    const at = (n: number) => new Date(Date.now() + n * d);
+    this.repo.addJob('warmup:streak', sub.id, { run }, at(0));
+    this.repo.addJob('warmup:testimonials', sub.id, { run }, at(1));
+    this.repo.addJob('warmup:ready', sub.id, { run }, at(2));
+    this.repo.addJob('warmup:offer', sub.id, { run }, at(3));
+  }
 
-    const results = this.repo
-      .userResolved(sub.id, 10)
-      .reverse()
-      .map((p) => p.status as 'won' | 'lost' | 'void');
-    const image = this.images?.streak({ run, results, wins: stats.wins, total: stats.total, rate: stats.rate });
-    const sendStreak = (html: string) =>
-      image
-        ? this.publisher.deliver(sub, null, 'text', () => this.sender.sendImage(sub, image, html))
-        : send(html);
-    // Phone-first copy: short lines, the key facts in bold (wins, odds, record, places, price).
-    await sendStreak(
-      [
+  /** Runs due jobs (warm-up steps, deliveries waiting for a pick). Called by a timer. */
+  async processJobs(now = new Date()): Promise<number> {
+    let done = 0;
+    for (const job of this.repo.dueJobs(now)) {
+      const sub = this.repo.getSubscriberById(job.subscriber_id);
+      if (!sub || sub.status !== 'active') {
+        this.repo.setJobStatus(job.id, 'cancelled');
+        continue;
+      }
+      try {
+        const payload = JSON.parse(job.payload) as Record<string, any>;
+        const finished = job.kind === 'deliver' ? await this.runDeliverJob(sub, payload, now) : await this.runWarmUpStep(sub, job.kind, payload);
+        if (finished) {
+          this.repo.setJobStatus(job.id, 'done');
+          done++;
+        } else {
+          this.repo.retryJob(job.id, new Date(now.getTime() + 10 * this.settings.timeUnitMs)); // not ready yet: check again later
+        }
+      } catch (e) {
+        console.error(`job ${job.kind} #${job.id} failed`, e instanceof Error ? e.message : e);
+        if (job.attempts >= 4) {
+          this.repo.setJobStatus(job.id, 'failed');
+          if (job.kind.startsWith('warmup:')) this.recoverStuck();
+        } else {
+          this.repo.retryJob(job.id, new Date(now.getTime() + 30_000));
+        }
+      }
+    }
+    return done;
+  }
+
+  private async runWarmUpStep(sub: Subscriber, kind: string, payload: Record<string, any>): Promise<boolean> {
+    if (sub.state !== 'warming') return true; // the user moved on (bought, stopped): drop the step
+    const run = Number(payload.run) || this.publisher.userStats(sub.id).run;
+    const send = (html: string) => this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, html));
+
+    if (kind === 'warmup:streak') {
+      // The user's own record (everything they received). Phone-first: short lines, key facts in bold.
+      const stats = this.publisher.userStats(sub.id);
+      const lastRun = this.repo
+        .userResolved(sub.id, Math.max(run, 1))
+        .reverse()
+        .map((p) => JSON.parse(p.snapshot) as Pick);
+      const results = this.repo
+        .userResolved(sub.id, 10)
+        .reverse()
+        .map((p) => p.status as 'won' | 'lost' | 'void');
+      const html = [
         `🔥 <b>${run} WINS IN A ROW</b>`,
         '',
         ...lastRun.map((p) => `✅ <b>@${p.odds.toFixed(2)}</b>  ${esc(p.homeTeam)} – ${esc(p.awayTeam)}`),
         '',
         `📊 <b>${stats.wins}/${stats.total}</b> · <b>${stats.rate}%</b> hit rate`,
-      ].join('\n'),
-    );
-    await this.sleep(this.settings.warmupDelayMs);
-
-    const testimonials = this.repo.approvedTestimonials(3);
-    if (testimonials.length > 0) {
+      ].join('\n');
+      const data = { run, results, wins: stats.wins, total: stats.total, rate: stats.rate };
+      const image = this.images?.streak(data);
+      if (image) {
+        const key = `streak:${run}:${results.join('')}:${stats.wins}:${stats.total}`;
+        await this.publisher.deliver(sub, null, 'text', () => this.sender.sendImage(sub, image, html, key));
+      } else {
+        await send(html);
+      }
+    } else if (kind === 'warmup:testimonials') {
+      const testimonials = this.repo.approvedTestimonials(3);
+      if (testimonials.length > 0) {
+        await send(
+          [
+            '💬 <b>THEY WON</b>',
+            '',
+            ...testimonials.map((t) => {
+              const pick = t.snapshot ? (JSON.parse(t.snapshot) as Pick) : null;
+              const odds = pick ? ` · <b>✅ @${pick.odds.toFixed(2)}</b>` : '';
+              return `“${esc(t.text)}”\n<i>${esc(t.author)}</i>${odds}`;
+            }),
+          ].join('\n\n'),
+        );
+      }
+    } else if (kind === 'warmup:ready') {
       await send(
         [
-          '💬 <b>THEY WON</b>',
+          '⏳ <b>GET READY</b>',
           '',
-          ...testimonials.map((t) => {
-            const pick = t.snapshot ? (JSON.parse(t.snapshot) as Pick) : null;
-            const odds = pick ? ` · <b>✅ @${pick.odds.toFixed(2)}</b>` : '';
-            return `“${esc(t.text)}”\n<i>${esc(t.author)}</i>${odds}`;
-          }),
-        ].join('\n\n'),
+          `Next: our <b>BEST PICK</b> of the day 🎯`,
+          `⚠️ Only <b>${this.settings.offerCap} places</b>. First come, first served.`,
+        ].join('\n'),
       );
-      await this.sleep(this.settings.warmupDelayMs);
+    } else if (kind === 'warmup:offer') {
+      await this.makeOffer(sub, 'streak', run);
+      // makeOffer sets 'offered', or 'free' when nothing can be sold; never leave the user warming.
+      if (this.repo.getSubscriberById(sub.id)?.state === 'warming') this.repo.setState(sub.id, 'free');
     }
+    return true;
+  }
 
-    await send(
-      [
-        '⏳ <b>GET READY</b>',
-        '',
-        `Next: our <b>BEST PICK</b> of the day 🎯`,
-        `⚠️ Only <b>${this.settings.offerCap} places</b>. First come, first served.`,
-      ].join('\n'),
-    );
-    await this.sleep(this.settings.warmupDelayMs);
-
-    await this.makeOffer(sub, 'streak', run);
+  /**
+   * Safety net (startup and after failures): nobody stays in a waiting state with nothing
+   * scheduled. warming without warm-up jobs → free; recovery without a pick or a pending
+   * delivery → buyer.
+   */
+  recoverStuck(): number {
+    let fixed = 0;
+    for (const sub of this.repo.subscribersInState('warming')) {
+      if (this.repo.pendingJobs(sub.id, 'warmup:') === 0) {
+        this.repo.setState(sub.id, 'free');
+        fixed++;
+      }
+    }
+    for (const sub of this.repo.subscribersInState('recovery')) {
+      if (this.repo.pendingJobs(sub.id, 'deliver') === 0 && !this.repo.hasOpenFreebie(sub.id)) {
+        this.repo.setState(sub.id, 'buyer');
+        fixed++;
+      }
+    }
+    return fixed;
   }
 
   async onResolved(e: Parameters<ResolutionListener['onResolved']>[0]): Promise<void> {
@@ -156,9 +219,7 @@ export class Sales implements ResolutionListener {
       if (status !== 'won' || ['warming', 'recovery'].includes(sub.state) || this.repo.hasOpenOffer(sub.id)) continue;
       const run = this.publisher.userStats(sub.id).run;
       if (run < this.settings.triggerRun) continue;
-      this.repo.setState(sub.id, 'warming');
-      // Warm-ups run in the background so resolving a pick is not held up by the pauses.
-      void this.warmUpThenOffer(sub, run).catch((err) => console.error('warm-up failed', err));
+      this.startWarmUp(sub, run);
     }
   }
 
@@ -535,22 +596,49 @@ export class Sales implements ResolutionListener {
     );
   }
 
-  /** Build the product from fresh picks; buyers alternate between the top equally good picks. */
-  /** Delivers the product: the pick reserved for this offer if it can still be bet on, else a fresh one. */
-  private async deliverProduct(sub: Subscriber, product: Product, offerId?: number): Promise<void> {
+  /** The pick reserved for this offer if it can still be bet on, else a fresh one. Sends it; false if none fits. */
+  private async tryDeliver(sub: Subscriber, product: Product, offerId?: number): Promise<boolean> {
     const reserved = offerId ? this.repo.getReservedPick(sub.id, offerId) : undefined;
     const stillOpen = reserved && (reserved.legs ?? [reserved]).every((l) => Date.parse(l.kickoffAt) > Date.now() + 10 * 60_000);
     const pick = stillOpen ? reserved : await this.choosePick(sub, product);
-    if (!pick) {
-      await this.publisher.deliver(sub, null, 'text', () =>
-        this.sender.sendText(sub, `⏳ No pick meets the ${product.name} rules right now. It will arrive with the next batch.`),
-      );
-      return;
-    }
+    if (!pick) return false;
     const existing = this.repo.getPublicationByPick(pick.id);
     const publicationId = existing?.id ?? this.repo.insertPublication(pick, `paid-${product.id}`, product.id);
     if (pick.legs?.length) this.repo.insertComboLegs(publicationId, pick.legs.map((l) => l.id));
-    await this.publisher.deliver(sub, publicationId, 'pick', () => this.sender.sendPick(sub, pick, product));
+    return this.publisher.deliver(sub, publicationId, 'pick', () => this.sender.sendPick(sub, pick, product));
+  }
+
+  /**
+   * Delivers a product. If no pick fits right now, the delivery is kept as a durable job and
+   * retried until a pick is available (up to 48 h), so "it will arrive" is a promise we keep.
+   */
+  private async deliverProduct(sub: Subscriber, product: Product, offerId?: number): Promise<void> {
+    if (await this.tryDeliver(sub, product, offerId)) return;
+    await this.publisher.deliver(sub, null, 'text', () =>
+      this.sender.sendText(sub, `⏳ No pick meets the <b>${esc(product.name)}</b> rules right now. You will get it as soon as one does.`),
+    );
+    this.repo.addJob('deliver', sub.id, { productId: product.id, offerId, since: Date.now() }, new Date(Date.now() + 10 * this.settings.timeUnitMs));
+  }
+
+  /** A delivery that was waiting for a pick. Returns false to be checked again later. */
+  private async runDeliverJob(sub: Subscriber, payload: Record<string, any>, now: Date): Promise<boolean> {
+    const product = getProduct(String(payload.productId));
+    if (!product) return true;
+    if (await this.tryDeliver(sub, product, payload.offerId)) return true;
+    if (now.getTime() - Number(payload.since ?? 0) < 48 * 3600_000) return false;
+    // Gave up after 48 h: tell the user; a paid product needs a refund by the team.
+    if (sub.state === 'recovery') this.repo.setState(sub.id, 'buyer');
+    const paid = product.type === 'paid';
+    console.error(`UNDELIVERED ${product.id} for subscriber ${sub.id} (offer ${payload.offerId ?? '-'})${paid ? ' — REFUND NEEDED' : ''}`);
+    await this.publisher.deliver(sub, null, 'text', () =>
+      this.sender.sendText(
+        sub,
+        paid
+          ? `🙏 We could not find a pick good enough for your <b>${esc(product.name)}</b>. Our team will refund you.`
+          : `🙏 We could not find a pick good enough for your free <b>STAKE 10</b> this time.`,
+      ),
+    );
+    return true;
   }
 
 }

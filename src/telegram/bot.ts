@@ -1,9 +1,11 @@
 import { Bot, GrammyError, InlineKeyboard, InputFile } from 'grammy';
+import { autoRetry } from '@grammyjs/auto-retry';
+import { apiThrottler } from '@grammyjs/transformer-throttler';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { MediaCache } from './media.js';
 
 const SAMPLE_CARD = fileURLToPath(new URL('../../assets/sample-card.png', import.meta.url));
-let sampleCardId: string | undefined;
-const productImageIds = new Map<string, string>();
 import type { Publication, Repo } from '../db/repo.js';
 import type { Publisher, Sender } from '../core/publisher.js';
 import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
@@ -41,8 +43,31 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
 
   /** The user's invite link: t.me/<bot>?start=r<code>. */
   const inviteLink = (sub: { ref_code: string | null }) => `https://t.me/${bot.botInfo.username}?start=r${sub.ref_code ?? ''}`;
-  const shareUrl = (sub: { ref_code: string | null }, text: string) =>
-    `https://t.me/share/url?url=${encodeURIComponent(inviteLink(sub))}&text=${encodeURIComponent(text)}`;
+  // Pacing: stay inside Telegram's limits (about 30 messages/s overall, 1/s per chat) and
+  // wait-and-retry when Telegram answers "too many requests" or the network hiccups.
+  bot.api.config.use(apiThrottler());
+  bot.api.config.use(autoRetry({ maxRetryAttempts: 3, maxDelaySeconds: 60 }));
+
+  const media = new MediaCache(repo);
+  /** sendPhoto bound to a chat, in the shape MediaCache expects. */
+  const photoTo =
+    (chatId: string | number, extra: Parameters<typeof bot.api.sendPhoto>[2]) =>
+    async (photo: string | Buffer) => {
+      const msg = await bot.api.sendPhoto(chatId, typeof photo === 'string' ? photo : new InputFile(photo, 'image.png'), extra);
+      return { messageId: msg.message_id, fileId: msg.photo.at(-1)?.file_id };
+    };
+
+  /** Share options for the user's invite link: copy, WhatsApp, Telegram, X. */
+  const shareKeyboard = (sub: { ref_code: string | null }, text: string) => {
+    const link = inviteLink(sub);
+    const enc = encodeURIComponent;
+    return new InlineKeyboard()
+      .copyText('📋 Copy my link', link)
+      .row()
+      .url('🟢 WhatsApp', `https://wa.me/?text=${enc(`${text} ${link}`)}`)
+      .url('✈️ Telegram', `https://t.me/share/url?url=${enc(link)}&text=${enc(text)}`)
+      .url('✖️ X', `https://twitter.com/intent/tweet?text=${enc(text)}&url=${enc(link)}`);
+  };
 
   // Set after creation (Sales needs the sender, the bot needs Sales).
   let sales!: Sales;
@@ -51,37 +76,29 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
   const sender: Sender = {
     async sendPick(sub, pick, product) {
       const { text, keyboard } = pickPost(pick, metrikaUrl, simulation, product);
-      // Official Metrika card.png when the engine provides it; otherwise the sample card
-      // (its Telegram file_id is reused after the first upload).
-      // Combos get our own combo card; single picks the official Metrika card.png.
-      const card = pick.legs?.length
-        ? comboCardPng(product ?? PRODUCTS.superodds, pick)
-        : await engine.getCardImage?.(pick.id, 'en').catch((e) => (console.error('card.png failed', e), null));
-      const photo = card ? new InputFile(card, 'card.png') : (sampleCardId ?? new InputFile(SAMPLE_CARD));
-      const msg = await bot.api.sendPhoto(sub.external_id, photo, {
-        caption: text,
-        parse_mode: 'HTML',
-        reply_markup: keyboard,
-      });
-      if (!card) sampleCardId ??= msg.photo.at(-1)?.file_id;
-      return msg.message_id;
+      const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: keyboard };
+      // Combos get our own combo card; single picks the official Metrika card.png. Each image
+      // is fetched and uploaded once per pick, however many subscribers receive it.
+      const id = pick.legs?.length
+        ? await media.send(`combo:${product?.id ?? 'combo'}:${pick.id}`, () => comboCardPng(product ?? PRODUCTS.superodds, pick), photoTo(sub.external_id, extra))
+        : await media.send(`card:${pick.id}`, async () => (await engine.getCardImage?.(pick.id, 'en')) ?? null, photoTo(sub.external_id, extra));
+      // No card available: the sample card (also uploaded once).
+      return id ?? (await media.send('sample-card', () => readFileSync(SAMPLE_CARD), photoTo(sub.external_id, extra)))!;
     },
     async sendResult(sub, replyTo, pick, status, stats, product) {
       const { lead, text, keyboard } = resultReply(pick, status, stats, metrikaUrl, product);
-      // Every win can bring new users: "Share your win" opens Telegram's share sheet with the user's invite link.
-      if (status === 'won' && keyboard) keyboard.row().url('📣 Share your win', shareUrl(sub, `✅ I just won @${pick.odds.toFixed(2)} with METRIKA picks 🔥 Join free:`));
+      // Every win can bring new users: "Share your win" opens the share options with the user's invite link.
+      if (status === 'won' && keyboard) keyboard.row().text('📣 Share your win', `share:win:${pick.odds.toFixed(2)}`);
       const reply = { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } };
       if (lead) {
         // Big emoji as the reply to the pick, then the result: on the verified ticket.png when Metrika has it.
         const first = await bot.api.sendMessage(sub.external_id, lead, reply);
-        const ticket = status === 'won' && !pick.legs?.length
-          ? await engine.getTicketImage?.(pick.id, 'en').catch((e) => (console.error('ticket.png failed', e), null))
-          : null;
-        if (ticket) {
-          await bot.api.sendPhoto(sub.external_id, new InputFile(ticket, 'ticket.png'), { caption: text, parse_mode: 'HTML', reply_markup: keyboard });
-        } else {
-          await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: keyboard });
-        }
+        const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: keyboard };
+        const ticket =
+          status === 'won' && !pick.legs?.length
+            ? await media.send(`ticket:${pick.id}`, async () => (await engine.getTicketImage?.(pick.id, 'en')) ?? null, photoTo(sub.external_id, extra))
+            : null;
+        if (!ticket) await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: keyboard });
         return first.message_id;
       }
       const msg = await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: keyboard, ...reply });
@@ -89,17 +106,15 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
     },
     async sendOffer(sub, offer, product, offerCtx) {
       const { text, keyboard } = offerPost(offer, product, offerCtx);
-      // Product image (template with real catalog data); Telegram's file_id is reused after the first upload.
-      const imageKey = `${product.id}:${offerCtx.price}:${offerCtx.referencePrice}`;
-      const photo =
-        productImageIds.get(imageKey) ?? new InputFile(productCardPng(product, offerCtx.price, offerCtx.referencePrice), `${product.id}.png`);
-      const msg = await bot.api.sendPhoto(sub.external_id, photo, { caption: text, parse_mode: 'HTML', reply_markup: keyboard });
-      const fileId = msg.photo.at(-1)?.file_id;
-      if (fileId && !productImageIds.has(imageKey)) productImageIds.set(imageKey, fileId);
-      return msg.message_id;
+      // Product image (template with real catalog data), uploaded once per product and price.
+      const key = `offer:${product.id}:${offerCtx.price}:${offerCtx.referencePrice ?? ''}`;
+      const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: keyboard };
+      return (await media.send(key, () => productCardPng(product, offerCtx.price, offerCtx.referencePrice), photoTo(sub.external_id, extra)))!;
     },
-    async sendImage(sub, png, caption) {
-      const msg = await bot.api.sendPhoto(sub.external_id, new InputFile(png, 'image.png'), { caption, parse_mode: 'HTML' });
+    async sendImage(sub, png, caption, cacheKey) {
+      const extra = { caption, parse_mode: 'HTML' as const };
+      if (cacheKey) return (await media.send(cacheKey, () => png, photoTo(sub.external_id, extra)))!;
+      const msg = await bot.api.sendPhoto(sub.external_id, new InputFile(png, 'image.png'), extra);
       return msg.message_id;
     },
     async sendText(sub, html, buttons) {
@@ -223,13 +238,25 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
       `Every <b>${per} friends</b> who join with your link = <b>1 free STAKE 10</b>.`,
       `👥 Joined: <b>${joined}</b> · next gift at <b>${(Math.floor(joined / per) + 1) * per}</b>`,
       '',
-      `🔗 ${inviteLink(sub)}`,
+      `🔗 <code>${inviteLink(sub)}</code>  <i>(tap to copy)</i>`,
     ].join('\n');
-    const image = inviteCardPng({ perGift: per, joined, gifts: repo.referralGifts(sub.id) });
-    await ctx.replyWithPhoto(new InputFile(image, 'invite.png'), {
+    const gifts = repo.referralGifts(sub.id);
+    const extra = {
       caption,
+      parse_mode: 'HTML' as const,
+      reply_markup: shareKeyboard(sub, '🔥 Free winning picks from METRIKA. Join here:'),
+    };
+    await media.send(`invite:${per}:${joined % per}:${gifts}`, () => inviteCardPng({ perGift: per, joined, gifts }), photoTo(ctx.chat.id, extra));
+  });
+
+  // "Share your win": one short message with the share options (keeps the chat clean).
+  bot.callbackQuery(/^share:win:([\d.]+)$/, async (ctx) => {
+    await ctx.answerCallbackQuery();
+    if (!repo.getSubscriber(String(ctx.chat!.id))) return;
+    const sub = repo.upsertSubscriber(String(ctx.chat!.id), ctx.from.username ?? null);
+    await ctx.reply('📣 <b>Share your win</b>\nEvery 5 friends who join = <b>1 free STAKE 10</b>', {
       parse_mode: 'HTML',
-      reply_markup: new InlineKeyboard().url('📣 Share my link', shareUrl(sub, '🔥 Free winning picks from METRIKA. Join here:')),
+      reply_markup: shareKeyboard(sub, `✅ I just won @${ctx.match[1]} with METRIKA picks 🔥 Join free:`),
     });
   });
 
@@ -399,7 +426,7 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
     if (!admin(ctx.from?.id)) return;
     const sub = repo.getSubscriber(String(ctx.chat.id));
     if (!sub?.language) return ctx.reply('Send /start and choose a language first.');
-    await sales.warmUpThenOffer(sub, publisher.userStats(sub.id).run);
+    sales.startWarmUp(sub, publisher.userStats(sub.id).run); // the job runner sends the steps
   });
 
   // --- Testimonials: real comments, shared only with consent and after admin approval ---
