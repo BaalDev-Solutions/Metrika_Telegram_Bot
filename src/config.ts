@@ -27,6 +27,8 @@ export const config = {
   minOdds: num('MIN_ODDS', 1.4),
   picksPerBatch: num('PICKS_PER_BATCH', 3),
   summaryMinRun: num('SUMMARY_MIN_RUN', 4),
+  /** The user's own win run that starts a sale. */
+  saleTriggerRun: num('SALE_TRIGGER_RUN', 3),
   summaryWindow: num('SUMMARY_WINDOW', 18),
   /** Adds Win | Loss buttons under each pick so results can be simulated by hand. */
   simulation: (process.env.SIMULATION ?? ((process.env.ENGINE ?? 'mock') === 'mock' ? 'true' : 'false')) === 'true',

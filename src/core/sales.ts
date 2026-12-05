@@ -3,17 +3,19 @@ import { computeStats } from './stats.js';
 import { PLAYBOOKS, scheduleTimes } from './playbooks.js';
 import { EXPERIMENTS, getExperiment, type Experiment, type Variant } from './experiments.js';
 import { chooseArm, probabilityBest } from './policy.js';
-import { STAKE10_PRICING, choosePrice, type PriceDecision, type PricingPolicy } from './pricing.js';
+import { PRICING, STAKE10_PRICING, choosePrice, type PriceDecision, type PricingPolicy } from './pricing.js';
 import type { Pick } from '../engine/types.js';
 import type { PaymentProvider } from '../payments/index.js';
 import type { Publisher, ResolutionListener, Sender } from './publisher.js';
 import { esc } from './text.js';
 import type { StreakCardData } from '../images/streakCard.js';
-import { PRODUCTS, formatPrice, productCandidates, type Product } from './products.js';
+import { PAID_PRODUCTS, PRODUCTS, comboCandidates, formatPrice, getProduct, productCandidates, usualPrice, type Product } from './products.js';
 
 export interface SalesSettings {
-  /** Free win run that triggers the first offer (more than 3 wins = 4). */
+  /** The user's own win run that triggers a sale (3 = after 3 wins in a row). */
   triggerRun: number;
+  /** Friends who must join with a user's link for one free STAKE 10. */
+  referralsPerGift?: number;
   /** Real cap: the offer closes after this many purchases. */
   offerCap: number;
   /** Real deadline, minutes after the offer is created. */
@@ -24,17 +26,19 @@ export interface SalesSettings {
   timeUnitMs: number;
   /** A/B tests the agent runs (default: EXPERIMENTS). */
   experiments?: Experiment[];
-  /** STAKE 10 pricing policy (default: STAKE10_PRICING). */
-  pricing?: PricingPolicy;
+  /** Pricing policy per product (default: PRICING). */
+  pricing?: Record<string, PricingPolicy>;
 }
 
 const FOLLOWUP_POLICY = 'followups';
 
 /**
  * Sales logic (blueprint: rules engine + user states).
- *   free --(win run)--> offered --buy--> buyer --win--> offered
- *                          |                 \--loss--> recovery --> buyer
- *                          \--not now--> slowed
+ *   free --(own run ≥ 3, after a win)--> warm-up --> offered --buy--> buyer
+ *   buyer --win--> next offer at once   buyer --loss--> "guarantee?" --yes--> free STAKE 10
+ *   offered --No / Not now--> sale stops (until the next win)
+ * Products: STAKE 10 (single), SAFE SUPERODDS and MEGACUOTA (combos). First purchase is
+ * always STAKE 10 at its lowest price; then the agent learns which product sells best.
  */
 export class Sales implements ResolutionListener {
   constructor(
@@ -47,6 +51,8 @@ export class Sales implements ResolutionListener {
     private readonly settings: SalesSettings,
     /** Optional image renderers (kept out of core so tests need no image engine). */
     private readonly images?: { streak: (d: StreakCardData) => Buffer },
+    /** Ready-made combos from the engine (Metrika doubles/trebles). */
+    private readonly engineCombos: () => Promise<Pick[]> = async () => [],
   ) {}
 
   private sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -60,7 +66,6 @@ export class Sales implements ResolutionListener {
    *   5. the offer itself
    */
   async warmUpThenOffer(sub: Subscriber, run: number): Promise<void> {
-    const product = PRODUCTS.stake10;
     const send = (html: string) => this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, html));
     // Everything below is this user's own record (the free picks they received).
     const stats = this.publisher.userStats(sub.id);
@@ -121,43 +126,125 @@ export class Sales implements ResolutionListener {
 
   async onResolved(e: Parameters<ResolutionListener['onResolved']>[0]): Promise<void> {
     const { publication, status } = e;
-    if (publication.product === 'free') {
-      // Personal: each user is offered when *their own* run of free wins is long enough.
-      if (status !== 'won') return;
-      for (const id of e.subscriberIds) {
-        const sub = this.repo.getSubscriberById(id);
-        if (!sub || sub.status !== 'active' || sub.state !== 'free') continue;
-        const run = this.publisher.userStats(sub.id).run;
-        if (run < this.settings.triggerRun) continue;
-        this.repo.setState(sub.id, 'warming');
-        // Warm-ups run in the background so resolving a pick is not held up by the pauses.
-        void this.warmUpThenOffer(sub, run).catch((err) => console.error('warm-up failed', err));
-      }
-      return;
-    }
+    const product = getProduct(publication.product);
     for (const id of e.subscriberIds) {
       const sub = this.repo.getSubscriberById(id);
       if (!sub || sub.status !== 'active') continue;
-      if (publication.product === 'stake10' && status === 'lost') {
-        // Lost a paid pick: one free recovery STAKE 10.
-        this.repo.setState(sub.id, 'recovery');
-        await this.publisher.deliver(sub, null, 'text', () =>
-          this.sender.sendText(sub, '😤 We missed the last one. Here is your next <b>STAKE 10</b>, free.'),
-        );
-        await this.deliverProduct(sub, PRODUCTS.recovery);
-      } else if (status === 'won') {
-        this.repo.setState(sub.id, 'buyer');
-        await this.askForTestimonial(sub, publication.id);
-        await this.makeOffer(sub, 'after_win', this.publisher.userStats(sub.id).run);
-      } else {
-        // Draw, or a lost recovery pick: back to buyer, next offer on the next trigger.
-        this.repo.setState(sub.id, 'buyer');
+
+      if (product?.type === 'paid') {
+        if (status === 'won') {
+          // Won a paid product: ask for a testimonial, then try to sell the next one at once.
+          this.repo.setState(sub.id, 'buyer');
+          await this.askForTestimonial(sub, publication.id);
+          await this.makeOffer(sub, 'after_win', this.publisher.userStats(sub.id).run);
+        } else if (status === 'lost') {
+          // Lost: the result reply already showed the record; now offer the guarantee.
+          this.repo.setState(sub.id, 'buyer');
+          await this.askGuarantee(sub, publication.id);
+        } else {
+          this.repo.setState(sub.id, 'buyer');
+        }
+        continue;
       }
+      if (product) {
+        // Recovery or gift pick: back to normal; a win is a chance to sell.
+        this.repo.setState(sub.id, 'buyer');
+        if (status === 'won') await this.makeOffer(sub, 'after_win', this.publisher.userStats(sub.id).run);
+        continue;
+      }
+      // Free pick: when the user's own run is long enough and no offer is open, warm up and sell.
+      if (status !== 'won' || ['warming', 'recovery'].includes(sub.state) || this.repo.hasOpenOffer(sub.id)) continue;
+      const run = this.publisher.userStats(sub.id).run;
+      if (run < this.settings.triggerRun) continue;
+      this.repo.setState(sub.id, 'warming');
+      // Warm-ups run in the background so resolving a pick is not held up by the pauses.
+      void this.warmUpThenOffer(sub, run).catch((err) => console.error('warm-up failed', err));
     }
   }
 
+  // --- Guarantee: after a lost paid product, a free STAKE 10 if the user wants it ---------
+
+  async askGuarantee(sub: Subscriber, publicationId: number): Promise<void> {
+    if (!this.repo.offerGuarantee(sub.id, publicationId)) return;
+    await this.publisher.deliver(sub, null, 'text', () =>
+      this.sender.sendText(sub, '🔐 <b>Do you want your guarantee?</b>\nWe send you a <b>STAKE 10</b>, free.', [
+        { text: '✅ Yes, send it', data: `guar:${publicationId}:yes` },
+        { text: 'No, thanks', data: `guar:${publicationId}:no` },
+      ]),
+    );
+  }
+
+  async answerGuarantee(sub: Subscriber, publicationId: number, yes: boolean): Promise<void> {
+    if (!this.repo.claimGuarantee(sub.id, publicationId, yes)) return; // already answered
+    if (!yes) {
+      await this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, '👍 OK. The next win is coming.'));
+      return;
+    }
+    this.repo.setState(sub.id, 'recovery');
+    await this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, '🔐 <b>Guarantee activated.</b> Here is your free <b>STAKE 10</b>:'));
+    await this.deliverProduct(sub, PRODUCTS.recovery);
+  }
+
+  // --- Referrals: 1 free STAKE 10 for every N friends who join with the user's link ------
+
+  async onReferralQualified(referrerId: number): Promise<void> {
+    const referrer = this.repo.getSubscriberById(referrerId);
+    if (!referrer || referrer.status !== 'active') return;
+    const per = this.settings.referralsPerGift ?? 5;
+    const joined = this.repo.qualifiedReferrals(referrerId);
+    const earned = Math.floor(joined / per);
+    const send = (html: string) => this.publisher.deliver(referrer, null, 'text', () => this.sender.sendText(referrer, html));
+    if (this.repo.referralGifts(referrerId) >= earned) {
+      await send(`👥 A friend joined with your link: <b>${joined % per}/${per}</b> to your next free <b>STAKE 10</b>.`);
+      return;
+    }
+    while (this.repo.referralGifts(referrerId) < earned) {
+      this.repo.addReferralGift(referrerId);
+      await send(`🎁 <b>${per} friends joined with your link!</b> Here is your free <b>STAKE 10</b>:`);
+      await this.deliverProduct(referrer, PRODUCTS.gift);
+    }
+  }
+
+  /**
+   * Which product to offer and with which pick/combo. First purchase ever: STAKE 10 (cheap way in).
+   * Otherwise the product experiment chooses among the products that have a pick available now.
+   */
+  private async chooseProduct(sub: Subscriber): Promise<{ product: Product; pick: Pick } | null> {
+    const available: Array<{ product: Product; pick: Pick }> = [];
+    for (const id of PAID_PRODUCTS) {
+      const product = PRODUCTS[id];
+      const pick = await this.choosePick(sub, product);
+      if (pick) available.push({ product, pick });
+    }
+    if (available.length === 0) return null;
+    const stake10 = available.find((a) => a.product.id === 'stake10');
+    if (this.repo.purchasesBy(sub.id) === 0) return stake10 ?? available[0]!;
+    if (available.length === 1) return available[0]!;
+    const exp = getExperiment('product', this.experiments);
+    if (!exp) return stake10 ?? available[0]!;
+    const ids = new Set(available.map((a) => a.product.id));
+    const variants = exp.variants.filter((v) => v.product && ids.has(v.product as Product['id']));
+    const byArm = new Map(this.repo.armStats(exp.id).map((r) => [r.arm, r]));
+    const arm =
+      exp.mode === 'ab'
+        ? variants[Math.floor(Math.random() * variants.length)]!.id
+        : chooseArm(
+            variants.map((v) => ({ arm: v.id, successes: byArm.get(v.id)?.bought ?? 0, failures: byArm.get(v.id)?.failed ?? 0 })),
+            Math.random,
+            Object.fromEntries(variants.map((v) => [v.id, v.price ?? 1])),
+          );
+    const chosen = variants.find((v) => v.id === arm)?.product;
+    return available.find((a) => a.product.id === chosen) ?? stake10 ?? available[0]!;
+  }
+
   async makeOffer(sub: Subscriber, reason: Offer['reason'], run: number): Promise<void> {
-    const product = PRODUCTS.stake10;
+    const choice = await this.chooseProduct(sub);
+    if (!choice) {
+      // Nothing to sell right now (no pick fits any product): no offer rather than a promise we can't keep.
+      if (sub.state === 'warming') this.repo.setState(sub.id, 'free');
+      return;
+    }
+    const { product, pick } = choice;
     const offer =
       this.repo.activeOffer(product.id, reason) ??
       this.repo.createOffer({
@@ -168,21 +255,34 @@ export class Sales implements ResolutionListener {
         deadline: new Date(Date.now() + this.settings.offerMinutes * this.settings.timeUnitMs).toISOString(),
         reason,
       });
+    this.repo.insertDecision(sub.id, offer.id, 'product', product.id);
     // A/B tests: this user's headline and price for this offer.
     const copy = this.assignVariant(sub, offer, 'offer-copy');
-    await this.reservePick(sub, offer, product);
+    this.repo.reservePick(sub.id, offer.id, pick);
     this.setPrice(sub, offer);
     const price = this.priceFor(sub, offer);
     const checkout = await this.payments.checkoutButton(offer, sub, `Get ${product.name} – ${formatPrice(price, offer.currency)}`, price);
     const taken = this.repo.purchaseCount(offer.id);
     const headline = copy?.headline?.replace('{run}', String(run));
+    const referencePrice = this.referencePrice(product);
     const ok = await this.publisher.deliver(sub, null, 'offer', () =>
-      this.sender.sendOffer(sub, offer, product, { run, taken, checkout, price, headline }),
+      this.sender.sendOffer(sub, offer, product, { run, taken, checkout, price, headline, referencePrice }),
     );
     if (ok) {
       this.repo.setState(sub.id, 'offered');
       this.scheduleFollowups(sub, offer);
     }
+  }
+
+  /**
+   * The usual price shown struck through: the top of the product's price ladder. With real
+   * payments it is shown only if someone really paid it in the last 30 days.
+   */
+  referencePrice(product: Product): number | undefined {
+    const usual = usualPrice(product);
+    if (!usual) return undefined;
+    if (this.payments.simulated) return usual;
+    return this.repo.soldAtPrice(product.id, usual) ? usual : undefined;
   }
 
   /** Payment confirmed (simulated button or Kunfupay webhook). */
@@ -208,7 +308,7 @@ export class Sales implements ResolutionListener {
     this.repo.setState(sub.id, 'buyer');
     this.repo.cancelFollowups(sub.id, offer.id);
     this.repo.setDecisionOutcome(sub.id, offer.id, 'bought');
-    const product = PRODUCTS[offer.product_id as Product['id']];
+    const product = getProduct(offer.product_id) ?? PRODUCTS.stake10;
     if (opts.paid) {
       await this.publisher.deliver(sub, null, 'text', () =>
         this.sender.sendText(sub, `✅ <b>Payment received.</b> Here is your ${esc(product.name)}.`),
@@ -270,36 +370,29 @@ export class Sales implements ResolutionListener {
       this.assignVariant(sub, offer, 'price'); // price handled as an A/B test instead
       return null;
     }
+    const policies = this.settings.pricing ?? PRICING;
     const decision = choosePrice(
       {
-        purchases: this.repo.purchasesBy(sub.id),
+        purchases: this.repo.purchasesBy(sub.id, offer.product_id),
         userRun: computeStats(this.repo.userPaidResults(sub.id)).run,
         odds: this.repo.getReservedPick(sub.id, offer.id)?.odds,
       },
-      this.settings.pricing ?? STAKE10_PRICING,
+      policies[offer.product_id] ?? STAKE10_PRICING,
     );
     this.repo.insertDecision(sub.id, offer.id, 'price', `p${decision.price}`);
     return decision;
   }
 
-  /** Chooses this user's pick for the offer now (its odds set the price) and keeps it for delivery. */
-  private async reservePick(sub: Subscriber, offer: Offer, product: Product): Promise<Pick | undefined> {
-    const existing = this.repo.getReservedPick(sub.id, offer.id);
-    if (existing) return existing;
-    const pick = await this.choosePick(sub, product);
-    if (pick) this.repo.reservePick(sub.id, offer.id, pick);
-    return pick;
-  }
-
-  /** Best eligible picks for the product; buyers are split across them (group by user). */
+  /** Best eligible picks (or combos) for the product; buyers are split across them by user. */
   private async choosePick(sub: Subscriber, product: Product): Promise<Pick | undefined> {
-    const picks = productCandidates(
-      product,
-      (await this.candidates()).filter((p) => {
-        const pub = this.repo.getPublicationByPick(p.id);
-        return !pub || pub.product === product.id; // never reuse a free pick as a paid one
-      }),
-    );
+    const fresh = (await this.candidates()).filter((p) => {
+      const pub = this.repo.getPublicationByPick(p.id);
+      return !pub || pub.product === product.id; // never reuse a free pick as a paid single
+    });
+    const picks =
+      product.kind === 'combo'
+        ? comboCandidates(product, await this.engineCombos().catch(() => []), await this.candidates())
+        : productCandidates(product, fresh);
     return picks.length ? picks[sub.id % picks.length] : undefined;
   }
 
@@ -348,7 +441,7 @@ export class Sales implements ResolutionListener {
             failed,
             pending: r?.pending ?? 0,
             conversion,
-            revenuePerOffer: conversion * (v.price ?? PRODUCTS.stake10.price),
+            revenuePerOffer: conversion * (v.price ?? PRODUCTS.stake10.prices[1]!),
             pBest: pBest[v.id] ?? 0,
           };
         }),
@@ -382,7 +475,7 @@ export class Sales implements ResolutionListener {
   }
 
   private async sendFollowup(sub: Subscriber, offer: Offer, kind: Followup['kind'], now: Date): Promise<boolean> {
-    const product = PRODUCTS[offer.product_id as Product['id']];
+    const product = getProduct(offer.product_id) ?? PRODUCTS.stake10;
     const text = (html: string, buttons?: Array<{ text: string; data?: string; url?: string }>) =>
       this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, html, buttons));
 
@@ -421,7 +514,7 @@ export class Sales implements ResolutionListener {
     const offer = this.repo.getOffer(offerId);
     if (!offer) return;
     if (!yes) return this.decline(sub, offerId);
-    const product = PRODUCTS[offer.product_id as Product['id']];
+    const product = getProduct(offer.product_id) ?? PRODUCTS.stake10;
     const price = this.priceFor(sub, offer);
     const checkout = await this.payments.checkoutButton(offer, sub, `Get ${product.name} – ${formatPrice(price, offer.currency)}`, price);
     await this.publisher.deliver(sub, null, 'text', () =>
@@ -436,7 +529,7 @@ export class Sales implements ResolutionListener {
       this.repo.cancelFollowups(sub.id, offerId);
       this.repo.setDecisionOutcome(sub.id, offerId, 'no');
     }
-    this.repo.setState(sub.id, 'slowed');
+    this.repo.setState(sub.id, 'slowed'); // the sale stops; the next win can start a new one
     await this.publisher.deliver(sub, null, 'text', () =>
       this.sender.sendText(sub, '👍 <b>Understood.</b> You can keep winning, although slower, with the free picks.'),
     );
@@ -446,7 +539,7 @@ export class Sales implements ResolutionListener {
   /** Delivers the product: the pick reserved for this offer if it can still be bet on, else a fresh one. */
   private async deliverProduct(sub: Subscriber, product: Product, offerId?: number): Promise<void> {
     const reserved = offerId ? this.repo.getReservedPick(sub.id, offerId) : undefined;
-    const stillOpen = reserved && Date.parse(reserved.kickoffAt) > Date.now() + 10 * 60_000;
+    const stillOpen = reserved && (reserved.legs ?? [reserved]).every((l) => Date.parse(l.kickoffAt) > Date.now() + 10 * 60_000);
     const pick = stillOpen ? reserved : await this.choosePick(sub, product);
     if (!pick) {
       await this.publisher.deliver(sub, null, 'text', () =>
@@ -456,6 +549,7 @@ export class Sales implements ResolutionListener {
     }
     const existing = this.repo.getPublicationByPick(pick.id);
     const publicationId = existing?.id ?? this.repo.insertPublication(pick, `paid-${product.id}`, product.id);
+    if (pick.legs?.length) this.repo.insertComboLegs(publicationId, pick.legs.map((l) => l.id));
     await this.publisher.deliver(sub, publicationId, 'pick', () => this.sender.sendPick(sub, pick, product));
   }
 

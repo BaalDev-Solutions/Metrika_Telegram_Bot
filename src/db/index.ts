@@ -122,6 +122,23 @@ CREATE TABLE IF NOT EXISTS reserved_picks (
   PRIMARY KEY (subscriber_id, offer_id)
 );
 
+-- Legs of combo publications and their results.
+CREATE TABLE IF NOT EXISTS combo_legs (
+  publication_id INTEGER NOT NULL,
+  pick_id        TEXT NOT NULL,
+  status         TEXT NOT NULL DEFAULT 'open',   -- open | won | lost | void
+  PRIMARY KEY (publication_id, pick_id)
+);
+
+-- Guarantee after a lost paid product: offered, then claimed (free STAKE 10) or declined.
+CREATE TABLE IF NOT EXISTS guarantees (
+  subscriber_id  INTEGER NOT NULL,
+  publication_id INTEGER NOT NULL,
+  status         TEXT NOT NULL DEFAULT 'offered',
+  created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (subscriber_id, publication_id)
+);
+
 CREATE TABLE IF NOT EXISTS testimonials (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   subscriber_id  INTEGER NOT NULL,
@@ -157,6 +174,9 @@ export function openDb(path: string): DB {
   // Columns added after the first prototype run.
   addColumn(db, 'publications', 'product', "TEXT NOT NULL DEFAULT 'free'");
   addColumn(db, 'subscribers', 'awaiting', 'TEXT');
+  addColumn(db, 'subscribers', 'ref_code', 'TEXT');
+  addColumn(db, 'subscribers', 'referred_by', 'INTEGER');
+  addColumn(db, 'subscribers', 'referral_gifts', 'INTEGER NOT NULL DEFAULT 0');
   return db;
 }
 

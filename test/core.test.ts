@@ -85,13 +85,12 @@ test('publisher: publish once, reply to each pick post, summary after run of 4',
   assert.ok(log.some((l) => /^result 42 void ->\d+$/.test(l)));
 });
 
-test('discount: measured against the regular price, none when not cheaper', async () => {
-  const { discountPct, PRODUCTS } = await import('../src/core/products.js');
-  const p = { ...PRODUCTS.stake10, regularPrice: 29.99 };
-  assert.equal(discountPct(p, 14.99), 50);
-  assert.equal(discountPct(p, 19.99), 33);
-  assert.equal(discountPct(p, 29.99), null);
-  assert.equal(discountPct({ ...p, regularPrice: undefined }, 9.99), null);
+test('discount: against the usual (top) price, none when not cheaper', async () => {
+  const { discountPct, usualPrice, PRODUCTS } = await import('../src/core/products.js');
+  assert.equal(usualPrice(PRODUCTS.stake10), 19.99);
+  assert.equal(discountPct(19.99, 4.99), 75);
+  assert.equal(discountPct(19.99, 19.99), null);
+  assert.equal(discountPct(undefined, 9.99), null);
 });
 
 test('pricing: first purchase cheapest, then user streak and odds raise the price', async () => {

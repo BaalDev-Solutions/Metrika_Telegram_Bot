@@ -1,5 +1,5 @@
 import { PLAYBOOKS } from './playbooks.js';
-import { STAKE10_PRICING } from './pricing.js';
+import { PRICING } from './pricing.js';
 
 /**
  * Sales experiments (A/B tests). Every offer shown to a user gets one variant of each
@@ -25,6 +25,8 @@ export interface Variant {
   price?: number;
   /** Playbook id (followups experiment). */
   playbook?: string;
+  /** Product id (product experiment). */
+  product?: string;
 }
 
 export interface Experiment {
@@ -48,11 +50,24 @@ export const EXPERIMENTS: Experiment[] = [
     ],
   },
   {
+    id: 'product',
+    description: 'Which product to offer (after the first purchase, which is always STAKE 10)',
+    mode: 'bandit',
+    goal: 'revenue',
+    variants: [
+      { id: 'stake10', description: 'STAKE 10 · single pick', product: 'stake10', price: 9.99 },
+      { id: 'superodds', description: 'SAFE SUPERODDS · combo 2.50–4.50', product: 'superodds', price: 24.99 },
+      { id: 'megacuota', description: 'MEGACUOTA · combo 6.00–15.00', product: 'megacuota', price: 39.99 },
+    ],
+  },
+  {
     id: 'price',
-    description: 'STAKE 10 price (set by the user’s history and the pick odds, see pricing.ts)',
+    description: 'Price paid (set by the user’s history and the pick odds, see pricing.ts)',
     mode: 'rule',
     goal: 'revenue',
-    variants: STAKE10_PRICING.prices.map((p) => ({ id: `p${p}`, description: `€${p.toFixed(2)}`, price: p })),
+    variants: [...new Set(Object.values(PRICING).flatMap((p) => p.prices))]
+      .sort((a, b) => a - b)
+      .map((p) => ({ id: `p${p}`, description: `€${p.toFixed(2)}`, price: p })),
   },
   {
     id: 'followups',

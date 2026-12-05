@@ -10,6 +10,8 @@ export interface Stats {
   rate: number;
   /** Consecutive wins from the newest result; draws do not break it, a loss resets it. */
   run: number;
+  /** Longest run of consecutive wins in these results. */
+  best: number;
 }
 
 /** `resolved` must be newest first. */
@@ -27,6 +29,12 @@ export function computeStats(resolved: Pick<Publication, 'status'>[]): Stats {
     if (p.status === 'won') run++;
     else if (p.status === 'lost') break;
   }
+  let best = 0;
+  let current = 0;
+  for (const p of [...resolved].reverse()) {
+    if (p.status === 'won') best = Math.max(best, ++current);
+    else if (p.status === 'lost') current = 0;
+  }
   const total = wins + losses;
-  return { wins, losses, draws, total, rate: total ? Math.floor((wins / total) * 100) : 0, run };
+  return { wins, losses, draws, total, rate: total ? Math.floor((wins / total) * 100) : 0, run, best };
 }

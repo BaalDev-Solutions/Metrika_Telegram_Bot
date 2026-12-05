@@ -10,7 +10,8 @@ import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
 import { MockEngine } from '../engine/mockEngine.js';
 import { isAdmin } from '../config.js';
 import type { Sales } from '../core/sales.js';
-import { productCardPng } from '../images/productCard.js';
+import { comboCardPng, productCardPng } from '../images/productCard.js';
+import { PRODUCTS } from '../core/products.js';
 import {
   LANGUAGES,
   SUBSCRIPTION_TEXT,
@@ -37,6 +38,11 @@ interface Deps {
 export function createTelegramBot({ token, simulation, repo, publisher, engine, metrikaUrl }: Deps) {
   const bot = new Bot(token);
 
+  /** The user's invite link: t.me/<bot>?start=r<code>. */
+  const inviteLink = (sub: { ref_code: string | null }) => `https://t.me/${bot.botInfo.username}?start=r${sub.ref_code ?? ''}`;
+  const shareUrl = (sub: { ref_code: string | null }, text: string) =>
+    `https://t.me/share/url?url=${encodeURIComponent(inviteLink(sub))}&text=${encodeURIComponent(text)}`;
+
   // Set after creation (Sales needs the sender, the bot needs Sales).
   let sales!: Sales;
 
@@ -46,7 +52,10 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
       const { text, keyboard } = pickPost(pick, metrikaUrl, simulation, product);
       // Official Metrika card.png when the engine provides it; otherwise the sample card
       // (its Telegram file_id is reused after the first upload).
-      const card = await engine.getCardImage?.(pick.id, 'en').catch((e) => (console.error('card.png failed', e), null));
+      // Combos get our own combo card; single picks the official Metrika card.png.
+      const card = pick.legs?.length
+        ? comboCardPng(product ?? PRODUCTS.superodds, pick)
+        : await engine.getCardImage?.(pick.id, 'en').catch((e) => (console.error('card.png failed', e), null));
       const photo = card ? new InputFile(card, 'card.png') : (sampleCardId ?? new InputFile(SAMPLE_CARD));
       const msg = await bot.api.sendPhoto(sub.external_id, photo, {
         caption: text,
@@ -58,11 +67,13 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
     },
     async sendResult(sub, replyTo, pick, status, stats, product) {
       const { lead, text, keyboard } = resultReply(pick, status, stats, metrikaUrl, product);
+      // Every win can bring new users: "Share your win" opens Telegram's share sheet with the user's invite link.
+      if (status === 'won' && keyboard) keyboard.row().url('📣 Share your win', shareUrl(sub, `✅ I just won @${pick.odds.toFixed(2)} with METRIKA picks 🔥 Join free:`));
       const reply = { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } };
       if (lead) {
         // Big emoji as the reply to the pick, then the result: on the verified ticket.png when Metrika has it.
         const first = await bot.api.sendMessage(sub.external_id, lead, reply);
-        const ticket = status === 'won'
+        const ticket = status === 'won' && !pick.legs?.length
           ? await engine.getTicketImage?.(pick.id, 'en').catch((e) => (console.error('ticket.png failed', e), null))
           : null;
         if (ticket) {
@@ -78,8 +89,9 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
     async sendOffer(sub, offer, product, offerCtx) {
       const { text, keyboard } = offerPost(offer, product, offerCtx);
       // Product image (template with real catalog data); Telegram's file_id is reused after the first upload.
-      const imageKey = `${product.id}:${offerCtx.price}`;
-      const photo = productImageIds.get(imageKey) ?? new InputFile(productCardPng(product, offerCtx.price), `${product.id}.png`);
+      const imageKey = `${product.id}:${offerCtx.price}:${offerCtx.referencePrice}`;
+      const photo =
+        productImageIds.get(imageKey) ?? new InputFile(productCardPng(product, offerCtx.price, offerCtx.referencePrice), `${product.id}.png`);
       const msg = await bot.api.sendPhoto(sub.external_id, photo, { caption: text, parse_mode: 'HTML', reply_markup: keyboard });
       const fileId = msg.photo.at(-1)?.file_id;
       if (fileId && !productImageIds.has(imageKey)) productImageIds.set(imageKey, fileId);
@@ -162,6 +174,12 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
     if (!ctx.from) return;
     const sub = repo.upsertSubscriber(String(ctx.chat.id), ctx.from.username ?? null);
     // Deep link from a summary line: /start p<publicationId> → point at the original pick.
+    // Invite link: /start r<code> → remember who invited this user (counted once they choose a language).
+    const ref = /^r([0-9a-f]+)$/.exec(ctx.match.trim());
+    if (ref && !sub.language) {
+      const referrer = repo.getSubscriberByRefCode(ref[1]!);
+      if (referrer) repo.setReferredBy(sub.id, referrer.id);
+    }
     const deep = /^p(\d+)$/.exec(ctx.match.trim());
     if (deep) {
       await ctx.deleteMessage().catch(() => {});
@@ -180,13 +198,45 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
   bot.callbackQuery(/^lang:(\w+)$/, async (ctx) => {
     const code = ctx.match[1]!;
     const sub = repo.upsertSubscriber(String(ctx.chat!.id), ctx.from.username ?? null);
+    const firstTime = !sub.language;
     repo.setLanguage(sub.id, code);
+    // A friend who followed an invite link counts once they choose a language.
+    if (firstTime && sub.referred_by) void sales.onReferralQualified(sub.referred_by).catch((e) => console.error('referral failed', e));
     const label = LANGUAGES.find((l) => l.code === code)?.label ?? code;
     await ctx.answerCallbackQuery();
     await ctx.editMessageText(
       `✅ Language set: ${label}\n\nYou're in! You'll receive our best picks with every new batch.` +
         (code !== 'en' ? '\n\n(For now picks are sent in English.)' : ''),
     );
+  });
+
+  bot.command('invite', async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat.id));
+    if (!sub?.language) return ctx.reply('Send /start first.');
+    const per = 5;
+    const joined = repo.qualifiedReferrals(sub.id);
+    await ctx.reply(
+      [
+        '🎁 <b>INVITE YOUR FRIENDS</b>',
+        '',
+        `Every <b>${per} friends</b> who join with your link = <b>1 free STAKE 10</b>.`,
+        `👥 Joined so far: <b>${joined}</b> · next gift at <b>${(Math.floor(joined / per) + 1) * per}</b>`,
+        '',
+        `🔗 ${inviteLink(sub)}`,
+      ].join('\n'),
+      {
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true },
+        reply_markup: new InlineKeyboard().url('📣 Share my link', shareUrl(sub, '🔥 Free winning picks from METRIKA. Join here:')),
+      },
+    );
+  });
+
+  bot.callbackQuery(/^guar:(\d+):(yes|no)$/, async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat!.id));
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+    if (sub) await sales.answerGuarantee(sub, Number(ctx.match[1]), ctx.match[2] === 'yes');
   });
 
   bot.command('stats', async (ctx) => {

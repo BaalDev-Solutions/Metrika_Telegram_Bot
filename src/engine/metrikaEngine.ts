@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Batch, Operator, Pick, PickStatus, PredictionEngine } from './types.js';
+import { makeCombo } from '../core/products.js';
 
 /**
  * METRIKA TIPS Picks Feed client (Official Agent Integration Blueprint, /api/v1/external/picks/*).
@@ -72,6 +73,18 @@ export class MetrikaEngine implements PredictionEngine {
     if (res.status === 404) return null;
     const body = (await res.json()) as Record<string, any>;
     return toPick(body.pick ?? body, this.lang, await this.operatorCatalog());
+  }
+
+  /** Metrika's uncorrelated doubles and trebles for the latest batch, as combo Picks. */
+  async getCombos(): Promise<Pick[]> {
+    const res = await this.request(`${BASE_PATH}/combos?lang=${this.lang}`);
+    if (res.status === 404) return [];
+    const body = (await res.json()) as any;
+    const ops = await this.operatorCatalog();
+    return ((body.combos ?? []) as any[])
+      .map((c) => (c.legs ?? []).map((l: unknown) => toPick(l, this.lang, ops)) as Pick[])
+      .filter((legs) => legs.length >= 2)
+      .map((legs) => makeCombo(legs));
   }
 
   async getCardImage(pickId: string, lang = this.lang): Promise<Buffer | null> {

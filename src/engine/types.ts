@@ -31,6 +31,8 @@ export interface Pick {
   /** After this moment the pick must not be published (Metrika: kickoff − lead time). */
   expiresAt?: string;
   marketFamily?: string;
+  /** Combo products: the selections. `odds` is then the combined odds. */
+  legs?: Pick[];
 }
 
 export interface Batch {
@@ -52,6 +54,8 @@ export interface PredictionEngine {
   getLatestBatch(): Promise<Batch | null>;
   /** Current state of one pick (used to poll for results). */
   getPick(pickId: string): Promise<Pick | null>;
+  /** Ready-made combos (doubles, trebles) from the engine, when it has them. */
+  getCombos?(): Promise<Pick[]>;
   /** Official pick card image (PNG), when the engine provides one. */
   getCardImage?(pickId: string, lang: string): Promise<Buffer | null>;
   /** Verified winner ticket image (PNG), only for won picks. */

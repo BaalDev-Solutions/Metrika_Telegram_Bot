@@ -3,7 +3,7 @@ import { openDb } from './db/index.js';
 import { Repo } from './db/repo.js';
 import { MockEngine, createEngine } from './engine/index.js';
 import { Sales } from './core/sales.js';
-import { PRODUCTS } from './core/products.js';
+import { getProduct } from './core/products.js';
 import { KunfupayPayments, SimulatedPayments } from './payments/index.js';
 import { KunfupayClient } from './payments/kunfupay.js';
 import { streakCardPng } from './images/streakCard.js';
@@ -46,7 +46,7 @@ const { bot, sender, setSales } = createTelegramBot({
   metrikaUrl: config.metrikaUrl,
 });
 publisher.setSender(sender);
-publisher.productOf = (id) => PRODUCTS[id as keyof typeof PRODUCTS];
+publisher.productOf = (id) => getProduct(id);
 
 // Paid products are built from fresh picks: the mock makes new ones, Metrika uses its latest batch.
 const candidates = async () =>
@@ -56,17 +56,18 @@ const webhookRoutes: Record<string, WebhookHandler> = {};
 let kunfupay: KunfupayPayments | undefined;
 if (config.payments === 'kunfupay') {
   kunfupay = new KunfupayPayments(new KunfupayClient(config.kunfupayApiKey, config.kunfupayApiUrl), repo, {
-    productDescription: (offer) => `Metrika ${PRODUCTS[offer.product_id as keyof typeof PRODUCTS]?.name ?? offer.product_id}`,
+    productDescription: (offer) => `Metrika ${getProduct(offer.product_id)?.name ?? offer.product_id}`,
   });
 }
 const payments = kunfupay ?? new SimulatedPayments();
 const sales = new Sales(repo, publisher, sender, payments, candidates, {
-  triggerRun: config.summaryMinRun,
+  triggerRun: config.saleTriggerRun,
+  referralsPerGift: 5,
   offerCap: config.offerCap,
   offerMinutes: config.offerMinutes,
   warmupDelayMs: config.warmupDelaySec * 1000,
   timeUnitMs: config.fastTime ? 1000 : 60_000,
-}, { streak: streakCardPng });
+}, { streak: streakCardPng }, async () => (engine.getCombos ? engine.getCombos() : []));
 // Send due sale follow-ups every 5 seconds.
 setInterval(() => sales.processFollowups().catch((e) => console.error('follow-ups failed', e)), 5_000);
 publisher.setListener(sales);
@@ -86,6 +87,7 @@ await bot.api.setMyCommands([
   { command: 'start', description: 'Choose language and get picks' },
   { command: 'stats', description: 'Latest stats' },
   { command: 'subscription', description: 'Your plan' },
+  { command: 'invite', description: 'Invite friends, earn free picks' },
   { command: 'stop', description: 'Stop receiving picks' },
   ...(config.simulation ? [{ command: 'sim', description: 'Simulation: next pick' }] : []),
   { command: 'help', description: 'All commands' },

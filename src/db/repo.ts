@@ -10,6 +10,9 @@ export interface Subscriber {
   status: 'active' | 'blocked';
   state: string;
   awaiting: string | null;
+  ref_code: string | null;
+  referred_by: number | null;
+  referral_gifts: number;
   created_at: string;
 }
 
@@ -87,11 +90,16 @@ export class Repo {
   upsertSubscriber(externalId: string, username: string | null): Subscriber {
     this.db
       .prepare(
-        `INSERT INTO subscribers (external_id, username) VALUES (?, ?)
+        `INSERT INTO subscribers (external_id, username, ref_code) VALUES (?, ?, lower(hex(randomblob(4))))
          ON CONFLICT (channel, external_id) DO UPDATE SET username = excluded.username`,
       )
       .run(externalId, username);
-    return this.getSubscriber(externalId)!;
+    const sub = this.getSubscriber(externalId)!;
+    if (!sub.ref_code) {
+      this.db.prepare(`UPDATE subscribers SET ref_code = lower(hex(randomblob(4))) WHERE id = ?`).run(sub.id);
+      return this.getSubscriber(externalId)!;
+    }
+    return sub;
   }
 
   getSubscriber(externalId: string): Subscriber | undefined {
@@ -178,12 +186,12 @@ export class Repo {
       .all(DEST, limit) as unknown as Publication[];
   }
 
-  /** Resolved free picks this subscriber actually received, newest first (their own record). */
+  /** Every resolved pick or combo this subscriber actually received (free and paid), newest first: their own record. */
   userResolved(subscriberId: number, limit: number): Publication[] {
     return this.db
       .prepare(
         `SELECT p.* FROM publications p
-         WHERE p.product = 'free' AND p.status != 'open'
+         WHERE p.status != 'open'
            AND EXISTS (SELECT 1 FROM deliveries d WHERE d.publication_id = p.id AND d.subscriber_id = ?
                        AND d.kind = 'pick' AND d.message_id IS NOT NULL)
          ORDER BY p.resolved_at DESC, p.id DESC LIMIT ?`,
@@ -323,10 +331,128 @@ export class Repo {
     return row ? (JSON.parse(row.snapshot) as Pick) : undefined;
   }
 
-  /** Paid purchases a subscriber has made. */
-  purchasesBy(subscriberId: number): number {
-    const row = this.db.prepare(`SELECT COUNT(*) AS n FROM purchases WHERE subscriber_id = ? AND status = 'paid'`).get(subscriberId) as { n: number };
+  /** Paid purchases a subscriber has made (optionally of one product). */
+  purchasesBy(subscriberId: number, productId?: string): number {
+    const row = (
+      productId
+        ? this.db
+            .prepare(
+              `SELECT COUNT(*) AS n FROM purchases pu JOIN offers o ON o.id = pu.offer_id
+               WHERE pu.subscriber_id = ? AND pu.status = 'paid' AND o.product_id = ?`,
+            )
+            .get(subscriberId, productId)
+        : this.db.prepare(`SELECT COUNT(*) AS n FROM purchases WHERE subscriber_id = ? AND status = 'paid'`).get(subscriberId)
+    ) as { n: number };
     return row.n;
+  }
+
+  /** True if someone really paid `amount` for this product in the last `days` days. */
+  soldAtPrice(productId: string, amount: number, days = 30): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM purchases pu JOIN offers o ON o.id = pu.offer_id
+         WHERE o.product_id = ? AND pu.status = 'paid' AND pu.provider != 'simulated'
+           AND ABS(pu.amount - ?) < 0.005 AND pu.created_at > datetime('now', ?)`,
+      )
+      .get(productId, amount, `-${days} days`);
+  }
+
+  /** The user has an offer that is still open and not answered. */
+  hasOpenOffer(subscriberId: number, now = new Date()): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM sale_decisions d JOIN offers o ON o.id = d.offer_id
+         WHERE d.subscriber_id = ? AND d.outcome = 'pending' AND o.deadline > ?`,
+      )
+      .get(subscriberId, now.toISOString());
+  }
+
+  // Combos: legs and their results ---------------------------------------------------
+
+  insertComboLegs(publicationId: number, legIds: string[]): void {
+    const stmt = this.db.prepare(`INSERT OR IGNORE INTO combo_legs (publication_id, pick_id) VALUES (?, ?)`);
+    for (const id of legIds) stmt.run(publicationId, id);
+  }
+
+  /** Records a leg result; returns the open combo publications that contain this pick. */
+  setLegStatus(pickId: string, status: string): number[] {
+    this.db.prepare(`UPDATE combo_legs SET status = ? WHERE pick_id = ? AND status = 'open'`).run(status, pickId);
+    return (
+      this.db
+        .prepare(
+          `SELECT DISTINCT c.publication_id AS id FROM combo_legs c JOIN publications p ON p.id = c.publication_id
+           WHERE c.pick_id = ? AND p.status = 'open'`,
+        )
+        .all(pickId) as Array<{ id: number }>
+    ).map((r) => r.id);
+  }
+
+  legStatuses(publicationId: number): Map<string, string> {
+    const rows = this.db.prepare(`SELECT pick_id, status FROM combo_legs WHERE publication_id = ?`).all(publicationId) as Array<{ pick_id: string; status: string }>;
+    return new Map(rows.map((r) => [r.pick_id, r.status]));
+  }
+
+  /** Open legs of open combos (to poll their results). */
+  openLegs(): string[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT DISTINCT c.pick_id AS id FROM combo_legs c JOIN publications p ON p.id = c.publication_id
+           WHERE c.status = 'open' AND p.status = 'open'`,
+        )
+        .all() as Array<{ id: string }>
+    ).map((r) => r.id);
+  }
+
+  // Guarantees ----------------------------------------------------------------------
+
+  /** Offer the guarantee once per lost paid publication. */
+  offerGuarantee(subscriberId: number, publicationId: number): boolean {
+    const res = this.db
+      .prepare(`INSERT OR IGNORE INTO guarantees (subscriber_id, publication_id) VALUES (?, ?)`)
+      .run(subscriberId, publicationId);
+    return res.changes > 0;
+  }
+
+  /** Claim it: true only the first time, while it is still offered. */
+  claimGuarantee(subscriberId: number, publicationId: number, accept: boolean): boolean {
+    const res = this.db
+      .prepare(`UPDATE guarantees SET status = ? WHERE subscriber_id = ? AND publication_id = ? AND status = 'offered'`)
+      .run(accept ? 'claimed' : 'declined', subscriberId, publicationId);
+    return res.changes > 0;
+  }
+
+  // Referrals -----------------------------------------------------------------------
+
+  getSubscriberByRefCode(code: string): Subscriber | undefined {
+    return this.db.prepare(`SELECT * FROM subscribers WHERE ref_code = ?`).get(code) as Subscriber | undefined;
+  }
+
+  /** Sets who invited this user, only if not set yet and not themselves. */
+  setReferredBy(subscriberId: number, referrerId: number): boolean {
+    if (subscriberId === referrerId) return false;
+    const res = this.db
+      .prepare(`UPDATE subscribers SET referred_by = ? WHERE id = ? AND referred_by IS NULL`)
+      .run(referrerId, subscriberId);
+    return res.changes > 0;
+  }
+
+  /** Friends who joined with this user's link and chose a language (real followers). */
+  qualifiedReferrals(referrerId: number): number {
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS n FROM subscribers WHERE referred_by = ? AND language IS NOT NULL`)
+      .get(referrerId) as { n: number };
+    return row.n;
+  }
+
+  /** Free gifts already earned by referrals. */
+  referralGifts(referrerId: number): number {
+    const row = this.db.prepare(`SELECT referral_gifts AS n FROM subscribers WHERE id = ?`).get(referrerId) as { n: number };
+    return row?.n ?? 0;
+  }
+
+  addReferralGift(referrerId: number): void {
+    this.db.prepare(`UPDATE subscribers SET referral_gifts = referral_gifts + 1 WHERE id = ?`).run(referrerId);
   }
 
   /** Per arm: shown, bought, failed (no + expired), pending. */

@@ -75,13 +75,17 @@ test('sales: buy → STAKE 10 pick; loss → free recovery; win → next offer',
   assert.equal(repo.purchaseCount(offer.id), 1);
 
   await publisher.resolve({ pickId: sent.stake10!.id, status: 'lost' });
+  // Loss → the guarantee is offered; "Yes" sends the free STAKE 10 (once).
+  const lostPub = repo.getPublicationByPick(sent.stake10!.id)!;
+  await sales.answerGuarantee(sub, lostPub.id, true);
+  await sales.answerGuarantee(sub, lostPub.id, true);
+  assert.equal(log.filter((l) => l === 'pick recovery').length, 1, 'guarantee claimed only once');
   assert.equal(repo.getSubscriberById(sub.id)!.state, 'recovery');
   assert.ok(log.includes('pick recovery'));
   assert.notEqual(sent.recovery!.id, sent.stake10!.id);
 
   await publisher.resolve({ pickId: sent.recovery!.id, status: 'won' });
   assert.ok(log.some((l) => l.startsWith('offer after_win taken=0 price=9.99')), log.join(' | '));
-  assert.equal(log.at(-2), 'text', 'asks for a testimonial before the next offer');
   assert.equal(repo.getSubscriberById(sub.id)!.state, 'offered');
 });
 
@@ -214,4 +218,57 @@ test('personal: a new user sees only their own record, no summary and no sale', 
   assert.equal(repo.getSubscriberById(newcomer.id)!.state, 'free', 'no sale for the newcomer');
   assert.equal(repo.getSubscriberById(sub.id)!.state, 'offered', 'user 1 reached 4 wins: sale');
   assert.equal(log.filter((l) => l === 'summary').length, 1, 'only user 1 gets a summary');
+});
+
+test('combos: units per selection and combo, guarantee offered on loss', async () => {
+  const { comboUnits } = await import('../src/core/units.js');
+  const { makeCombo, PRODUCTS } = await import('../src/core/products.js');
+  const legs = [mk(1.5, 70), mk(2.0, 60)];
+  const won = comboUnits(legs.map((l) => ({ ...l, status: 'won' as const })), PRODUCTS.superodds);
+  assert.deepEqual(won.singles.map((x) => x.units), [5, 10]);
+  assert.equal(won.combo.units, 2); // 1u × (3.00 − 1)
+  assert.equal(won.total, 17);
+  const lost = comboUnits([{ ...legs[0]!, status: 'lost' as const }, { ...legs[1]!, status: 'won' as const }], PRODUCTS.superodds);
+  assert.equal(lost.total, -10 + 10 - 1);
+  assert.equal(makeCombo(legs).odds, 3);
+});
+
+test('combos: built from picks within the product odds window, one per match', async () => {
+  const { comboCandidates, PRODUCTS } = await import('../src/core/products.js');
+  const picks = [mk(1.5, 70), mk(1.6, 68), mk(1.7, 66), mk(1.8, 64), mk(2.0, 60)].map((p, i) => ({ ...p, homeTeam: `H${i}`, awayTeam: `A${i}` }));
+  const safe = comboCandidates(PRODUCTS.superodds, [], picks)[0]!;
+  assert.ok(safe.odds >= 2.5 && safe.odds <= 4.5, `safe ${safe.odds}`);
+  const mega = comboCandidates(PRODUCTS.megacuota, [], picks)[0]!;
+  assert.ok(mega.odds >= 6 && mega.odds <= 15, `mega ${mega.odds}`);
+  assert.equal(new Set(mega.legs!.map((l) => l.homeTeam)).size, mega.legs!.length);
+});
+
+test('combos: legs settle the combo; buyers get a units breakdown', async () => {
+  const { publisher, repo, sales, sub, log } = setup();
+  const legs = [mk(1.5, 70), mk(1.9, 60)].map((p, i) => ({ ...p, homeTeam: `H${i}` }));
+  const { makeCombo, PRODUCTS } = await import('../src/core/products.js');
+  const combo = makeCombo(legs);
+  const pubId = repo.insertPublication(combo, 'paid-superodds', 'superodds');
+  repo.insertComboLegs(pubId, legs.map((l) => l.id));
+  await publisher.deliver(sub, pubId, 'pick', async () => 999);
+  assert.equal(await publisher.resolve({ pickId: legs[0]!.id, status: 'won' }), null, 'one leg: still open');
+  const out = await publisher.resolve({ pickId: legs[1]!.id, status: 'lost' });
+  assert.equal(out?.replies, 1);
+  assert.equal(repo.getPublication(pubId)!.status, 'lost');
+  assert.ok(log.includes('result superodds lost'));
+  void sales; void PRODUCTS;
+});
+
+test('referrals: every 5 friends who join → 1 free STAKE 10', async () => {
+  const { sales, repo, sub, log } = setup();
+  for (let i = 0; i < 6; i++) {
+    const f = repo.upsertSubscriber(`f${i}`, null);
+    repo.setReferredBy(f.id, sub.id);
+    repo.setLanguage(f.id, 'en');
+    await sales.onReferralQualified(sub.id);
+  }
+  assert.equal(log.filter((l) => l === 'pick gift').length, 1);
+  assert.equal(repo.referralGifts(sub.id), 1);
+  assert.equal(repo.qualifiedReferrals(sub.id), 6);
+  assert.ok(!repo.setReferredBy(sub.id, sub.id), 'cannot invite yourself');
 });

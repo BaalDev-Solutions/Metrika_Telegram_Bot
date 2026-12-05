@@ -24,8 +24,15 @@ export const STAKE10_PRICING: PricingPolicy = {
   highOdds: 1.9,
 };
 
+/** Price ladder per paid product (first purchase of that product → lowest). */
+export const PRICING: Record<string, PricingPolicy> = {
+  stake10: STAKE10_PRICING,
+  superodds: { prices: [19.99, 24.99, 29.99], streakTiers: [3], highOdds: Infinity },
+  megacuota: { prices: [29.99, 39.99, 49.99], streakTiers: [3], highOdds: Infinity },
+};
+
 export interface PricingInput {
-  /** Paid purchases this user made before. */
+  /** Paid purchases of this product this user made before. */
   purchases: number;
   /** Consecutive wins on this user's paid picks. */
   userRun: number;

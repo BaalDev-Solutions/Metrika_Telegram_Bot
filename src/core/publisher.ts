@@ -25,6 +25,8 @@ export interface OfferContext {
   price: number;
   /** Headline chosen by the offer-copy test; {run} already filled. */
   headline?: string;
+  /** Usual price shown struck through (only when it is a price really charged). */
+  referencePrice?: number;
 }
 
 export interface Sender {
@@ -130,13 +132,54 @@ export class Publisher {
     return null;
   }
 
-  /** Apply a result: update the record, reply to every pick post, maybe post each user's summary. */
+  /**
+   * Apply a result for one pick: it may be a published pick, a leg of one or more combos,
+   * or (in simulation) a whole combo. Replies to every post, maybe posts each user's summary.
+   */
   async resolve(res: Resolution): Promise<{ replies: number; summarySent: boolean } | null> {
+    const combos = new Set(this.repo.setLegStatus(res.pickId, res.status));
     const pub = this.repo.getPublicationByPick(res.pickId);
-    if (!pub || pub.status !== 'open') return null;
+    let out: { replies: number; summarySent: boolean } | null = null;
+    if (pub && pub.status === 'open') {
+      const snap = JSON.parse(pub.snapshot) as Pick;
+      if (snap.legs?.length) {
+        // Simulation on a whole combo: win = every leg won; loss = first leg lost, the rest won.
+        snap.legs.forEach((l, i) =>
+          this.repo.setLegStatus(l.id, res.status === 'lost' ? (i === 0 ? 'lost' : 'won') : res.status),
+        );
+        combos.add(pub.id);
+      } else {
+        out = await this.resolvePublication(pub, res.status, res.score);
+      }
+    }
+    for (const id of combos) {
+      const r = await this.finishComboIfSettled(id);
+      if (r) out = { replies: (out?.replies ?? 0) + r.replies, summarySent: (out?.summarySent ?? false) || r.summarySent };
+    }
+    return out;
+  }
 
-    this.repo.resolvePublication(pub.id, res.status, res.score ?? null);
-    const pick = { ...(JSON.parse(pub.snapshot) as Pick), score: res.score };
+  /** A combo is settled when every leg has a result: any loss → lost, all void → void, else won. */
+  private async finishComboIfSettled(publicationId: number): Promise<{ replies: number; summarySent: boolean } | null> {
+    const pub = this.repo.getPublication(publicationId);
+    if (!pub || pub.status !== 'open') return null;
+    const legs = this.repo.legStatuses(pub.id);
+    const statuses = [...legs.values()];
+    if (statuses.length === 0 || statuses.includes('open')) return null;
+    const status = statuses.includes('lost') ? 'lost' : statuses.every((x) => x === 'void') ? 'void' : 'won';
+    const snap = JSON.parse(pub.snapshot) as Pick;
+    const pick: Pick = { ...snap, legs: snap.legs?.map((l) => ({ ...l, status: (legs.get(l.id) ?? 'open') as Pick['status'] })) };
+    return this.resolvePublication(pub, status, undefined, pick);
+  }
+
+  private async resolvePublication(
+    pub: Publication,
+    status: Resolution['status'],
+    score?: string,
+    pickOverride?: Pick,
+  ): Promise<{ replies: number; summarySent: boolean }> {
+    this.repo.resolvePublication(pub.id, status, score ?? null);
+    const pick = pickOverride ?? { ...(JSON.parse(pub.snapshot) as Pick), score };
     const isFree = pub.product === 'free';
     const product = isFree ? undefined : this.productOf(pub.product);
 
@@ -147,23 +190,28 @@ export class Publisher {
       if (d.status !== 'active') continue;
       const sub = this.repo.getSubscriber(d.external_id)!;
       subscriberIds.push(sub.id);
-      // Every user sees their own record: free picks they received, or their paid picks.
-      const stats = isFree ? this.userStats(sub.id) : computeStats(this.repo.userPaidResults(sub.id));
-      const ok = await this.deliver(sub, pub.id, 'result', () =>
-        this.sender.sendResult(sub, d.message_id!, pick, res.status, stats, product),
-      );
+      // Every user sees their own record: everything they received, free and paid.
+      const stats = this.userStats(sub.id);
+      const ok = await this.deliver(sub, pub.id, 'result', () => this.sender.sendResult(sub, d.message_id!, pick, status, stats, product));
       if (ok) replies++;
-      if (isFree && (await this.maybeSendUserSummary(sub))) summarySent = true;
+      if (await this.maybeSendUserSummary(sub)) summarySent = true;
     }
-    const resolved = { ...pub, status: res.status, product: pub.product };
-    await this.listener?.onResolved({ publication: resolved, status: res.status, subscriberIds, stats: this.stats() });
+    const resolved = { ...pub, status, product: pub.product };
+    await this.listener?.onResolved({ publication: resolved, status, subscriberIds, stats: this.stats() });
     return { replies, summarySent };
   }
 
   /** Poll the engine for results of open publications (fallback for missed webhooks). */
   async pollResults(): Promise<number> {
     let resolved = 0;
-    for (const pub of this.repo.openPublications()) {
+    const targets = [
+      ...this.repo.openPublications().filter((p) => !p.pick_id.startsWith('cmb-')),
+      ...this.repo.openLegs().map((id) => ({ pick_id: id })), // legs of open combos
+    ];
+    const seen = new Set<string>();
+    for (const pub of targets) {
+      if (seen.has(pub.pick_id)) continue;
+      seen.add(pub.pick_id);
       // Picks from the local mock engine cannot be looked up in a real engine.
       if (this.engine.name !== 'mock' && pub.pick_id.startsWith('mock-')) continue;
       try {
@@ -184,15 +232,15 @@ export class Publisher {
   /** Record of all free picks published (for a public channel later). Users see userStats(). */
   stats(): Stats {
     const window = computeStats(this.repo.resolved(this.settings.summaryWindow));
-    const run = computeStats(this.repo.resolved(500)).run;
-    return { ...window, run };
+    const all = computeStats(this.repo.resolved(500));
+    return { ...window, run: all.run, best: all.best };
   }
 
   /** A user's own record: the free picks they received. */
   userStats(subscriberId: number): Stats {
     const window = computeStats(this.repo.userResolved(subscriberId, this.settings.summaryWindow));
-    const run = computeStats(this.repo.userResolved(subscriberId, 500)).run;
-    return { ...window, run };
+    const all = computeStats(this.repo.userResolved(subscriberId, 500));
+    return { ...window, run: all.run, best: all.best };
   }
 
   /** Post a user's own summary when their win run reaches the threshold, once per window. */

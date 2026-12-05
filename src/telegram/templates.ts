@@ -4,6 +4,7 @@ import type { Stats } from '../core/stats.js';
 import type { Publication } from '../db/repo.js';
 import type { OfferContext, SummaryRow } from '../core/publisher.js';
 import { discountPct, formatPrice, type Product } from '../core/products.js';
+import { comboUnits, fmtUnits } from '../core/units.js';
 import type { Offer } from '../db/repo.js';
 
 /**
@@ -43,6 +44,7 @@ export function pickPost(
   simulation = false,
   product?: Product,
 ): { text: string; keyboard: InlineKeyboard } {
+  if (pick.legs?.length) return { text: comboPost(pick, product), keyboard: pickKeyboard(pick, metrikaUrl, simulation) };
   const op = pick.operator;
   const lines = [
     ...(product ? [`⭐ <b>${esc(product.name)}</b>`, ''] : []),
@@ -62,6 +64,47 @@ export function pickPost(
   return { text: lines.join('\n'), keyboard: pickKeyboard(pick, metrikaUrl, simulation) };
 }
 
+const NUM = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣'];
+
+/** Combo post: every selection with its odds, then how to bet it (combo low stake + stake 10 singles). */
+function comboPost(combo: Pick, product?: Product): string {
+  const name = product?.name ?? 'COMBO';
+  const legs = combo.legs ?? [];
+  return [
+    `🚀 <b>${esc(name)} @${combo.odds.toFixed(2)}</b>`,
+    '',
+    ...legs.flatMap((l, i) => [
+      `${NUM[i] ?? `${i + 1}.`} <b>@${l.odds.toFixed(2)}</b>  ${esc(l.homeTeam)} – ${esc(l.awayTeam)}`,
+      `      ${esc(l.selection)} <i>(${esc(l.market)})</i> · ${formatKickoff(l.kickoffAt)}`,
+    ]),
+    '',
+    '📋 <b>HOW TO BET</b>',
+    `• The combo of all ${legs.length}: <b>${product?.comboStakeUnits ?? 1}u</b> (low stake, big odds)`,
+    `• Each selection as a single: <b>${product?.singleStakeUnits ?? 10}u</b> (stake 10)`,
+    '',
+    '🔞 <i>Play responsibly</i>',
+  ].join('\n');
+}
+
+/** Units breakdown of a resolved combo, line by line. */
+function unitsLines(combo: Pick, product?: Product): string[] {
+  if (!product || !combo.legs) return [];
+  const u = comboUnits(combo.legs, product);
+  const icon = (st: string) => (st === 'won' ? '✅' : st === 'lost' ? '✖️' : '🔵');
+  return [
+    '📊 <b>Your units</b>',
+    ...u.singles.map((s) => `${icon(s.leg.status)} @${s.leg.odds.toFixed(2)} ${esc(s.leg.homeTeam)} – ${esc(s.leg.awayTeam)}: <b>${fmtUnits(s.units)}</b>`),
+    `${icon(u.combo.status)} Combo @${u.combo.odds.toFixed(2)} (${u.combo.stake}u): <b>${fmtUnits(u.combo.units)}</b>`,
+    `💰 <b>Total: ${fmtUnits(u.total)}</b>`,
+  ];
+}
+
+/** On a loss: show the record when the user is still winning overall. */
+function stillWinningLines(stats: Stats): string[] {
+  if (stats.total === 0 || stats.wins <= stats.losses) return [];
+  return [`📊 Still winning: <b>${stats.wins}/${stats.total}</b> (${stats.rate}%)` + (stats.best >= 3 ? ` · best run <b>${stats.best} in a row</b>` : '')];
+}
+
 export function resultReply(
   pick: Pick,
   status: Resolution['status'],
@@ -69,8 +112,12 @@ export function resultReply(
   metrikaUrl: string,
   product?: Product,
 ): { lead?: string; text: string; keyboard?: InlineKeyboard } {
-  if (status === 'lost') return { text: '✖️ LOST' };
-  if (status === 'void') return { text: '🔵 DRAW' };
+  const units = unitsLines(pick, product);
+  if (status === 'lost') {
+    const extra = [...units, ...stillWinningLines(stats)];
+    return { text: ['✖️ <b>LOST</b>', ...(extra.length ? ['', ...extra] : [])].join('\n') };
+  }
+  if (status === 'void') return { text: ['🔵 <b>DRAW</b>', ...(units.length ? ['', ...units] : [])].join('\n') };
   const title = product ? esc(product.name) : `STAKE ${pct(pick.stakePct)}`;
   return {
     // A lone emoji is shown large by Telegram: it goes first, as the reply to the pick.
@@ -78,7 +125,8 @@ export function resultReply(
     text: [
       `✅ <b>WINNER — ${title} ODDS ${pick.odds.toFixed(2)}</b>`,
       '',
-      product ? `📊 Your record ${stats.wins}/${stats.total} ✅` : `📊 Streak ${stats.wins}/${stats.total} ✅`,
+      ...(units.length ? [...units, ''] : []),
+      `📊 Streak ${stats.wins}/${stats.total} ✅`,
     ].join('\n'),
     keyboard: metrikaButton(metrikaUrl),
   };
@@ -96,9 +144,9 @@ export function offerPost(offer: Offer, product: Product, ctx: OfferContext): { 
     head,
     '',
     `⭐ <b>${esc(product.name)}</b>`,
-    `🎯 Odds <b>${product.minOdds.toFixed(2)}–${product.maxOdds.toFixed(2)}</b>`,
+    `🎯 Odds <b>${product.minOdds.toFixed(2)}–${product.maxOdds.toFixed(2)}</b>` + (product.kind === 'combo' ? ' · combo + stake 10 singles' : ''),
     '',
-    ...priceLines(product, ctx.price, offer.currency),
+    ...priceLines(ctx.price, offer.currency, ctx.referencePrice),
     ...(product.guarantee ? [`🔐 <b>GUARANTEE:</b> ${esc(product.guarantee)}`] : []),
     '',
     `👥 <b>${left} of ${offer.cap}</b> places left`,
@@ -113,14 +161,11 @@ export function offerPost(offer: Offer, product: Product, ctx: OfferContext): { 
   return { text, keyboard: kb };
 }
 
-/** Price block: regular price struck through, member price and real discount. */
-function priceLines(product: Product, price: number, currency: string): string[] {
-  const pct = discountPct(product, price);
-  if (pct === null || !product.regularPrice) return [`💰 <b>${formatPrice(price, currency)}</b>`];
-  return [
-    `💰 Public price: <s>${formatPrice(product.regularPrice, currency)}</s>`,
-    `💰 Channel price: <b>${formatPrice(price, currency)}</b>  🔥 <b>-${pct}%</b>`,
-  ];
+/** Price block: opportunity price, the usual price struck through and the discount. */
+function priceLines(price: number, currency: string, reference?: number): string[] {
+  const off = discountPct(reference, price);
+  if (off === null || !reference) return [`💰 <b>${formatPrice(price, currency)}</b>`];
+  return [`💰 Opportunity price: <b>${formatPrice(price, currency)}</b>  🔥 <b>-${off}%</b>`, `      Usual price: <s>${formatPrice(reference, currency)}</s>`];
 }
 
 const ICON: Record<Publication['status'], string> = { won: '✅', lost: '✖️', void: '🔵', open: '⏳' };
