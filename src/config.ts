@@ -23,6 +23,8 @@ export const config = {
   picksPerBatch: num('PICKS_PER_BATCH', 3),
   summaryMinRun: num('SUMMARY_MIN_RUN', 4),
   summaryWindow: num('SUMMARY_WINDOW', 18),
+  /** Adds Win | Loss buttons under each pick so results can be simulated by hand. */
+  simulation: (process.env.SIMULATION ?? ((process.env.ENGINE ?? 'mock') === 'mock' ? 'true' : 'false')) === 'true',
   metrikaUrl: process.env.METRIKA_URL ?? 'https://www.metrika.tips/dashboard/picks-explorer',
 };
 

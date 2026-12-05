@@ -43,7 +43,7 @@ export class Publisher {
   }
 
   /** Publish the latest batch to every active subscriber. Safe to call repeatedly. */
-  async publishLatest(): Promise<PublishReport> {
+  async publishLatest(opts: { count?: number } = {}): Promise<PublishReport> {
     const batch = await this.engine.getLatestBatch();
     if (!batch) return { batchId: null, skipped: 'no batch available', selected: [], deliveries: 0, errors: 0 };
     if (this.repo.batchPublished(batch.id)) {
@@ -52,7 +52,7 @@ export class Publisher {
 
     const selected = selectPicks(batch.picks, {
       minOdds: this.settings.minOdds,
-      count: this.settings.picksPerBatch,
+      count: opts.count ?? this.settings.picksPerBatch,
       minLeadMinutes: this.settings.minLeadMinutes,
     });
     this.repo.markBatchPublished(batch.id, this.engine.name, batch.generatedAt);

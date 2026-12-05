@@ -25,7 +25,16 @@ export function metrikaButton(url: string): InlineKeyboard {
   return new InlineKeyboard().url('🏆 Become a winner with Metrika Super IA', url);
 }
 
-export function pickPost(pick: Pick, metrikaUrl: string): { text: string; keyboard: InlineKeyboard } {
+export function pickKeyboard(pick: Pick, metrikaUrl: string, simulation: boolean): InlineKeyboard {
+  const kb = new InlineKeyboard()
+    .url(`🎯 Place your bet at ${pick.operator.name}`, pick.operator.affiliateUrl)
+    .row()
+    .url('🏆 Become a winner with Metrika Super IA', metrikaUrl);
+  if (simulation) kb.row().text('✖️ Loss', `sim:${pick.id}:lost`).text('✅ Win', `sim:${pick.id}:won`);
+  return kb;
+}
+
+export function pickPost(pick: Pick, metrikaUrl: string, simulation = false): { text: string; keyboard: InlineKeyboard } {
   const op = pick.operator;
   const lines = [
     `<b>Stake ${pct(pick.stakePct)} | Odds ${pick.odds.toFixed(2)} | Confidence ${pick.confidence}%</b>`,
@@ -37,11 +46,7 @@ export function pickPost(pick: Pick, metrikaUrl: string): { text: string; keyboa
     `Place your bet here: <a href="${esc(op.affiliateUrl)}">${esc(op.name)}</a>`,
   ];
   if (op.shortUrl) lines.push(esc(op.shortUrl));
-  const keyboard = new InlineKeyboard()
-    .url(`🎯 Place your bet at ${op.name}`, op.affiliateUrl)
-    .row()
-    .url('🏆 Become a winner with Metrika Super IA', metrikaUrl);
-  return { text: lines.join('\n'), keyboard };
+  return { text: lines.join('\n'), keyboard: pickKeyboard(pick, metrikaUrl, simulation) };
 }
 
 export function resultReply(

@@ -9,6 +9,7 @@ import {
   SUBSCRIPTION_TEXT,
   esc,
   metrikaButton,
+  pickKeyboard,
   pickPost,
   resultReply,
   statsMessage,
@@ -17,6 +18,7 @@ import {
 
 interface Deps {
   token: string;
+  simulation: boolean;
   repo: Repo;
   publisher: Publisher;
   engine: PredictionEngine;
@@ -24,13 +26,13 @@ interface Deps {
 }
 
 /** Telegram module: transport (Sender) + user commands + admin test commands. */
-export function createTelegramBot({ token, repo, publisher, engine, metrikaUrl }: Deps) {
+export function createTelegramBot({ token, simulation, repo, publisher, engine, metrikaUrl }: Deps) {
   const bot = new Bot(token);
 
   // Sender: the only place that talks to the Telegram API on behalf of the core.
   const sender: Sender = {
     async sendPick(sub, pick) {
-      const { text, keyboard } = pickPost(pick, metrikaUrl);
+      const { text, keyboard } = pickPost(pick, metrikaUrl, simulation);
       const msg = await bot.api.sendMessage(sub.external_id, text, {
         parse_mode: 'HTML',
         reply_markup: keyboard,
@@ -109,6 +111,7 @@ export function createTelegramBot({ token, repo, publisher, engine, metrikaUrl }
       lines.push(
         '',
         '<b>Admin (testing)</b>',
+        '/sim – simulation: one pick with Win | Loss buttons',
         '/batch – generate a mock batch and publish it',
         '/publish – publish the engine’s latest batch',
         '/open – list open picks with result buttons',
@@ -184,6 +187,44 @@ export function createTelegramBot({ token, repo, publisher, engine, metrikaUrl }
     if (!out) return 'Pick not found or already resolved.';
     return `Resolved ${res.status}: ${out.replies} replies${out.summarySent ? ', summary posted' : ''}.`;
   }
+
+  // --- Simulation: one pick at a time, resolved with the Win | Loss buttons ---------
+
+  async function sendSimPick(chatId: number) {
+    if (!(engine instanceof MockEngine)) return bot.api.sendMessage(chatId, 'Simulation needs ENGINE=mock.');
+    engine.generateBatch(6);
+    const report = await publisher.publishLatest({ count: 1 });
+    if (report.selected.length === 0) await bot.api.sendMessage(chatId, 'No pick passed the rules in this batch. Try /sim again.');
+  }
+
+  bot.command('sim', async (ctx) => {
+    if (!admin(ctx.from?.id)) return;
+    if (!repo.getSubscriber(String(ctx.chat.id))?.language) return ctx.reply('Send /start and choose a language first.');
+    await sendSimPick(ctx.chat.id);
+  });
+
+  bot.callbackQuery(/^sim:([^:]+):(won|lost)$/, async (ctx) => {
+    if (!admin(ctx.from.id)) return ctx.answerCallbackQuery('Admins only');
+    const [, pickId, status] = ctx.match;
+    const pub = repo.getPublicationByPick(pickId!);
+    if (!pub || pub.status !== 'open') return ctx.answerCallbackQuery('Already resolved');
+    await ctx.answerCallbackQuery(status === 'won' ? '✅ Win' : '✖️ Loss');
+    // Remove the simulation buttons, keep the operator and Metrika buttons.
+    await ctx
+      .editMessageReplyMarkup({ reply_markup: pickKeyboard(JSON.parse(pub.snapshot) as Pick, metrikaUrl, false) })
+      .catch(() => {});
+    await applyResolution({ pickId: pickId!, status: status as Resolution['status'] });
+    await ctx.reply('Simulation: send the next pick?', {
+      reply_markup: new InlineKeyboard().text('▶️ Next pick', 'sim:next'),
+    });
+  });
+
+  bot.callbackQuery('sim:next', async (ctx) => {
+    if (!admin(ctx.from.id)) return ctx.answerCallbackQuery('Admins only');
+    await ctx.answerCallbackQuery();
+    await ctx.deleteMessage().catch(() => {});
+    await sendSimPick(ctx.chat!.id);
+  });
 
   bot.command('summary', async (ctx) => {
     if (!admin(ctx.from?.id)) return;

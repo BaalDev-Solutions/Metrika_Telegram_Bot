@@ -28,6 +28,7 @@ const publisher = new Publisher(repo, engine, placeholder, {
 
 const { bot, sender } = createTelegramBot({
   token: config.telegramToken,
+  simulation: config.simulation,
   repo,
   publisher,
   engine,
@@ -40,6 +41,7 @@ await bot.api.setMyCommands([
   { command: 'stats', description: 'Latest stats' },
   { command: 'subscription', description: 'Your plan' },
   { command: 'stop', description: 'Stop receiving picks' },
+  ...(config.simulation ? [{ command: 'sim', description: 'Simulation: next pick' }] : []),
   { command: 'help', description: 'All commands' },
 ]);
 
