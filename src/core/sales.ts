@@ -82,7 +82,7 @@ export class Sales implements ResolutionListener {
       }
       try {
         const payload = JSON.parse(job.payload) as Record<string, any>;
-        const finished = job.kind === 'deliver' ? await this.runDeliverJob(sub, payload, now) : await this.runWarmUpStep(sub, job.kind, payload);
+        const finished = job.kind === 'deliver' ? await this.runDeliverJob(sub, payload) : await this.runWarmUpStep(sub, job.kind, payload);
         if (finished) {
           this.repo.setJobStatus(job.id, 'done');
           done++;
@@ -610,7 +610,7 @@ export class Sales implements ResolutionListener {
 
   /**
    * Delivers a product. If no pick fits right now, the delivery is kept as a durable job and
-   * retried until a pick is available (up to 48 h), so "it will arrive" is a promise we keep.
+   * retried until a pick is available, so "it will arrive" is a promise we keep.
    */
   private async deliverProduct(sub: Subscriber, product: Product, offerId?: number): Promise<void> {
     if (await this.tryDeliver(sub, product, offerId)) return;
@@ -620,25 +620,13 @@ export class Sales implements ResolutionListener {
     this.repo.addJob('deliver', sub.id, { productId: product.id, offerId, since: Date.now() }, new Date(Date.now() + 10 * this.settings.timeUnitMs));
   }
 
-  /** A delivery that was waiting for a pick. Returns false to be checked again later. */
-  private async runDeliverJob(sub: Subscriber, payload: Record<string, any>, now: Date): Promise<boolean> {
+  /**
+   * A delivery that was waiting for a pick. It is never dropped and there are no refunds:
+   * what the user is owed is a pick, so the job keeps checking until one fits.
+   */
+  private async runDeliverJob(sub: Subscriber, payload: Record<string, any>): Promise<boolean> {
     const product = getProduct(String(payload.productId));
     if (!product) return true;
-    if (await this.tryDeliver(sub, product, payload.offerId)) return true;
-    if (now.getTime() - Number(payload.since ?? 0) < 48 * 3600_000) return false;
-    // Gave up after 48 h: tell the user; a paid product needs a refund by the team.
-    if (sub.state === 'recovery') this.repo.setState(sub.id, 'buyer');
-    const paid = product.type === 'paid';
-    console.error(`UNDELIVERED ${product.id} for subscriber ${sub.id} (offer ${payload.offerId ?? '-'})${paid ? ' — REFUND NEEDED' : ''}`);
-    await this.publisher.deliver(sub, null, 'text', () =>
-      this.sender.sendText(
-        sub,
-        paid
-          ? `🙏 We could not find a pick good enough for your <b>${esc(product.name)}</b>. Our team will refund you.`
-          : `🙏 We could not find a pick good enough for your free <b>STAKE 10</b> this time.`,
-      ),
-    );
-    return true;
+    return this.tryDeliver(sub, product, payload.offerId);
   }
-
 }
