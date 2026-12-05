@@ -1,4 +1,8 @@
-import { Bot, GrammyError, InlineKeyboard } from 'grammy';
+import { Bot, GrammyError, InlineKeyboard, InputFile } from 'grammy';
+import { fileURLToPath } from 'node:url';
+
+const SAMPLE_CARD = fileURLToPath(new URL('../../assets/sample-card.png', import.meta.url));
+let sampleCardId: string | undefined;
 import type { Publication, Repo } from '../db/repo.js';
 import type { Publisher, Sender } from '../core/publisher.js';
 import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
@@ -33,11 +37,15 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
   const sender: Sender = {
     async sendPick(sub, pick) {
       const { text, keyboard } = pickPost(pick, metrikaUrl, simulation);
-      const msg = await bot.api.sendMessage(sub.external_id, text, {
+      // Placeholder card until Metrika renders one per pick. After the first upload
+      // Telegram's file_id is reused so the image is not uploaded again.
+      const photo = sampleCardId ?? new InputFile(SAMPLE_CARD);
+      const msg = await bot.api.sendPhoto(sub.external_id, photo, {
+        caption: text,
         parse_mode: 'HTML',
         reply_markup: keyboard,
-        link_preview_options: { is_disabled: true },
       });
+      sampleCardId ??= msg.photo.at(-1)?.file_id;
       return msg.message_id;
     },
     async sendResult(sub, replyTo, pick, status, stats) {
