@@ -366,13 +366,22 @@ export class Sales implements ResolutionListener {
     );
   }
 
-  /** Answer to "Interested?". Yes → show the offer again. No → stop pushing. */
+  /**
+   * Answer to "Interested?". Yes → one short text with the buy button (never the offer
+   * post again: keep the chat clean). No → stop pushing.
+   */
   async answerInterest(sub: Subscriber, offerId: number, yes: boolean): Promise<void> {
     const offer = this.repo.getOffer(offerId);
     if (!offer) return;
     if (!yes) return this.decline(sub, offerId);
-    await this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, '👍 <b>Great!</b> Here it is:'));
-    await this.makeOffer(sub, offer.reason, this.publisher.stats().run);
+    const product = PRODUCTS[offer.product_id as Product['id']];
+    const price = this.priceFor(sub, offer);
+    const checkout = await this.payments.checkoutButton(offer, sub, `Get ${product.name} – ${formatPrice(price, offer.currency)}`, price);
+    await this.publisher.deliver(sub, null, 'text', () =>
+      this.sender.sendText(sub, `👍 <b>Great!</b> Get your <b>${esc(product.name)}</b> here 👇`, [
+        { text: checkout.text, url: checkout.url, data: checkout.data },
+      ]),
+    );
   }
 
   async decline(sub: Subscriber, offerId?: number): Promise<void> {

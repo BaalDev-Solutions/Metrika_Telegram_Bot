@@ -163,3 +163,13 @@ test('policy: revenue goal weighs conversion by price', () => {
   for (let i = 0; i < 500; i++) picks[chooseArm(stats, Math.random, { cheap: 9.99, dear: 19.99 })]!++;
   assert.ok(picks.dear! > 450, JSON.stringify(picks));
 });
+
+test('sales: "Yes" sends one short text with the buy button, never the offer again', async () => {
+  const { sales, repo, sub, log } = setup();
+  await sales.makeOffer(sub, 'streak', 4);
+  const offer = repo.activeOffer('stake10', 'streak')!;
+  const offersBefore = log.filter((l) => l.startsWith('offer')).length;
+  await sales.answerInterest(sub, offer.id, true);
+  assert.equal(log.filter((l) => l.startsWith('offer')).length, offersBefore);
+  assert.equal(log.at(-1), 'text');
+});
