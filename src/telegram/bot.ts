@@ -76,6 +76,10 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
       if (fileId && !productImageIds.has(product.id)) productImageIds.set(product.id, fileId);
       return msg.message_id;
     },
+    async sendImage(sub, png, caption) {
+      const msg = await bot.api.sendPhoto(sub.external_id, new InputFile(png, 'image.png'), { caption, parse_mode: 'HTML' });
+      return msg.message_id;
+    },
     async sendText(sub, html, buttons) {
       let reply_markup: InlineKeyboard | undefined;
       if (buttons?.length) {

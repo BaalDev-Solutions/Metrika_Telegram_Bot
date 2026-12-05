@@ -28,6 +28,7 @@ function setup() {
     sendResult: async (_s, _r, _p, status, _st, product) => (log.push(`result ${product?.id ?? 'free'} ${status}`), ++id),
     sendSummary: async () => (log.push('summary'), ++id),
     sendOffer: async (_s, offer, _p, ctx) => (log.push(`offer ${offer.reason} taken=${ctx.taken}`), ++id),
+    sendImage: async () => 0,
     sendText: async () => (log.push('text'), ++id),
   };
   const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 1, minLeadMinutes: 30, summaryMinRun: 4, summaryWindow: 18 });

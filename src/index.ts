@@ -6,6 +6,7 @@ import { Sales } from './core/sales.js';
 import { PRODUCTS } from './core/products.js';
 import { KunfupayPayments, SimulatedPayments } from './payments/index.js';
 import { KunfupayClient } from './payments/kunfupay.js';
+import { streakCardPng } from './images/streakCard.js';
 import { startWebhookServer } from './payments/webhookServer.js';
 import { Publisher, type Sender } from './core/publisher.js';
 import { createTelegramBot } from './telegram/bot.js';
@@ -23,6 +24,7 @@ const placeholder: Sender = {
   sendResult: async () => 0,
   sendSummary: async () => 0,
   sendOffer: async () => 0,
+  sendImage: async () => 0,
   sendText: async () => 0,
 };
 const publisher = new Publisher(repo, engine, placeholder, {
@@ -60,7 +62,7 @@ const sales = new Sales(repo, publisher, sender, payments, candidates, {
   offerCap: config.offerCap,
   offerMinutes: config.offerMinutes,
   warmupDelayMs: config.warmupDelaySec * 1000,
-});
+}, { streak: streakCardPng });
 publisher.setListener(sales);
 if (kunfupay) {
   const kp = kunfupay;

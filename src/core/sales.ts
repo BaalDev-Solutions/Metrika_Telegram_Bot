@@ -3,6 +3,7 @@ import type { Pick } from '../engine/types.js';
 import type { PaymentProvider } from '../payments/index.js';
 import type { Publisher, ResolutionListener, Sender } from './publisher.js';
 import { esc } from './text.js';
+import type { StreakCardData } from '../images/streakCard.js';
 import { PRODUCTS, formatPrice, productCandidates, type Product } from './products.js';
 
 export interface SalesSettings {
@@ -31,6 +32,8 @@ export class Sales implements ResolutionListener {
     /** Fresh engine picks to build paid products from. */
     private readonly candidates: () => Promise<Pick[]>,
     private readonly settings: SalesSettings,
+    /** Optional image renderers (kept out of core so tests need no image engine). */
+    private readonly images?: { streak: (d: StreakCardData) => Buffer },
   ) {}
 
   private sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -52,7 +55,16 @@ export class Sales implements ResolutionListener {
       .reverse()
       .map((p) => JSON.parse(p.snapshot) as Pick);
 
-    await send(
+    const results = this.repo
+      .resolved(10)
+      .reverse()
+      .map((p) => p.status as 'won' | 'lost' | 'void');
+    const image = this.images?.streak({ run, results, wins: stats.wins, total: stats.total, rate: stats.rate });
+    const sendStreak = (html: string) =>
+      image
+        ? this.publisher.deliver(sub, null, 'text', () => this.sender.sendImage(sub, image, html))
+        : send(html);
+    await sendStreak(
       [
         `🔥 <b>${run} wins in a row</b>`,
         '',

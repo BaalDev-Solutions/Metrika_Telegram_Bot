@@ -29,6 +29,8 @@ export interface Sender {
   sendResult(sub: Subscriber, replyTo: number, pick: Pick, status: Resolution['status'], stats: Stats, product?: Product): Promise<number>;
   sendSummary(sub: Subscriber, window: SummaryRow[], stats: Stats): Promise<number>;
   sendOffer(sub: Subscriber, offer: Offer, product: Product, ctx: OfferContext): Promise<number>;
+  /** An image (PNG) with an HTML caption. */
+  sendImage(sub: Subscriber, png: Buffer, caption: string): Promise<number>;
   sendText(sub: Subscriber, html: string, buttons?: Array<{ text: string; data?: string; url?: string }>): Promise<number>;
 }
 
