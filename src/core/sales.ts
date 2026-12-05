@@ -1,5 +1,7 @@
 import type { Followup, Offer, Repo, Subscriber } from '../db/repo.js';
 import { computeStats } from './stats.js';
+import { PLAYBOOKS, scheduleTimes, type Playbook } from './playbooks.js';
+import { chooseArm, probabilityBest } from './policy.js';
 import type { Pick } from '../engine/types.js';
 import type { PaymentProvider } from '../payments/index.js';
 import type { Publisher, ResolutionListener, Sender } from './publisher.js';
@@ -16,13 +18,13 @@ export interface SalesSettings {
   offerMinutes: number;
   /** Pause between warm-up messages. */
   warmupDelayMs: number;
-  /** Push messages after the offer while the user has not bought or said no. */
-  followups: {
-    interestAfterMs: number; // "Interested? Yes / No"
-    recordAfterMs: number; // "We won X/Y of our last STAKE 10"
-    expiringBeforeMs: number; // "Expiring in N min" (before the real deadline)
-  };
+  /** One time unit: 60 000 ms in production (minutes), 1 000 ms in fast test mode (seconds). */
+  timeUnitMs: number;
+  /** Push playbooks the agent chooses from (default: PLAYBOOKS). */
+  playbooks?: Playbook[];
 }
+
+const FOLLOWUP_POLICY = 'followups';
 
 /**
  * Sales logic (blueprint: rules engine + user states).
@@ -159,7 +161,7 @@ export class Sales implements ResolutionListener {
         price: product.price,
         currency: product.currency,
         cap: this.settings.offerCap,
-        deadline: new Date(Date.now() + this.settings.offerMinutes * 60_000).toISOString(),
+        deadline: new Date(Date.now() + this.settings.offerMinutes * this.settings.timeUnitMs).toISOString(),
         reason,
       });
     const checkout = await this.payments.checkoutButton(offer, sub, `Get ${product.name} – ${formatPrice(offer.price, offer.currency)}`);
@@ -195,6 +197,7 @@ export class Sales implements ResolutionListener {
     });
     this.repo.setState(sub.id, 'buyer');
     this.repo.cancelFollowups(sub.id, offer.id);
+    this.repo.setDecisionOutcome(sub.id, offer.id, 'bought');
     const product = PRODUCTS[offer.product_id as Product['id']];
     if (opts.paid) {
       await this.publisher.deliver(sub, null, 'text', () =>
@@ -216,22 +219,60 @@ export class Sales implements ResolutionListener {
 
   // --- Follow-ups: pushes after the offer --------------------------------------------
 
+  private get playbooks(): Playbook[] {
+    return this.settings.playbooks ?? PLAYBOOKS;
+  }
+
+  /**
+   * The sales agent's decision: which push playbook to run for this user and offer.
+   * Chosen by Thompson sampling over past outcomes, so it shifts towards what sells.
+   */
   private scheduleFollowups(sub: Subscriber, offer: Offer): void {
-    const now = Date.now();
-    const deadline = Date.parse(offer.deadline);
-    const f = this.settings.followups;
-    const plan: Array<[Followup['kind'], number]> = [
-      ['interest', now + f.interestAfterMs],
-      ['record', now + f.recordAfterMs],
-      ['expiring', deadline - f.expiringBeforeMs],
-    ];
-    for (const [kind, at] of plan) {
-      if (at > now && at < deadline) this.repo.scheduleFollowup(sub.id, offer.id, kind, new Date(at));
-    }
+    const existing = this.repo.getDecision(sub.id, offer.id, FOLLOWUP_POLICY);
+    if (existing) return; // offer shown again (e.g. after "Yes"): keep the running playbook
+    const byArm = new Map(this.repo.armStats(FOLLOWUP_POLICY).map((r) => [r.arm, r]));
+    const arm = chooseArm(
+      this.playbooks.map((pb) => ({
+        arm: pb.id,
+        successes: byArm.get(pb.id)?.bought ?? 0,
+        failures: byArm.get(pb.id)?.failed ?? 0,
+      })),
+    );
+    this.repo.insertDecision(sub.id, offer.id, FOLLOWUP_POLICY, arm);
+    const pb = this.playbooks.find((p) => p.id === arm)!;
+    scheduleTimes(pb, Date.now(), Date.parse(offer.deadline), this.settings.timeUnitMs).forEach((step, i) =>
+      this.repo.scheduleFollowup(sub.id, offer.id, i, step.kind, new Date(step.at)),
+    );
+  }
+
+  /** What the agent has learned so far, per playbook. */
+  learningReport(): Array<{ playbook: Playbook; shown: number; bought: number; failed: number; pending: number; conversion: number; pBest: number }> {
+    const byArm = new Map(this.repo.armStats(FOLLOWUP_POLICY).map((r) => [r.arm, r]));
+    const stats = this.playbooks.map((pb) => ({
+      arm: pb.id,
+      successes: byArm.get(pb.id)?.bought ?? 0,
+      failures: byArm.get(pb.id)?.failed ?? 0,
+    }));
+    const pBest = probabilityBest(stats);
+    return this.playbooks.map((pb) => {
+      const r = byArm.get(pb.id);
+      const bought = r?.bought ?? 0;
+      const failed = r?.failed ?? 0;
+      return {
+        playbook: pb,
+        shown: r?.shown ?? 0,
+        bought,
+        failed,
+        pending: r?.pending ?? 0,
+        conversion: bought + failed ? bought / (bought + failed) : 0,
+        pBest: pBest[pb.id] ?? 0,
+      };
+    });
   }
 
   /** Sends due follow-ups. Called by a timer; skips users who bought, said no or whose offer closed. */
   async processFollowups(now = new Date()): Promise<number> {
+    this.repo.expireDecisions(now); // offers that closed without a purchase teach the agent too
     let sent = 0;
     for (const f of this.repo.dueFollowups(now)) {
       const sub = this.repo.getSubscriberById(f.subscriber_id);
@@ -295,7 +336,10 @@ export class Sales implements ResolutionListener {
   }
 
   async decline(sub: Subscriber, offerId?: number): Promise<void> {
-    if (offerId) this.repo.cancelFollowups(sub.id, offerId);
+    if (offerId) {
+      this.repo.cancelFollowups(sub.id, offerId);
+      this.repo.setDecisionOutcome(sub.id, offerId, 'no');
+    }
     this.repo.setState(sub.id, 'slowed');
     await this.publisher.deliver(sub, null, 'text', () =>
       this.sender.sendText(sub, '👍 No problem. We keep sending you free picks.'),

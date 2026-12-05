@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { Publisher, type Sender } from '../src/core/publisher.js';
 import { Sales } from '../src/core/sales.js';
 import { PRODUCTS } from '../src/core/products.js';
+import { PLAYBOOKS } from '../src/core/playbooks.js';
+import { chooseArm } from '../src/core/policy.js';
 import { openDb } from '../src/db/index.js';
 import { Repo } from '../src/db/repo.js';
 import { MockEngine } from '../src/engine/mockEngine.js';
@@ -34,7 +36,7 @@ function setup() {
   const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 1, minLeadMinutes: 30, summaryMinRun: 4, summaryWindow: 18 });
   publisher.productOf = (pid) => PRODUCTS[pid as keyof typeof PRODUCTS];
   const pool = () => Promise.resolve([mk(1.8, 75), mk(1.9, 74), mk(1.3, 90), mk(2.0, 50)]);
-  const sales = new Sales(repo, publisher, sender, new SimulatedPayments(), pool, { triggerRun: 4, offerCap: 100, offerMinutes: 120, warmupDelayMs: 0, followups: { interestAfterMs: 10 * 60_000, recordAfterMs: 30 * 60_000, expiringBeforeMs: 30 * 60_000 } });
+  const sales = new Sales(repo, publisher, sender, new SimulatedPayments(), pool, { triggerRun: 4, offerCap: 100, offerMinutes: 120, warmupDelayMs: 0, timeUnitMs: 60_000, playbooks: [PLAYBOOKS[0]!] });
   publisher.setListener(sales);
   const sub = repo.upsertSubscriber('1', 'u');
   repo.setLanguage(sub.id, 'en');
@@ -109,4 +111,34 @@ test('sales: "No" to interest stops the pushes', async () => {
   await sales.answerInterest(sub, offer.id, false);
   assert.equal(repo.getSubscriberById(sub.id)!.state, 'slowed');
   assert.equal(await sales.processFollowups(new Date(Date.now() + 200 * 60_000)), 0);
+});
+
+test('learning: decisions record their outcome', async () => {
+  const { sales, repo, sub } = setup();
+  await sales.makeOffer(sub, 'streak', 4);
+  const offer = repo.activeOffer('stake10', 'streak')!;
+  assert.equal(repo.getDecision(sub.id, offer.id, 'followups')?.arm, PLAYBOOKS[0]!.id);
+  await sales.confirmPurchase(sub, offer.id, 'ref');
+  assert.equal(repo.getDecision(sub.id, offer.id, 'followups')?.outcome, 'bought');
+
+  const other = repo.upsertSubscriber('2', 'v');
+  repo.setLanguage(other.id, 'en');
+  await sales.makeOffer(repo.getSubscriberById(other.id)!, 'streak', 4);
+  await sales.processFollowups(new Date(Date.now() + 200 * 60_000)); // offer closed
+  assert.equal(repo.getDecision(other.id, offer.id, 'followups')?.outcome, 'expired');
+  const report = sales.learningReport()[0]!;
+  assert.equal(report.bought, 1);
+  assert.equal(report.failed, 1);
+});
+
+test('policy: the playbook that sells more is chosen more often', () => {
+  const stats = [
+    { arm: 'weak', successes: 2, failures: 48 },
+    { arm: 'strong', successes: 20, failures: 30 },
+    { arm: 'new', successes: 0, failures: 0 },
+  ];
+  const picks: Record<string, number> = { weak: 0, strong: 0, new: 0 };
+  for (let i = 0; i < 2000; i++) picks[chooseArm(stats)]!++;
+  assert.ok(picks.strong! > picks.weak! * 5, JSON.stringify(picks));
+  assert.ok(picks.new! > 0, 'untried playbooks still get explored');
 });

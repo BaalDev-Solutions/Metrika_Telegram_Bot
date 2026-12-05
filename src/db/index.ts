@@ -92,10 +92,24 @@ CREATE TABLE IF NOT EXISTS followups (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   subscriber_id INTEGER NOT NULL,
   offer_id      INTEGER NOT NULL,
+  step          INTEGER NOT NULL,            -- position in the playbook
   kind          TEXT NOT NULL,               -- interest | record | expiring
   due_at        TEXT NOT NULL,               -- ISO
   status        TEXT NOT NULL DEFAULT 'pending', -- pending | sent | cancelled
-  UNIQUE (subscriber_id, offer_id, kind)
+  UNIQUE (subscriber_id, offer_id, step)
+);
+
+-- One row per offer shown to a user: which playbook the sales agent chose and what happened.
+CREATE TABLE IF NOT EXISTS sale_decisions (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  subscriber_id INTEGER NOT NULL,
+  offer_id      INTEGER NOT NULL,
+  policy        TEXT NOT NULL,               -- followups
+  arm           TEXT NOT NULL,               -- playbook id
+  outcome       TEXT NOT NULL DEFAULT 'pending', -- pending | bought | no | expired
+  created_at    TEXT NOT NULL DEFAULT (datetime('now')),
+  outcome_at    TEXT,
+  UNIQUE (subscriber_id, offer_id, policy)
 );
 
 CREATE TABLE IF NOT EXISTS testimonials (
@@ -126,6 +140,9 @@ export function openDb(path: string): DB {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+  // Prototype migration: the first follow-ups table had no `step` column.
+  const old = db.prepare(`PRAGMA table_info(followups)`).all() as Array<{ name: string }>;
+  if (old.length > 0 && !old.some((c) => c.name === 'step')) db.exec('DROP TABLE followups');
   db.exec(SCHEMA);
   // Columns added after the first prototype run.
   addColumn(db, 'publications', 'product', "TEXT NOT NULL DEFAULT 'free'");

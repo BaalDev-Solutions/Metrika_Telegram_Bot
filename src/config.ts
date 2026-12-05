@@ -28,11 +28,8 @@ export const config = {
   offerCap: num('OFFER_CAP', 100),
   offerMinutes: num('OFFER_MINUTES', 120),
   warmupDelaySec: num('WARMUP_DELAY_SEC', 4),
-  /** Sale follow-ups in minutes. Fast mode (testing) uses seconds instead. */
-  followupsFast: (process.env.FOLLOWUPS_FAST ?? 'false') === 'true',
-  followupInterestMin: num('FOLLOWUP_INTEREST_MIN', 10),
-  followupRecordMin: num('FOLLOWUP_RECORD_MIN', 30),
-  followupExpiringMin: num('FOLLOWUP_EXPIRING_MIN', 30),
+  /** Testing: offer duration and follow-up timings run in seconds instead of minutes. */
+  fastTime: (process.env.FAST_TIME ?? 'false') === 'true',
   payments: (process.env.PAYMENTS ?? 'simulated') as 'simulated' | 'kunfupay',
   kunfupayApiUrl: process.env.KUNFUPAY_API_URL ?? 'https://api.kunfupay.com',
   kunfupayApiKey: process.env.KUNFUPAY_API_KEY ?? '',

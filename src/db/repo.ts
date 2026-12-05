@@ -28,6 +28,7 @@ export interface Followup {
   id: number;
   subscriber_id: number;
   offer_id: number;
+  step: number;
   kind: 'interest' | 'record' | 'expiring';
   due_at: string;
   status: 'pending' | 'sent' | 'cancelled';
@@ -255,10 +256,58 @@ export class Repo {
 
   // Sale follow-ups ---------------------------------------------------------------
 
-  scheduleFollowup(subscriberId: number, offerId: number, kind: Followup['kind'], dueAt: Date): void {
+  scheduleFollowup(subscriberId: number, offerId: number, step: number, kind: Followup['kind'], dueAt: Date): void {
     this.db
-      .prepare(`INSERT OR IGNORE INTO followups (subscriber_id, offer_id, kind, due_at) VALUES (?, ?, ?, ?)`)
-      .run(subscriberId, offerId, kind, dueAt.toISOString());
+      .prepare(`INSERT OR IGNORE INTO followups (subscriber_id, offer_id, step, kind, due_at) VALUES (?, ?, ?, ?, ?)`)
+      .run(subscriberId, offerId, step, kind, dueAt.toISOString());
+  }
+
+  // Sales agent decisions and outcomes (what it learns from) ------------------------
+
+  getDecision(subscriberId: number, offerId: number, policy: string): { arm: string; outcome: string } | undefined {
+    return this.db
+      .prepare(`SELECT arm, outcome FROM sale_decisions WHERE subscriber_id = ? AND offer_id = ? AND policy = ?`)
+      .get(subscriberId, offerId, policy) as { arm: string; outcome: string } | undefined;
+  }
+
+  insertDecision(subscriberId: number, offerId: number, policy: string, arm: string): void {
+    this.db
+      .prepare(`INSERT OR IGNORE INTO sale_decisions (subscriber_id, offer_id, policy, arm) VALUES (?, ?, ?, ?)`)
+      .run(subscriberId, offerId, policy, arm);
+  }
+
+  /** Records the outcome once: a pending decision becomes bought, no or expired. */
+  setDecisionOutcome(subscriberId: number, offerId: number, outcome: 'bought' | 'no' | 'expired'): void {
+    this.db
+      .prepare(
+        `UPDATE sale_decisions SET outcome = ?, outcome_at = datetime('now')
+         WHERE subscriber_id = ? AND offer_id = ? AND outcome = 'pending'`,
+      )
+      .run(outcome, subscriberId, offerId);
+  }
+
+  /** Pending decisions whose offer has closed become 'expired' (no purchase). */
+  expireDecisions(now = new Date()): number {
+    const res = this.db
+      .prepare(
+        `UPDATE sale_decisions SET outcome = 'expired', outcome_at = datetime('now')
+         WHERE outcome = 'pending' AND offer_id IN (SELECT id FROM offers WHERE deadline <= ?)`,
+      )
+      .run(now.toISOString());
+    return Number(res.changes);
+  }
+
+  /** Per arm: shown, bought, failed (no + expired), pending. */
+  armStats(policy: string): Array<{ arm: string; shown: number; bought: number; failed: number; pending: number }> {
+    return this.db
+      .prepare(
+        `SELECT arm, COUNT(*) AS shown,
+                SUM(outcome = 'bought') AS bought,
+                SUM(outcome IN ('no', 'expired')) AS failed,
+                SUM(outcome = 'pending') AS pending
+         FROM sale_decisions WHERE policy = ? GROUP BY arm`,
+      )
+      .all(policy) as unknown as Array<{ arm: string; shown: number; bought: number; failed: number; pending: number }>;
   }
 
   dueFollowups(now = new Date()): Followup[] {

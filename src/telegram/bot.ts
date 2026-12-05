@@ -216,6 +216,7 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
         '/summary – force the summary post',
         '/offer – warm-up + STAKE 10 offer now',
         '/testimonials – approve shared comments',
+        '/sales – what the sales agent has learned',
         '/poll – poll the engine for results',
       );
     }
@@ -361,6 +362,18 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
     repo.setTestimonialApproved(Number(ctx.match[2]), ctx.match[1] === 'approve' ? 1 : -1);
     await ctx.answerCallbackQuery(ctx.match[1] === 'approve' ? 'Approved' : 'Rejected');
     await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+  });
+
+  bot.command('sales', async (ctx) => {
+    if (!admin(ctx.from?.id)) return;
+    const rows = sales.learningReport().sort((a, b) => b.pBest - a.pBest);
+    const lines = rows.map(
+      (r) =>
+        `<b>${esc(r.playbook.id)}</b>  ${Math.round(r.pBest * 100)}% chance best\n` +
+        `<i>${esc(r.playbook.description)}</i>\n` +
+        `Shown ${r.shown} · bought <b>${r.bought}</b> · lost ${r.failed} · open ${r.pending} · conv <b>${Math.round(r.conversion * 100)}%</b>`,
+    );
+    await ctx.reply(['🧠 <b>Sales agent: push playbooks</b>', '', ...lines].join('\n\n'), { parse_mode: 'HTML' });
   });
 
   bot.command('summary', async (ctx) => {
