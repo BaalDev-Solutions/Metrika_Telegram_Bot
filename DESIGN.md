@@ -7,7 +7,7 @@ inside these rules: it chooses, it does not invent. This keeps all images consis
 
 | Element | Rule |
 | --- | --- |
-| Canvas | 1200 × 675 (16:9), Telegram shows it full width |
+| Canvas | `card` 1200 × 675 (16:9) for products and picks · `banner` 1200 × 504 (~2.4:1) for streaks and announcements |
 | Background | Dark radial green glow (`bgCenter` → `bgEdge`) |
 | Frame | 4 px border, 36 px corners, 24 px from the edge |
 | Logo | Top-left: green "M" tile + METRIKA**TIPS** |

@@ -33,21 +33,22 @@ export function streakCardSvg(d: StreakCardData): string {
   const gap = 20;
   const rowWidth = shown.length * 2 * r + (shown.length - 1) * gap;
   const startX = cx - rowWidth / 2 + r;
-  const markers = shown.map((s, i) => marker(startX + i * (2 * r + gap), 400, r, s)).join('');
+  const markers = shown.map((s, i) => marker(startX + i * (2 * r + gap), 300, r, s)).join('');
   const headline = d.run === 1 ? '1 WIN IN A ROW' : `${d.run} WINS IN A ROW`;
 
   return frame({
     accent: 'green',
+    format: 'banner',
     tag: 'Winning streak',
     content: `
-  <text x="${cx}" y="290" text-anchor="middle" font-family="${FONT}" font-size="${TYPE.title}" font-weight="900" fill="url(#green)" letter-spacing="2">${headline}</text>
+  <text x="${cx}" y="222" text-anchor="middle" font-family="${FONT}" font-size="${TYPE.title}" font-weight="900" fill="url(#green)" letter-spacing="2">${headline}</text>
   ${markers}
   ${chips(
     [
       { text: `Record ${d.wins}/${d.total}`, width: 300 },
       { text: `${d.rate}% hit rate`, width: 280, primary: true },
     ],
-    490,
+    370,
   )}`,
   });
 }

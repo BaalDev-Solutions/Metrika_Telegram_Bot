@@ -6,6 +6,13 @@
 
 export const CANVAS = { width: 1200, height: 675, margin: 72 } as const;
 
+/** Formats: `card` 16:9 (products, picks), `banner` ~2.4:1 (streak, announcements). */
+export const FORMATS = {
+  card: { width: 1200, height: 675 },
+  banner: { width: 1200, height: 504 },
+} as const;
+export type Format = keyof typeof FORMATS;
+
 export const COLORS = {
   bgCenter: '#16351f',
   bgMid: '#0d1410',
@@ -60,8 +67,9 @@ function defs(): string {
 }
 
 /** Canvas, background, accent border, logo top-left and a tag top-right. Content goes inside. */
-export function frame(opts: { accent: Accent; tag: string; content: string }): string {
-  const { width: W, height: H, margin: M } = CANVAS;
+export function frame(opts: { accent: Accent; tag: string; content: string; format?: Format }): string {
+  const { width: W, height: H } = FORMATS[opts.format ?? 'card'];
+  const M = CANVAS.margin;
   const tagColor = opts.accent === 'gold' ? COLORS.goldLight : COLORS.green;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
   ${defs()}
