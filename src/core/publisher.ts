@@ -108,7 +108,7 @@ export class Publisher {
     return { batchId: batch.id, selected, deliveries, errors };
   }
 
-  /** Apply a result: update the record, reply to every pick post, maybe post a summary. */
+  /** Apply a result: update the record, reply to every pick post, maybe post each user's summary. */
   async resolve(res: Resolution): Promise<{ replies: number; summarySent: boolean } | null> {
     const pub = this.repo.getPublicationByPick(res.pickId);
     if (!pub || pub.status !== 'open') return null;
@@ -117,24 +117,24 @@ export class Publisher {
     const pick = { ...(JSON.parse(pub.snapshot) as Pick), score: res.score };
     const isFree = pub.product === 'free';
     const product = isFree ? undefined : this.productOf(pub.product);
-    const publicStats = this.stats();
 
     let replies = 0;
+    let summarySent = false;
     const subscriberIds: number[] = [];
     for (const d of this.repo.pickDeliveries(pub.id)) {
       if (d.status !== 'active') continue;
       const sub = this.repo.getSubscriber(d.external_id)!;
       subscriberIds.push(sub.id);
-      // Free picks show the public record; paid picks show the buyer's own record.
-      const stats = isFree ? publicStats : computeStats(this.repo.userPaidResults(sub.id));
+      // Every user sees their own record: free picks they received, or their paid picks.
+      const stats = isFree ? this.userStats(sub.id) : computeStats(this.repo.userPaidResults(sub.id));
       const ok = await this.deliver(sub, pub.id, 'result', () =>
         this.sender.sendResult(sub, d.message_id!, pick, res.status, stats, product),
       );
       if (ok) replies++;
+      if (isFree && (await this.maybeSendUserSummary(sub))) summarySent = true;
     }
-    const summarySent = isFree ? await this.maybeSendSummary() : false;
     const resolved = { ...pub, status: res.status, product: pub.product };
-    await this.listener?.onResolved({ publication: resolved, status: res.status, subscriberIds, stats: publicStats });
+    await this.listener?.onResolved({ publication: resolved, status: res.status, subscriberIds, stats: this.stats() });
     return { replies, summarySent };
   }
 
@@ -151,28 +151,34 @@ export class Publisher {
     return resolved;
   }
 
+  /** Record of all free picks published (for a public channel later). Users see userStats(). */
   stats(): Stats {
     const window = computeStats(this.repo.resolved(this.settings.summaryWindow));
     const run = computeStats(this.repo.resolved(500)).run;
     return { ...window, run };
   }
 
-  /** Post the summary when the current win run reaches the threshold, once per window. */
-  async maybeSendSummary(force = false): Promise<boolean> {
-    const resolved = this.repo.resolved(this.settings.summaryWindow);
-    if (resolved.length === 0) return false;
-    const stats = this.stats();
-    if (!force && stats.run < this.settings.summaryMinRun) return false;
-    if (!force && this.repo.summarySent(resolved[0]!.id)) return false;
+  /** A user's own record: the free picks they received. */
+  userStats(subscriberId: number): Stats {
+    const window = computeStats(this.repo.userResolved(subscriberId, this.settings.summaryWindow));
+    const run = computeStats(this.repo.userResolved(subscriberId, 500)).run;
+    return { ...window, run };
+  }
 
+  /** Post a user's own summary when their win run reaches the threshold, once per window. */
+  async maybeSendUserSummary(sub: Subscriber, force = false): Promise<boolean> {
+    const resolved = this.repo.userResolved(sub.id, this.settings.summaryWindow);
+    if (resolved.length === 0) return false;
+    const stats = this.userStats(sub.id);
+    const dest = `user:${sub.id}`;
+    if (!force && stats.run < this.settings.summaryMinRun) return false;
+    if (!force && this.repo.summarySent(resolved[0]!.id, dest)) return false;
     const window = resolved
       .slice()
       .reverse()
       .map((p) => ({ publicationId: p.id, pick: JSON.parse(p.snapshot) as Pick, status: p.status }));
-    for (const sub of this.repo.activeSubscribers()) {
-      await this.deliver(sub, null, 'summary', () => this.sender.sendSummary(sub, window, stats));
-    }
-    if (!this.repo.summarySent(resolved[0]!.id)) this.repo.insertSummary(resolved[0]!.id, stats.wins, stats.total);
+    await this.deliver(sub, null, 'summary', () => this.sender.sendSummary(sub, window, stats));
+    this.repo.insertSummary(resolved[0]!.id, stats.wins, stats.total, dest);
     return true;
   }
 

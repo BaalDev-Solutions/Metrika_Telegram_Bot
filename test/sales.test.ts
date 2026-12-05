@@ -185,3 +185,33 @@ test('sales: pricing rule — first sale cheapest, reserved pick delivered on pu
   assert.equal(sent.stake10!.id, reserved.id, 'the reserved pick is the one delivered');
   assert.ok(log.some((l) => l.includes('price=4.99')), log.join(' | '));
 });
+
+test('personal: a new user sees only their own record, no summary and no sale', async () => {
+  const { engine, publisher, repo, sub, log } = setup();
+  const results: string[] = [];
+  const orig = (publisher as any).sender.sendResult;
+  (publisher as any).sender.sendResult = async (s: any, r: any, p: any, status: any, st: any, prod: any) => {
+    results.push(`${s.external_id} ${st.wins}/${st.total}`);
+    return orig(s, r, p, status, st, prod);
+  };
+  // User 1 wins 3 in a row alone.
+  for (let i = 0; i < 3; i++) {
+    engine.generateBatch(10);
+    const [pick] = (await publisher.publishLatest()).selected;
+    await publisher.resolve({ pickId: pick!.id, status: 'won' });
+  }
+  // User 2 joins; both get the next pick, which wins.
+  const newcomer = repo.upsertSubscriber('2', 'new');
+  repo.setLanguage(newcomer.id, 'en');
+  engine.generateBatch(10);
+  const [pick] = (await publisher.publishLatest()).selected;
+  await publisher.resolve({ pickId: pick!.id, status: 'won' });
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.ok(results.includes('1 4/4'), results.join(' | '));
+  assert.ok(results.includes('2 1/1'), 'newcomer sees 1/1, not the global 4/4');
+  assert.equal(publisher.userStats(newcomer.id).run, 1);
+  assert.equal(repo.getSubscriberById(newcomer.id)!.state, 'free', 'no sale for the newcomer');
+  assert.equal(repo.getSubscriberById(sub.id)!.state, 'offered', 'user 1 reached 4 wins: sale');
+  assert.equal(log.filter((l) => l === 'summary').length, 1, 'only user 1 gets a summary');
+});

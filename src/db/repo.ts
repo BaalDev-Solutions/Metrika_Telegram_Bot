@@ -178,6 +178,19 @@ export class Repo {
       .all(DEST, limit) as unknown as Publication[];
   }
 
+  /** Resolved free picks this subscriber actually received, newest first (their own record). */
+  userResolved(subscriberId: number, limit: number): Publication[] {
+    return this.db
+      .prepare(
+        `SELECT p.* FROM publications p
+         WHERE p.product = 'free' AND p.status != 'open'
+           AND EXISTS (SELECT 1 FROM deliveries d WHERE d.publication_id = p.id AND d.subscriber_id = ?
+                       AND d.kind = 'pick' AND d.message_id IS NOT NULL)
+         ORDER BY p.resolved_at DESC, p.id DESC LIMIT ?`,
+      )
+      .all(subscriberId, limit) as unknown as Publication[];
+  }
+
   /** Resolved paid/recovery picks one subscriber received, newest first. */
   userPaidResults(subscriberId: number): Publication[] {
     return this.db
@@ -425,15 +438,16 @@ export class Repo {
 
   // Summaries -------------------------------------------------------------------
 
-  summarySent(lastPublicationId: number): boolean {
+  /** `destination` = 'user:<id>' for a personal summary. */
+  summarySent(lastPublicationId: number, destination = DEST): boolean {
     return !!this.db
       .prepare(`SELECT 1 FROM summaries WHERE destination = ? AND last_publication = ?`)
-      .get(DEST, lastPublicationId);
+      .get(destination, lastPublicationId);
   }
 
-  insertSummary(lastPublicationId: number, wins: number, total: number): void {
+  insertSummary(lastPublicationId: number, wins: number, total: number, destination = DEST): void {
     this.db
-      .prepare(`INSERT INTO summaries (destination, last_publication, wins, total) VALUES (?, ?, ?, ?)`)
-      .run(DEST, lastPublicationId, wins, total);
+      .prepare(`INSERT OR IGNORE INTO summaries (destination, last_publication, wins, total) VALUES (?, ?, ?, ?)`)
+      .run(destination, lastPublicationId, wins, total);
   }
 }

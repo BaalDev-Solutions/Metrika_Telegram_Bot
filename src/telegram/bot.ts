@@ -182,9 +182,11 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
   });
 
   bot.command('stats', async (ctx) => {
-    const stats = publisher.stats();
+    const sub = repo.getSubscriber(String(ctx.chat.id));
+    if (!sub) return ctx.reply('Send /start first.');
+    const stats = publisher.userStats(sub.id);
     const last = repo
-      .resolved(10)
+      .userResolved(sub.id, 10)
       .map((p) => ({ pick: JSON.parse(p.snapshot) as Pick, status: p.status }));
     await ctx.reply(statsMessage(stats, last), { parse_mode: 'HTML', reply_markup: metrikaButton(metrikaUrl) });
   });
@@ -331,7 +333,7 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
     if (!admin(ctx.from?.id)) return;
     const sub = repo.getSubscriber(String(ctx.chat.id));
     if (!sub?.language) return ctx.reply('Send /start and choose a language first.');
-    await sales.warmUpThenOffer(sub, publisher.stats().run);
+    await sales.warmUpThenOffer(sub, publisher.userStats(sub.id).run);
   });
 
   // --- Testimonials: real comments, shared only with consent and after admin approval ---
@@ -387,7 +389,8 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
 
   bot.command('summary', async (ctx) => {
     if (!admin(ctx.from?.id)) return;
-    const sent = await publisher.maybeSendSummary(true);
+    const sub = repo.getSubscriber(String(ctx.chat.id));
+    const sent = sub ? await publisher.maybeSendUserSummary(sub, true) : false;
     if (!sent) await ctx.reply('No resolved picks yet.');
   });
 

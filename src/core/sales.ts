@@ -62,14 +62,15 @@ export class Sales implements ResolutionListener {
   async warmUpThenOffer(sub: Subscriber, run: number): Promise<void> {
     const product = PRODUCTS.stake10;
     const send = (html: string) => this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, html));
-    const stats = this.publisher.stats();
+    // Everything below is this user's own record (the free picks they received).
+    const stats = this.publisher.userStats(sub.id);
     const lastRun = this.repo
-      .resolved(Math.max(run, 1))
+      .userResolved(sub.id, Math.max(run, 1))
       .reverse()
       .map((p) => JSON.parse(p.snapshot) as Pick);
 
     const results = this.repo
-      .resolved(10)
+      .userResolved(sub.id, 10)
       .reverse()
       .map((p) => p.status as 'won' | 'lost' | 'void');
     const image = this.images?.streak({ run, results, wins: stats.wins, total: stats.total, rate: stats.rate });
@@ -121,7 +122,17 @@ export class Sales implements ResolutionListener {
   async onResolved(e: Parameters<ResolutionListener['onResolved']>[0]): Promise<void> {
     const { publication, status } = e;
     if (publication.product === 'free') {
-      if (status === 'won' && e.stats.run >= this.settings.triggerRun) await this.offerToFreeUsers(e.stats.run);
+      // Personal: each user is offered when *their own* run of free wins is long enough.
+      if (status !== 'won') return;
+      for (const id of e.subscriberIds) {
+        const sub = this.repo.getSubscriberById(id);
+        if (!sub || sub.status !== 'active' || sub.state !== 'free') continue;
+        const run = this.publisher.userStats(sub.id).run;
+        if (run < this.settings.triggerRun) continue;
+        this.repo.setState(sub.id, 'warming');
+        // Warm-ups run in the background so resolving a pick is not held up by the pauses.
+        void this.warmUpThenOffer(sub, run).catch((err) => console.error('warm-up failed', err));
+      }
       return;
     }
     for (const id of e.subscriberIds) {
@@ -137,23 +148,12 @@ export class Sales implements ResolutionListener {
       } else if (status === 'won') {
         this.repo.setState(sub.id, 'buyer');
         await this.askForTestimonial(sub, publication.id);
-        await this.makeOffer(sub, 'after_win', e.stats.run);
+        await this.makeOffer(sub, 'after_win', this.publisher.userStats(sub.id).run);
       } else {
         // Draw, or a lost recovery pick: back to buyer, next offer on the next trigger.
         this.repo.setState(sub.id, 'buyer');
       }
     }
-  }
-
-  /** The win run is on: offer STAKE 10 to every user still on the free plan. */
-  async offerToFreeUsers(run: number): Promise<number> {
-    const users = this.repo.subscribersInState('free');
-    // Warm-ups run in the background so resolving a pick is not held up by the pauses.
-    for (const sub of users) {
-      this.repo.setState(sub.id, 'warming');
-      void this.warmUpThenOffer(sub, run).catch((e) => console.error('warm-up failed', e));
-    }
-    return users.length;
   }
 
   async makeOffer(sub: Subscriber, reason: Offer['reason'], run: number): Promise<void> {
@@ -397,7 +397,7 @@ export class Sales implements ResolutionListener {
       const own = this.repo.productResults(product.id, 12);
       const ownStats = computeStats(own);
       const useOwn = ownStats.total >= 3;
-      const st = useOwn ? ownStats : computeStats(this.repo.resolved(12));
+      const st = useOwn ? ownStats : computeStats(this.repo.userResolved(sub.id, 12));
       if (st.total === 0) return false;
       const what = useOwn ? `${esc(product.name)} picks` : 'picks';
       return text(`🏆 We won <b>${st.wins}/${st.total}</b> of our last ${what}`);
