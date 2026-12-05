@@ -64,22 +64,14 @@ export class Sales implements ResolutionListener {
       image
         ? this.publisher.deliver(sub, null, 'text', () => this.sender.sendImage(sub, image, html))
         : send(html);
+    // Phone-first copy: short lines, the key facts in bold (wins, odds, record, places, price).
     await sendStreak(
       [
-        `🔥 <b>${run} wins in a row</b>`,
+        `🔥 <b>${run} WINS IN A ROW</b>`,
         '',
-        ...lastRun.map((p) => `✅ ${esc(p.homeTeam)} vs ${esc(p.awayTeam)} @${p.odds.toFixed(2)}`),
+        ...lastRun.map((p) => `✅ <b>@${p.odds.toFixed(2)}</b>  ${esc(p.homeTeam)} – ${esc(p.awayTeam)}`),
         '',
-        `📊 Record ${stats.wins}/${stats.total} ✅  (${stats.rate}%)`,
-      ].join('\n'),
-    );
-    await this.sleep(this.settings.warmupDelayMs);
-
-    await send(
-      [
-        '⏳ <b>Get ready.</b>',
-        '',
-        `The next prediction is our <b>best of the day</b>: the highest-confidence pick that passes our ${product.name} rules.`,
+        `📊 <b>${stats.wins}/${stats.total}</b> · <b>${stats.rate}%</b> hit rate`,
       ].join('\n'),
     );
     await this.sleep(this.settings.warmupDelayMs);
@@ -88,19 +80,26 @@ export class Sales implements ResolutionListener {
     if (testimonials.length > 0) {
       await send(
         [
-          '💬 <b>Members who won</b>',
+          '💬 <b>THEY WON</b>',
           '',
           ...testimonials.map((t) => {
             const pick = t.snapshot ? (JSON.parse(t.snapshot) as Pick) : null;
-            const detail = pick ? ` — won @${pick.odds.toFixed(2)}` : '';
-            return `“${esc(t.text)}”\n<i>${esc(t.author)}${detail}</i>`;
+            const odds = pick ? ` · <b>✅ @${pick.odds.toFixed(2)}</b>` : '';
+            return `“${esc(t.text)}”\n<i>${esc(t.author)}</i>${odds}`;
           }),
         ].join('\n\n'),
       );
       await this.sleep(this.settings.warmupDelayMs);
     }
 
-    await send(`⚠️ <b>Only ${this.settings.offerCap} places.</b> The fastest get it. When they’re gone, it’s closed.`);
+    await send(
+      [
+        '⏳ <b>GET READY</b>',
+        '',
+        `Next: our <b>BEST PICK</b> of the day 🎯`,
+        `⚠️ Only <b>${this.settings.offerCap} places</b>. First come, first served.`,
+      ].join('\n'),
+    );
     await this.sleep(this.settings.warmupDelayMs);
 
     await this.makeOffer(sub, 'streak', run);

@@ -50,9 +50,9 @@ test('sales: 4th free win in a row sends the STAKE 10 offer', async () => {
     await new Promise((r) => setTimeout(r, 10)); // warm-up runs in the background
     assert.equal(log.includes('offer streak taken=0'), i === 3, `offer only after win ${i + 1}`);
   }
-  // Warm-up: streak, get ready, scarcity (no approved testimonials yet), then the offer.
+  // Warm-up: streak, get ready + scarcity (no approved testimonials yet), then the offer.
   const tail = log.slice(log.indexOf('summary') + 1);
-  assert.deepEqual(tail, ['text', 'text', 'text', 'offer streak taken=0']);
+  assert.deepEqual(tail, ['text', 'text', 'offer streak taken=0']);
   assert.equal(repo.getSubscriberById(sub.id)!.state, 'offered');
 });
 

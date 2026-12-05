@@ -86,17 +86,16 @@ export function resultReply(
 export function offerPost(offer: Offer, product: Product, ctx: OfferContext): { text: string; keyboard: InlineKeyboard } {
   const closes = new Date(offer.deadline).toUTCString().slice(17, 22);
   const head =
-    offer.reason === 'streak'
-      ? [`🔥 <b>${ctx.run} wins in a row!</b>`, '', 'Now it’s time to go big:']
-      : ['✅ <b>You won!</b>', '', 'Keep it going with the next one:'];
+    offer.reason === 'streak' ? `🔥 <b>${ctx.run} WINS IN A ROW</b>. Your turn.` : '✅ <b>YOU WON</b>. Go again?';
+  const left = offer.cap - ctx.taken;
   const text = [
-    ...head,
-    `⭐ <b>${esc(product.name)}</b> — our highest-confidence single pick`,
-    `🎯 Odds ${product.minOdds.toFixed(2)}–${product.maxOdds.toFixed(2)}`,
-    `💶 ${formatPrice(offer.price, offer.currency)}`,
+    head,
     '',
-    `👥 ${ctx.taken}/${offer.cap} places taken`,
-    `⏰ Closes at ${closes} UTC`,
+    `⭐ <b>${esc(product.name)}</b> · <b>${formatPrice(offer.price, offer.currency)}</b>`,
+    `🎯 Odds <b>${product.minOdds.toFixed(2)}–${product.maxOdds.toFixed(2)}</b>`,
+    '',
+    `👥 <b>${left} of ${offer.cap}</b> places left`,
+    `⏰ Closes <b>${closes} UTC</b>`,
   ].join('\n');
   const kb = new InlineKeyboard();
   if (ctx.checkout.url) kb.url(ctx.checkout.text, ctx.checkout.url).row().text('✅ I’ve paid', `paid:${offer.id}`);
