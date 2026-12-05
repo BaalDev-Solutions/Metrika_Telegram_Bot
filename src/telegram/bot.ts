@@ -61,7 +61,8 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
       return msg.message_id;
     },
     async sendSummary(sub, window, stats) {
-      const msg = await bot.api.sendMessage(sub.external_id, summaryPost(window, stats), {
+      const msg = await bot.api.sendMessage(sub.external_id, summaryPost(window, stats, bot.botInfo.username ?? ""), {
+        link_preview_options: { is_disabled: true },
         parse_mode: 'HTML',
         reply_markup: metrikaButton(metrikaUrl),
       });
@@ -73,7 +74,15 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
 
   bot.command('start', async (ctx) => {
     if (!ctx.from) return;
-    repo.upsertSubscriber(String(ctx.chat.id), ctx.from.username ?? null);
+    const sub = repo.upsertSubscriber(String(ctx.chat.id), ctx.from.username ?? null);
+    // Deep link from a summary line: /start p<publicationId> → point at the original pick.
+    const deep = /^p(\d+)$/.exec(ctx.match.trim());
+    if (deep) {
+      await ctx.deleteMessage().catch(() => {});
+      const messageId = repo.pickMessageId(Number(deep[1]), sub.id);
+      if (!messageId) return ctx.reply('This pick was sent before you joined.');
+      return ctx.reply('👆 This is the pick', { reply_parameters: { message_id: messageId } });
+    }
     const kb = new InlineKeyboard();
     LANGUAGES.forEach((l, i) => {
       kb.text(l.label, `lang:${l.code}`);

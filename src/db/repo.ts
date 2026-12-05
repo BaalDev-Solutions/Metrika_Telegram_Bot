@@ -136,6 +136,17 @@ export class Repo {
       .all(publicationId) as unknown as Array<Delivery & { external_id: string; status: string }>;
   }
 
+  /** Message id of the pick post this subscriber received for a publication. */
+  pickMessageId(publicationId: number, subscriberId: number): number | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT message_id FROM deliveries WHERE publication_id = ? AND subscriber_id = ? AND kind = 'pick'
+         AND message_id IS NOT NULL ORDER BY id DESC LIMIT 1`,
+      )
+      .get(publicationId, subscriberId) as { message_id: number } | undefined;
+    return row?.message_id;
+  }
+
   // Summaries -------------------------------------------------------------------
 
   summarySent(lastPublicationId: number): boolean {

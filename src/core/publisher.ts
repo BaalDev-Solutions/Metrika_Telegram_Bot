@@ -7,11 +7,17 @@ import { computeStats, type Stats } from './stats.js';
  * Channel-neutral sender. The Telegram module implements it; a Telegram channel
  * or X destination would implement the same interface later.
  */
+export interface SummaryRow {
+  publicationId: number;
+  pick: Pick;
+  status: Publication['status'];
+}
+
 export interface Sender {
   /** Returns the message id of the post, used later to reply with the result. */
   sendPick(sub: Subscriber, pick: Pick): Promise<number>;
   sendResult(sub: Subscriber, replyTo: number, pick: Pick, status: Resolution['status'], stats: Stats): Promise<number>;
-  sendSummary(sub: Subscriber, window: Array<{ pick: Pick; status: Publication['status'] }>, stats: Stats): Promise<number>;
+  sendSummary(sub: Subscriber, window: SummaryRow[], stats: Stats): Promise<number>;
 }
 
 export interface PublisherSettings {
@@ -122,7 +128,7 @@ export class Publisher {
     const window = resolved
       .slice()
       .reverse()
-      .map((p) => ({ pick: JSON.parse(p.snapshot) as Pick, status: p.status }));
+      .map((p) => ({ publicationId: p.id, pick: JSON.parse(p.snapshot) as Pick, status: p.status }));
     for (const sub of this.repo.activeSubscribers()) {
       await this.deliver(sub, null, 'summary', () => this.sender.sendSummary(sub, window, stats));
     }

@@ -2,6 +2,7 @@ import { InlineKeyboard } from 'grammy';
 import type { Pick, Resolution } from '../engine/types.js';
 import type { Stats } from '../core/stats.js';
 import type { Publication } from '../db/repo.js';
+import type { SummaryRow } from '../core/publisher.js';
 
 /**
  * v1 message texts (English only, placeholders to refine). Kept in one file so
@@ -73,13 +74,21 @@ export function resultReply(
 
 const ICON: Record<Publication['status'], string> = { won: '✅', lost: '✖️', void: '🔵', open: '⏳' };
 
-export function summaryPost(window: Array<{ pick: Pick; status: Publication['status'] }>, stats: Stats): string {
+/**
+ * Each line links to the bot with a deep link (t.me/<bot>?start=p<publicationId>).
+ * Telegram has no links to single messages in a private bot chat, so tapping the
+ * line makes the bot reply to the original pick post, which the user can jump to.
+ */
+export function summaryPost(window: SummaryRow[], stats: Stats, botUsername: string): string {
   return [
     '📊 <b>SUMMARY</b>',
     '',
     '• Our work speaks for itself, and the results prove it.',
     '',
-    ...window.map(({ pick, status }) => `${ICON[status]} Stake ${pct(pick.stakePct)} Odds ${pick.odds.toFixed(2)}`),
+    ...window.map(
+      ({ publicationId, pick, status }) =>
+        `${ICON[status]} <a href="https://t.me/${botUsername}?start=p${publicationId}">Stake ${pct(pick.stakePct)} Odds ${pick.odds.toFixed(2)}</a>`,
+    ),
     '',
     `📊 <b>SUMMARY ${stats.wins}/${stats.total} ✅  HIT RATE ${stats.rate}% 📈</b>`,
   ].join('\n');
