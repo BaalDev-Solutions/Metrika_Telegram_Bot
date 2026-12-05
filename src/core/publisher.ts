@@ -142,10 +142,18 @@ export class Publisher {
   async pollResults(): Promise<number> {
     let resolved = 0;
     for (const pub of this.repo.openPublications()) {
-      const pick = await this.engine.getPick(pub.pick_id);
-      if (pick && (pick.status === 'won' || pick.status === 'lost' || pick.status === 'void')) {
-        await this.resolve({ pickId: pick.id, status: pick.status, score: pick.score });
-        resolved++;
+      // Picks from the local mock engine cannot be looked up in a real engine.
+      if (this.engine.name !== 'mock' && pub.pick_id.startsWith('mock-')) continue;
+      try {
+        const pick = await this.engine.getPick(pub.pick_id);
+        if (pick && (pick.status === 'won' || pick.status === 'lost' || pick.status === 'void')) {
+          await this.resolve({ pickId: pick.id, status: pick.status, score: pick.score });
+          resolved++;
+        }
+      } catch (e) {
+        const status = (e as { status?: number }).status;
+        console.error(`poll ${pub.pick_id} failed`, e instanceof Error ? e.message : e);
+        if (status === 429 || status === 503) break; // rate limited: try again next round
       }
     }
     return resolved;
