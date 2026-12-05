@@ -37,13 +37,15 @@ export function pickKeyboard(pick: Pick, metrikaUrl: string, simulation: boolean
 export function pickPost(pick: Pick, metrikaUrl: string, simulation = false): { text: string; keyboard: InlineKeyboard } {
   const op = pick.operator;
   const lines = [
-    `<b>Stake ${pct(pick.stakePct)} | Odds ${pick.odds.toFixed(2)} | Confidence ${pick.confidence}%</b>`,
-    `${esc(pick.homeTeam)} vs ${esc(pick.awayTeam)} — ${esc(pick.market)}: ${esc(pick.selection)}`,
+    `🚨 <b>Stake ${pct(pick.stakePct)} | Odds ${pick.odds.toFixed(2)}</b>`,
+    `📚 <b>Confidence ${pick.confidence}%</b>`,
+    '',
+    `👉 ${esc(pick.homeTeam)} vs ${esc(pick.awayTeam)} — ${esc(pick.market)}: ${esc(pick.selection)}`,
     `<i>${esc(pick.league)} · ${formatKickoff(pick.kickoffAt)}</i>`,
     '',
     `<b>Analysis:</b> ${esc(truncate(pick.analysis, 600))}`,
     '',
-    `Place your bet here: <a href="${esc(op.affiliateUrl)}">${esc(op.name)}</a>`,
+    `🤑 Place your bet here: <a href="${esc(op.affiliateUrl)}">${esc(op.name)}</a>`,
   ];
   if (op.shortUrl) lines.push(esc(op.shortUrl));
   return { text: lines.join('\n'), keyboard: pickKeyboard(pick, metrikaUrl, simulation) };
