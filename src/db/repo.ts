@@ -22,13 +22,25 @@ export interface Publication {
   score: string | null;
   published_at: string;
   resolved_at: string | null;
+  product: string;
+}
+
+export interface Offer {
+  id: number;
+  product_id: string;
+  price: number;
+  currency: string;
+  cap: number;
+  deadline: string;
+  reason: 'streak' | 'after_win';
+  created_at: string;
 }
 
 export interface Delivery {
   id: number;
   publication_id: number | null;
   subscriber_id: number;
-  kind: 'pick' | 'result' | 'summary';
+  kind: 'pick' | 'result' | 'summary' | 'offer' | 'text';
   message_id: number | null;
 }
 
@@ -59,6 +71,20 @@ export class Repo {
     this.db.prepare(`UPDATE subscribers SET language = ?, status = 'active', state = 'free' WHERE id = ?`).run(language, id);
   }
 
+  setState(id: number, state: string): void {
+    this.db.prepare(`UPDATE subscribers SET state = ? WHERE id = ?`).run(state, id);
+  }
+
+  getSubscriberById(id: number): Subscriber | undefined {
+    return this.db.prepare(`SELECT * FROM subscribers WHERE id = ?`).get(id) as Subscriber | undefined;
+  }
+
+  subscribersInState(state: string): Subscriber[] {
+    return this.db
+      .prepare(`SELECT * FROM subscribers WHERE channel = ? AND status = 'active' AND state = ? AND language IS NOT NULL`)
+      .all(DEST, state) as unknown as Subscriber[];
+  }
+
   setBlocked(id: number): void {
     this.db.prepare(`UPDATE subscribers SET status = 'blocked', state = 'blocked' WHERE id = ?`).run(id);
   }
@@ -84,10 +110,10 @@ export class Repo {
       .run(batchId, source, generatedAt);
   }
 
-  insertPublication(pick: Pick, batchId: string): number {
+  insertPublication(pick: Pick, batchId: string, product = 'free'): number {
     const res = this.db
-      .prepare(`INSERT INTO publications (pick_id, batch_id, destination, snapshot) VALUES (?, ?, ?, ?)`)
-      .run(pick.id, batchId, DEST, JSON.stringify(pick));
+      .prepare(`INSERT INTO publications (pick_id, batch_id, destination, snapshot, product) VALUES (?, ?, ?, ?, ?)`)
+      .run(pick.id, batchId, DEST, JSON.stringify(pick), product);
     return Number(res.lastInsertRowid);
   }
 
@@ -109,14 +135,25 @@ export class Repo {
       .run(status, score, id);
   }
 
-  /** Resolved publications, newest first. */
+  /** Resolved free publications (the public record), newest first. */
   resolved(limit: number): Publication[] {
     return this.db
       .prepare(
-        `SELECT * FROM publications WHERE destination = ? AND status != 'open'
+        `SELECT * FROM publications WHERE destination = ? AND status != 'open' AND product = 'free'
          ORDER BY resolved_at DESC, id DESC LIMIT ?`,
       )
       .all(DEST, limit) as unknown as Publication[];
+  }
+
+  /** Resolved paid/recovery picks one subscriber received, newest first. */
+  userPaidResults(subscriberId: number): Publication[] {
+    return this.db
+      .prepare(
+        `SELECT DISTINCT p.* FROM publications p JOIN deliveries d ON d.publication_id = p.id
+         WHERE d.subscriber_id = ? AND d.kind = 'pick' AND p.product != 'free' AND p.status != 'open'
+         ORDER BY p.resolved_at DESC, p.id DESC`,
+      )
+      .all(subscriberId) as unknown as Publication[];
   }
 
   // Deliveries ----------------------------------------------------------------
@@ -145,6 +182,43 @@ export class Repo {
       )
       .get(publicationId, subscriberId) as { message_id: number } | undefined;
     return row?.message_id;
+  }
+
+  // Offers and purchases --------------------------------------------------------
+
+  createOffer(o: Omit<Offer, 'id' | 'created_at'>): Offer {
+    const res = this.db
+      .prepare(`INSERT INTO offers (product_id, price, currency, cap, deadline, reason) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(o.product_id, o.price, o.currency, o.cap, o.deadline, o.reason);
+    return this.getOffer(Number(res.lastInsertRowid))!;
+  }
+
+  getOffer(id: number): Offer | undefined {
+    return this.db.prepare(`SELECT * FROM offers WHERE id = ?`).get(id) as Offer | undefined;
+  }
+
+  /** Newest offer for a product that is still open (before deadline, under cap). */
+  activeOffer(productId: string, reason: Offer['reason'], now = new Date()): Offer | undefined {
+    const offers = this.db
+      .prepare(`SELECT * FROM offers WHERE product_id = ? AND reason = ? AND deadline > ? ORDER BY id DESC`)
+      .all(productId, reason, now.toISOString()) as unknown as Offer[];
+    return offers.find((o) => this.purchaseCount(o.id) < o.cap);
+  }
+
+  purchaseCount(offerId: number): number {
+    const row = this.db.prepare(`SELECT COUNT(*) AS n FROM purchases WHERE offer_id = ? AND status = 'paid'`).get(offerId) as { n: number };
+    return row.n;
+  }
+
+  hasPurchased(offerId: number, subscriberId: number): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM purchases WHERE offer_id = ? AND subscriber_id = ?`).get(offerId, subscriberId);
+  }
+
+  insertPurchase(p: { offerId: number; subscriberId: number; provider: string; paymentRef: string | null; amount: number; currency: string }): number {
+    const res = this.db
+      .prepare(`INSERT INTO purchases (offer_id, subscriber_id, provider, payment_ref, amount, currency) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(p.offerId, p.subscriberId, p.provider, p.paymentRef, p.amount, p.currency);
+    return Number(res.lastInsertRowid);
   }
 
   // Summaries -------------------------------------------------------------------

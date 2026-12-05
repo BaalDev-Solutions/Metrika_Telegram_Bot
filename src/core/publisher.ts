@@ -1,4 +1,6 @@
-import type { Repo, Publication, Subscriber } from '../db/repo.js';
+import type { Offer, Repo, Publication, Subscriber } from '../db/repo.js';
+import type { CheckoutButton } from '../payments/index.js';
+import type { Product } from './products.js';
 import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
 import { selectPicks } from './selection.js';
 import { computeStats, type Stats } from './stats.js';
@@ -13,11 +15,26 @@ export interface SummaryRow {
   status: Publication['status'];
 }
 
+export interface OfferContext {
+  /** Current win run that triggered the offer. */
+  run: number;
+  /** Real number of purchases of this offer so far. */
+  taken: number;
+  checkout: CheckoutButton;
+}
+
 export interface Sender {
-  /** Returns the message id of the post, used later to reply with the result. */
-  sendPick(sub: Subscriber, pick: Pick): Promise<number>;
-  sendResult(sub: Subscriber, replyTo: number, pick: Pick, status: Resolution['status'], stats: Stats): Promise<number>;
+  /** Returns the message id of the post, used later to reply with the result. `product` is set for paid picks. */
+  sendPick(sub: Subscriber, pick: Pick, product?: Product): Promise<number>;
+  sendResult(sub: Subscriber, replyTo: number, pick: Pick, status: Resolution['status'], stats: Stats, product?: Product): Promise<number>;
   sendSummary(sub: Subscriber, window: SummaryRow[], stats: Stats): Promise<number>;
+  sendOffer(sub: Subscriber, offer: Offer, product: Product, ctx: OfferContext): Promise<number>;
+  sendText(sub: Subscriber, html: string): Promise<number>;
+}
+
+/** Notified after a pick is resolved and its replies are sent (used by Sales). */
+export interface ResolutionListener {
+  onResolved(e: { publication: Publication; status: Resolution['status']; subscriberIds: number[]; stats: Stats }): Promise<void>;
 }
 
 export interface PublisherSettings {
@@ -44,9 +61,18 @@ export class Publisher {
     private readonly settings: PublisherSettings,
   ) {}
 
+  private listener?: ResolutionListener;
+
   setSender(sender: Sender): void {
     this.sender = sender;
   }
+
+  setListener(listener: ResolutionListener): void {
+    this.listener = listener;
+  }
+
+  /** Product lookup for paid publications, injected to avoid a circular import. */
+  productOf: (id: string) => Product | undefined = () => undefined;
 
   /** Publish the latest batch to every active subscriber. Safe to call repeatedly. */
   async publishLatest(opts: { count?: number } = {}): Promise<PublishReport> {
@@ -83,18 +109,26 @@ export class Publisher {
 
     this.repo.resolvePublication(pub.id, res.status, res.score ?? null);
     const pick = { ...(JSON.parse(pub.snapshot) as Pick), score: res.score };
-    const stats = this.stats();
+    const isFree = pub.product === 'free';
+    const product = isFree ? undefined : this.productOf(pub.product);
+    const publicStats = this.stats();
 
     let replies = 0;
+    const subscriberIds: number[] = [];
     for (const d of this.repo.pickDeliveries(pub.id)) {
       if (d.status !== 'active') continue;
       const sub = this.repo.getSubscriber(d.external_id)!;
+      subscriberIds.push(sub.id);
+      // Free picks show the public record; paid picks show the buyer's own record.
+      const stats = isFree ? publicStats : computeStats(this.repo.userPaidResults(sub.id));
       const ok = await this.deliver(sub, pub.id, 'result', () =>
-        this.sender.sendResult(sub, d.message_id!, pick, res.status, stats),
+        this.sender.sendResult(sub, d.message_id!, pick, res.status, stats, product),
       );
       if (ok) replies++;
     }
-    const summarySent = await this.maybeSendSummary();
+    const summarySent = isFree ? await this.maybeSendSummary() : false;
+    const resolved = { ...pub, status: res.status, product: pub.product };
+    await this.listener?.onResolved({ publication: resolved, status: res.status, subscriberIds, stats: publicStats });
     return { replies, summarySent };
   }
 
@@ -136,10 +170,10 @@ export class Publisher {
     return true;
   }
 
-  private async deliver(
+  async deliver(
     sub: Subscriber,
     publicationId: number | null,
-    kind: 'pick' | 'result' | 'summary',
+    kind: 'pick' | 'result' | 'summary' | 'offer' | 'text',
     send: () => Promise<number>,
   ): Promise<boolean> {
     try {

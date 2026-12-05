@@ -1,0 +1,77 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Publisher, type Sender } from '../src/core/publisher.js';
+import { Sales } from '../src/core/sales.js';
+import { PRODUCTS } from '../src/core/products.js';
+import { openDb } from '../src/db/index.js';
+import { Repo } from '../src/db/repo.js';
+import { MockEngine } from '../src/engine/mockEngine.js';
+import { SimulatedPayments } from '../src/payments/index.js';
+import type { Pick } from '../src/engine/types.js';
+
+const future = new Date(Date.now() + 3 * 3600_000).toISOString();
+let n = 0;
+const mk = (odds: number, confidence: number): Pick => ({
+  id: `p${++n}`, sport: 'football', league: 'L', market: 'Goals', selection: 'Under 3.5', homeTeam: 'A', awayTeam: 'B',
+  kickoffAt: future, odds, confidence, stakePct: 1, analysis: '', status: 'open',
+  operator: { id: 'op', name: 'Op', affiliateUrl: 'https://op.example' },
+});
+
+function setup() {
+  const repo = new Repo(openDb(':memory:'));
+  const engine = new MockEngine();
+  const log: string[] = [];
+  let id = 0;
+  const sent: Record<string, Pick> = {};
+  const sender: Sender = {
+    sendPick: async (_s, pick, product) => { log.push(`pick ${product?.id ?? 'free'}`); sent[product?.id ?? 'free'] = pick; return ++id; },
+    sendResult: async (_s, _r, _p, status, _st, product) => (log.push(`result ${product?.id ?? 'free'} ${status}`), ++id),
+    sendSummary: async () => (log.push('summary'), ++id),
+    sendOffer: async (_s, offer, _p, ctx) => (log.push(`offer ${offer.reason} taken=${ctx.taken}`), ++id),
+    sendText: async () => (log.push('text'), ++id),
+  };
+  const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 1, minLeadMinutes: 30, summaryMinRun: 4, summaryWindow: 18 });
+  publisher.productOf = (pid) => PRODUCTS[pid as keyof typeof PRODUCTS];
+  const pool = () => Promise.resolve([mk(1.8, 75), mk(1.9, 74), mk(1.3, 90), mk(2.0, 50)]);
+  const sales = new Sales(repo, publisher, sender, new SimulatedPayments(), pool, { triggerRun: 4, offerCap: 100, offerMinutes: 120 });
+  publisher.setListener(sales);
+  const sub = repo.upsertSubscriber('1', 'u');
+  repo.setLanguage(sub.id, 'en');
+  return { repo, engine, publisher, sales, sub, log, sent };
+}
+
+test('sales: 4th free win in a row sends the STAKE 10 offer', async () => {
+  const { engine, publisher, repo, sub, log } = setup();
+  for (let i = 0; i < 4; i++) {
+    engine.generateBatch(10);
+    const [pick] = (await publisher.publishLatest()).selected;
+    await publisher.resolve({ pickId: pick!.id, status: 'won' });
+    assert.equal(log.includes('offer streak taken=0'), i === 3, `offer only after win ${i + 1}`);
+  }
+  assert.equal(repo.getSubscriberById(sub.id)!.state, 'offered');
+});
+
+test('sales: buy → STAKE 10 pick; loss → free recovery; win → next offer', async () => {
+  const { publisher, sales, repo, sub, log, sent } = setup();
+  await sales.makeOffer(sub, 'streak', 4);
+  const offer = repo.activeOffer('stake10', 'streak')!;
+  assert.equal(await sales.confirmPurchase(sub, offer.id, 'ref'), 'Payment confirmed ✅');
+  assert.equal(await sales.confirmPurchase(sub, offer.id, 'ref'), 'You already bought this one.');
+  assert.ok(sent.stake10!.odds >= 1.6 && sent.stake10!.odds <= 2.1, 'STAKE 10 odds range');
+  assert.equal(repo.purchaseCount(offer.id), 1);
+
+  await publisher.resolve({ pickId: sent.stake10!.id, status: 'lost' });
+  assert.equal(repo.getSubscriberById(sub.id)!.state, 'recovery');
+  assert.ok(log.includes('pick recovery'));
+  assert.notEqual(sent.recovery!.id, sent.stake10!.id);
+
+  await publisher.resolve({ pickId: sent.recovery!.id, status: 'won' });
+  assert.ok(log.includes('offer after_win taken=0'));
+  assert.equal(repo.getSubscriberById(sub.id)!.state, 'offered');
+});
+
+test('sales: closed offer cannot be bought', async () => {
+  const { sales, repo, sub } = setup();
+  const offer = repo.createOffer({ product_id: 'stake10', price: 14.99, currency: 'EUR', cap: 100, deadline: new Date(Date.now() - 1000).toISOString(), reason: 'streak' });
+  assert.equal(await sales.confirmPurchase(sub, offer.id, null), 'This offer has closed.');
+});

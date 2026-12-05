@@ -25,6 +25,8 @@ export const config = {
   summaryWindow: num('SUMMARY_WINDOW', 18),
   /** Adds Win | Loss buttons under each pick so results can be simulated by hand. */
   simulation: (process.env.SIMULATION ?? ((process.env.ENGINE ?? 'mock') === 'mock' ? 'true' : 'false')) === 'true',
+  offerCap: num('OFFER_CAP', 100),
+  offerMinutes: num('OFFER_MINUTES', 120),
   metrikaUrl: process.env.METRIKA_URL ?? 'https://www.metrika.tips/dashboard/picks-explorer',
 };
 

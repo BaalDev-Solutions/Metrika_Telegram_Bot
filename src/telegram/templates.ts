@@ -2,7 +2,9 @@ import { InlineKeyboard } from 'grammy';
 import type { Pick, Resolution } from '../engine/types.js';
 import type { Stats } from '../core/stats.js';
 import type { Publication } from '../db/repo.js';
-import type { SummaryRow } from '../core/publisher.js';
+import type { OfferContext, SummaryRow } from '../core/publisher.js';
+import { formatPrice, type Product } from '../core/products.js';
+import type { Offer } from '../db/repo.js';
 
 /**
  * v1 message texts (English only, placeholders to refine). Kept in one file so
@@ -35,9 +37,15 @@ export function pickKeyboard(pick: Pick, metrikaUrl: string, simulation: boolean
   return kb;
 }
 
-export function pickPost(pick: Pick, metrikaUrl: string, simulation = false): { text: string; keyboard: InlineKeyboard } {
+export function pickPost(
+  pick: Pick,
+  metrikaUrl: string,
+  simulation = false,
+  product?: Product,
+): { text: string; keyboard: InlineKeyboard } {
   const op = pick.operator;
   const lines = [
+    ...(product ? [`⭐ <b>${esc(product.name)}</b>`, ''] : []),
     `🚨 <b>Stake ${pct(pick.stakePct)} | Odds ${pick.odds.toFixed(2)}</b>`,
     `📚 <b>Confidence ${pick.confidence}%</b>`,
     '',
@@ -57,19 +65,44 @@ export function resultReply(
   status: Resolution['status'],
   stats: Stats,
   metrikaUrl: string,
+  product?: Product,
 ): { lead?: string; text: string; keyboard?: InlineKeyboard } {
   if (status === 'lost') return { text: '✖️ LOST' };
   if (status === 'void') return { text: '🔵 DRAW' };
+  const title = product ? esc(product.name) : `STAKE ${pct(pick.stakePct)}`;
   return {
     // A lone emoji is shown large by Telegram: it goes first, as the reply to the pick.
     lead: '✅',
     text: [
-      `✅ <b>WINNER — STAKE ${pct(pick.stakePct)} ODDS ${pick.odds.toFixed(2)}</b>`,
+      `✅ <b>WINNER — ${title} ODDS ${pick.odds.toFixed(2)}</b>`,
       '',
-      `📊 Streak ${stats.wins}/${stats.total} ✅`,
+      product ? `📊 Your record ${stats.wins}/${stats.total} ✅` : `📊 Streak ${stats.wins}/${stats.total} ✅`,
     ].join('\n'),
     keyboard: metrikaButton(metrikaUrl),
   };
+}
+
+/** Offer message. The counter and deadline are real: taken = actual purchases, deadline = when the offer closes. */
+export function offerPost(offer: Offer, product: Product, ctx: OfferContext): { text: string; keyboard: InlineKeyboard } {
+  const closes = new Date(offer.deadline).toUTCString().slice(17, 22);
+  const head =
+    offer.reason === 'streak'
+      ? [`🔥 <b>${ctx.run} wins in a row!</b>`, '', 'Now it’s time to go big:']
+      : ['✅ <b>You won!</b>', '', 'Keep it going with the next one:'];
+  const text = [
+    ...head,
+    `⭐ <b>${esc(product.name)}</b> — our highest-confidence single pick`,
+    `🎯 Odds ${product.minOdds.toFixed(2)}–${product.maxOdds.toFixed(2)}`,
+    `💶 ${formatPrice(offer.price, offer.currency)}`,
+    '',
+    `👥 ${ctx.taken}/${offer.cap} places taken`,
+    `⏰ Closes at ${closes} UTC`,
+  ].join('\n');
+  const kb = new InlineKeyboard();
+  if (ctx.checkout.url) kb.url(ctx.checkout.text, ctx.checkout.url);
+  else kb.text(ctx.checkout.text, ctx.checkout.data!);
+  kb.row().text('Not now', `decline:${offer.id}`);
+  return { text, keyboard: kb };
 }
 
 const ICON: Record<Publication['status'], string> = { won: '✅', lost: '✖️', void: '🔵', open: '⏳' };

@@ -1,7 +1,10 @@
 import { config } from './config.js';
 import { openDb } from './db/index.js';
 import { Repo } from './db/repo.js';
-import { createEngine } from './engine/index.js';
+import { MockEngine, createEngine } from './engine/index.js';
+import { Sales } from './core/sales.js';
+import { PRODUCTS } from './core/products.js';
+import { SimulatedPayments } from './payments/index.js';
 import { Publisher, type Sender } from './core/publisher.js';
 import { createTelegramBot } from './telegram/bot.js';
 
@@ -17,6 +20,8 @@ const placeholder: Sender = {
   sendPick: async () => 0,
   sendResult: async () => 0,
   sendSummary: async () => 0,
+  sendOffer: async () => 0,
+  sendText: async () => 0,
 };
 const publisher = new Publisher(repo, engine, placeholder, {
   minOdds: config.minOdds,
@@ -26,7 +31,7 @@ const publisher = new Publisher(repo, engine, placeholder, {
   summaryWindow: config.summaryWindow,
 });
 
-const { bot, sender } = createTelegramBot({
+const { bot, sender, setSales } = createTelegramBot({
   token: config.telegramToken,
   simulation: config.simulation,
   repo,
@@ -35,6 +40,18 @@ const { bot, sender } = createTelegramBot({
   metrikaUrl: config.metrikaUrl,
 });
 publisher.setSender(sender);
+publisher.productOf = (id) => PRODUCTS[id as keyof typeof PRODUCTS];
+
+// Paid products are built from fresh picks: the mock makes new ones, Metrika uses its latest batch.
+const candidates = async () =>
+  engine instanceof MockEngine ? engine.generatePicks(12) : ((await engine.getLatestBatch())?.picks ?? []);
+const sales = new Sales(repo, publisher, sender, new SimulatedPayments(), candidates, {
+  triggerRun: config.summaryMinRun,
+  offerCap: config.offerCap,
+  offerMinutes: config.offerMinutes,
+});
+publisher.setListener(sales);
+setSales(sales);
 
 await bot.api.setMyCommands([
   { command: 'start', description: 'Choose language and get picks' },

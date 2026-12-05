@@ -45,6 +45,29 @@ CREATE TABLE IF NOT EXISTS deliveries (
   sent_at        TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS offers (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  product_id  TEXT NOT NULL,
+  price       REAL NOT NULL,
+  currency    TEXT NOT NULL,
+  cap         INTEGER NOT NULL,              -- real cap: the offer closes when reached
+  deadline    TEXT NOT NULL,                 -- real deadline (ISO)
+  reason      TEXT NOT NULL,                 -- streak | after_win
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS purchases (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  offer_id      INTEGER NOT NULL,
+  subscriber_id INTEGER NOT NULL,
+  provider      TEXT NOT NULL,               -- simulated | kunfupay
+  payment_ref   TEXT,
+  amount        REAL NOT NULL,
+  currency      TEXT NOT NULL,
+  status        TEXT NOT NULL DEFAULT 'paid',
+  created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS summaries (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
   destination      TEXT NOT NULL,
@@ -63,5 +86,12 @@ export function openDb(path: string): DB {
   const db = new DatabaseSync(path);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
+  // Columns added after the first prototype run.
+  addColumn(db, 'publications', 'product', "TEXT NOT NULL DEFAULT 'free'");
   return db;
+}
+
+function addColumn(db: DB, table: string, column: string, definition: string): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
 }

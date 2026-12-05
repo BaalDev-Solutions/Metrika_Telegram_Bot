@@ -8,11 +8,13 @@ import type { Publisher, Sender } from '../core/publisher.js';
 import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
 import { MockEngine } from '../engine/mockEngine.js';
 import { isAdmin } from '../config.js';
+import type { Sales } from '../core/sales.js';
 import {
   LANGUAGES,
   SUBSCRIPTION_TEXT,
   esc,
   metrikaButton,
+  offerPost,
   pickKeyboard,
   pickPost,
   resultReply,
@@ -33,10 +35,13 @@ interface Deps {
 export function createTelegramBot({ token, simulation, repo, publisher, engine, metrikaUrl }: Deps) {
   const bot = new Bot(token);
 
+  // Set after creation (Sales needs the sender, the bot needs Sales).
+  let sales!: Sales;
+
   // Sender: the only place that talks to the Telegram API on behalf of the core.
   const sender: Sender = {
-    async sendPick(sub, pick) {
-      const { text, keyboard } = pickPost(pick, metrikaUrl, simulation);
+    async sendPick(sub, pick, product) {
+      const { text, keyboard } = pickPost(pick, metrikaUrl, simulation, product);
       // Placeholder card until Metrika renders one per pick. After the first upload
       // Telegram's file_id is reused so the image is not uploaded again.
       const photo = sampleCardId ?? new InputFile(SAMPLE_CARD);
@@ -48,8 +53,8 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
       sampleCardId ??= msg.photo.at(-1)?.file_id;
       return msg.message_id;
     },
-    async sendResult(sub, replyTo, pick, status, stats) {
-      const { lead, text, keyboard } = resultReply(pick, status, stats, metrikaUrl);
+    async sendResult(sub, replyTo, pick, status, stats, product) {
+      const { lead, text, keyboard } = resultReply(pick, status, stats, metrikaUrl, product);
       const reply = { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } };
       if (lead) {
         // Big emoji as the reply to the pick, then the result text right below it.
@@ -58,6 +63,15 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
         return first.message_id;
       }
       const msg = await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: keyboard, ...reply });
+      return msg.message_id;
+    },
+    async sendOffer(sub, offer, product, offerCtx) {
+      const { text, keyboard } = offerPost(offer, product, offerCtx);
+      const msg = await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: keyboard });
+      return msg.message_id;
+    },
+    async sendText(sub, html) {
+      const msg = await bot.api.sendMessage(sub.external_id, html, { parse_mode: 'HTML' });
       return msg.message_id;
     },
     async sendSummary(sub, window, stats) {
@@ -69,6 +83,27 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
       return msg.message_id;
     },
   };
+
+  // --- Sales: offer buttons ----------------------------------------------------
+
+  bot.callbackQuery(/^buy:(\d+)$/, async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat!.id));
+    if (!sub) return ctx.answerCallbackQuery('Send /start first');
+    const result = await sales.confirmPurchase(sub, Number(ctx.match[1]), `sim-${Date.now()}`);
+    await ctx.answerCallbackQuery(result);
+    if (result.startsWith('Payment confirmed')) {
+      await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+    } else {
+      await ctx.reply(result);
+    }
+  });
+
+  bot.callbackQuery(/^decline:(\d+)$/, async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat!.id));
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+    if (sub) await sales.decline(sub);
+  });
 
   // --- User commands ---------------------------------------------------------
 
@@ -137,6 +172,7 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
         '/open – list open picks with result buttons',
         '/resolve &lt;pickId&gt; won|lost|void [score]',
         '/summary – force the summary post',
+        '/offer – send yourself the STAKE 10 offer now',
         '/poll – poll the engine for results',
       );
     }
@@ -246,6 +282,13 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
     await sendSimPick(ctx.chat!.id);
   });
 
+  bot.command('offer', async (ctx) => {
+    if (!admin(ctx.from?.id)) return;
+    const sub = repo.getSubscriber(String(ctx.chat.id));
+    if (!sub?.language) return ctx.reply('Send /start and choose a language first.');
+    await sales.makeOffer(sub, 'streak', publisher.stats().run);
+  });
+
   bot.command('summary', async (ctx) => {
     if (!admin(ctx.from?.id)) return;
     const sent = await publisher.maybeSendSummary(true);
@@ -262,7 +305,7 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
     console.error('Bot error:', e instanceof GrammyError ? e.description : e);
   });
 
-  return { bot, sender };
+  return { bot, sender, setSales: (s: Sales) => (sales = s) };
 }
 
 export type ResolvedRow = { pick: Pick; status: Publication['status'] };

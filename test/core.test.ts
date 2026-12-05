@@ -54,6 +54,8 @@ test('publisher: publish once, reply to each pick post, summary after run of 4',
     sendPick: async (sub, pick) => (log.push(`pick ${sub.external_id} ${pick.id}`), ++id),
     sendResult: async (sub, replyTo, _pick, status) => (log.push(`result ${sub.external_id} ${status} ->${replyTo}`), ++id),
     sendSummary: async (sub, _w, stats) => (log.push(`summary ${sub.external_id} ${stats.wins}/${stats.total}`), ++id),
+    sendOffer: async (sub) => (log.push(`offer ${sub.external_id}`), ++id),
+    sendText: async (sub) => (log.push(`text ${sub.external_id}`), ++id),
   };
   const publisher = new Publisher(repo, engine, sender, {
     minOdds: 1.4, picksPerBatch: 3, minLeadMinutes: 30, summaryMinRun: 4, summaryWindow: 18,

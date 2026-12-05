@@ -49,7 +49,20 @@ export class MockEngine implements PredictionEngine {
   /** Creates a new batch of `size` picks (some below 1.40 so the filter is exercised). */
   generateBatch(size = 8): Batch {
     const now = Date.now();
-    const picks: Pick[] = Array.from({ length: size }, (_, i) => {
+    const picks = this.generatePicks(size);
+    this.latest = {
+      id: `batch-${new Date(now).toISOString().slice(0, 16)}-${randomUUID().slice(0, 4)}`,
+      generatedAt: new Date(now).toISOString(),
+      nextGenerationAt: new Date(now + 6 * 3600_000).toISOString(),
+      picks,
+    };
+    return this.latest;
+  }
+
+  /** Fresh picks that are not part of the latest batch (used to build paid products). */
+  generatePicks(size: number): Pick[] {
+    const now = Date.now();
+    return Array.from({ length: size }, (_, i) => {
       const [league, homeTeam, awayTeam] = pickOne(MATCHES);
       const [market, selections] = pickOne(MARKETS);
       const selection = pickOne(selections);
@@ -73,13 +86,6 @@ export class MockEngine implements PredictionEngine {
       this.picks.set(pick.id, pick);
       return pick;
     });
-    this.latest = {
-      id: `batch-${new Date(now).toISOString().slice(0, 16)}-${randomUUID().slice(0, 4)}`,
-      generatedAt: new Date(now).toISOString(),
-      nextGenerationAt: new Date(now + 6 * 3600_000).toISOString(),
-      picks,
-    };
-    return this.latest;
   }
 
   async getLatestBatch(): Promise<Batch | null> {
