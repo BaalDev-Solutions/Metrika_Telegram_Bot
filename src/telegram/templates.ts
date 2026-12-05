@@ -3,7 +3,7 @@ import type { Pick, Resolution } from '../engine/types.js';
 import type { Stats } from '../core/stats.js';
 import type { Publication } from '../db/repo.js';
 import type { OfferContext, SummaryRow } from '../core/publisher.js';
-import { formatPrice, type Product } from '../core/products.js';
+import { discountPct, formatPrice, type Product } from '../core/products.js';
 import type { Offer } from '../db/repo.js';
 
 /**
@@ -93,17 +93,32 @@ export function offerPost(offer: Offer, product: Product, ctx: OfferContext): { 
   const text = [
     head,
     '',
-    `⭐ <b>${esc(product.name)}</b> · <b>${formatPrice(ctx.price, offer.currency)}</b>`,
+    `⭐ <b>${esc(product.name)}</b>`,
     `🎯 Odds <b>${product.minOdds.toFixed(2)}–${product.maxOdds.toFixed(2)}</b>`,
+    '',
+    ...priceLines(product, ctx.price, offer.currency),
+    ...(product.guarantee ? [`🔐 <b>GUARANTEE:</b> ${esc(product.guarantee)}`] : []),
     '',
     `👥 <b>${left} of ${offer.cap}</b> places left`,
     `⏰ Closes <b>${closes} UTC</b>`,
+    '',
+    '🔞 <i>Play responsibly</i>',
   ].join('\n');
   const kb = new InlineKeyboard();
   if (ctx.checkout.url) kb.url(ctx.checkout.text, ctx.checkout.url).row().text('✅ I’ve paid', `paid:${offer.id}`);
   else kb.text(ctx.checkout.text, ctx.checkout.data!);
   kb.row().text('Not now', `decline:${offer.id}`);
   return { text, keyboard: kb };
+}
+
+/** Price block: regular price struck through, member price and real discount. */
+function priceLines(product: Product, price: number, currency: string): string[] {
+  const pct = discountPct(product, price);
+  if (pct === null || !product.regularPrice) return [`💰 <b>${formatPrice(price, currency)}</b>`];
+  return [
+    `💰 Public price: <s>${formatPrice(product.regularPrice, currency)}</s>`,
+    `💰 Channel price: <b>${formatPrice(price, currency)}</b>  🔥 <b>-${pct}%</b>`,
+  ];
 }
 
 const ICON: Record<Publication['status'], string> = { won: '✅', lost: '✖️', void: '🔵', open: '⏳' };

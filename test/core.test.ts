@@ -84,3 +84,12 @@ test('publisher: publish once, reply to each pick post, summary after run of 4',
   assert.ok(log.some((l) => l === 'summary 42 4/4'));
   assert.ok(log.some((l) => /^result 42 void ->\d+$/.test(l)));
 });
+
+test('discount: measured against the regular price, none when not cheaper', async () => {
+  const { discountPct, PRODUCTS } = await import('../src/core/products.js');
+  const p = { ...PRODUCTS.stake10, regularPrice: 29.99 };
+  assert.equal(discountPct(p, 14.99), 50);
+  assert.equal(discountPct(p, 19.99), 33);
+  assert.equal(discountPct(p, 29.99), null);
+  assert.equal(discountPct({ ...p, regularPrice: undefined }, 9.99), null);
+});

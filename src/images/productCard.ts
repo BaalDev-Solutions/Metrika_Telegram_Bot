@@ -1,5 +1,5 @@
 import { Resvg } from '@resvg/resvg-js';
-import { formatPrice, type Product } from '../core/products.js';
+import { discountPct, formatPrice, type Product } from '../core/products.js';
 import { CANVAS, COLORS, FONT, TYPE, chips, esc, frame } from './brand.js';
 
 /**
@@ -10,6 +10,7 @@ export function productCardSvg(product: Product, priceOverride?: number): string
   const cx = CANVAS.width / 2;
   const odds = `Odds ${product.minOdds.toFixed(2)}–${product.maxOdds.toFixed(2)}`;
   const price = formatPrice(priceOverride ?? product.price, product.currency);
+  const pct = discountPct(product, priceOverride ?? product.price);
   const accent = product.type === 'paid' ? 'gold' : 'green';
   return frame({
     accent,
@@ -20,6 +21,7 @@ export function productCardSvg(product: Product, priceOverride?: number): string
   ${chips(
     [
       { text: odds, width: 330 },
+      ...(pct !== null ? [{ text: `-${pct}%`, width: 150 }] : []),
       { text: price, width: 230, primary: true },
     ],
     480,

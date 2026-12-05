@@ -16,6 +16,13 @@ export interface Product {
   confidenceMargin: number;
   /** Buyers are split across this many equally good picks. */
   groups: number;
+  /**
+   * Regular (public) price the discount is measured against. It must be a price really
+   * charged: the price of this product on metrika.tips. Telegram members get it cheaper.
+   */
+  regularPrice?: number;
+  /** Guarantee shown in the sale. Must match what the bot does after a loss (Sales.onResolved). */
+  guarantee?: string;
 }
 
 export const PRODUCTS: Record<Product['id'], Product> = {
@@ -29,6 +36,9 @@ export const PRODUCTS: Record<Product['id'], Product> = {
     maxOdds: 2.1,
     confidenceMargin: 5,
     groups: 2,
+    // TODO: confirm this is the STAKE 10 price on metrika.tips.
+    regularPrice: 29.99,
+    guarantee: 'Loses? Your next STAKE 10 is FREE',
   },
   recovery: {
     id: 'recovery',
@@ -60,4 +70,10 @@ export function productCandidates(product: Product, picks: Pick[], now = Date.no
 
 export function formatPrice(price: number, currency: string): string {
   return currency === 'EUR' ? `€${price.toFixed(2)}` : `${price.toFixed(2)} ${currency}`;
+}
+
+/** Whole-number discount against the regular price, or null when there is none. */
+export function discountPct(product: Product, price: number): number | null {
+  if (!product.regularPrice || price >= product.regularPrice) return null;
+  return Math.round((1 - price / product.regularPrice) * 100);
 }
