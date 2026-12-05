@@ -1,4 +1,5 @@
 import { PLAYBOOKS } from './playbooks.js';
+import { STAKE10_PRICING } from './pricing.js';
 
 /**
  * Sales experiments (A/B tests). Every offer shown to a user gets one variant of each
@@ -7,6 +8,8 @@ import { PLAYBOOKS } from './playbooks.js';
  *   mode 'ab'     — fixed equal split: a clean comparison, decide by reading /sales.
  *   mode 'bandit' — the agent shifts traffic to what works (Thompson sampling), still
  *                   trying the others now and then.
+ *   mode 'rule'   — a business rule decides (e.g. pricing.ts); results are still
+ *                   recorded per variant so /sales shows how each one sells.
  *
  * `goal: 'revenue'` makes the bandit compare expected revenue (conversion × price)
  * instead of conversion, so a cheaper price only wins if it brings in more money.
@@ -27,7 +30,7 @@ export interface Variant {
 export interface Experiment {
   id: string;
   description: string;
-  mode: 'ab' | 'bandit';
+  mode: 'ab' | 'bandit' | 'rule';
   goal: 'conversion' | 'revenue';
   variants: Variant[];
 }
@@ -46,14 +49,10 @@ export const EXPERIMENTS: Experiment[] = [
   },
   {
     id: 'price',
-    description: 'STAKE 10 price',
-    mode: 'bandit',
+    description: 'STAKE 10 price (set by streak and demand, see pricing.ts)',
+    mode: 'rule',
     goal: 'revenue',
-    variants: [
-      { id: 'p9.99', description: '€9.99', price: 9.99 },
-      { id: 'p14.99', description: '€14.99', price: 14.99 },
-      { id: 'p19.99', description: '€19.99', price: 19.99 },
-    ],
+    variants: STAKE10_PRICING.prices.map((p) => ({ id: `p${p}`, description: `€${p.toFixed(2)}`, price: p })),
   },
   {
     id: 'followups',

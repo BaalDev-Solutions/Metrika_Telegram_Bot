@@ -36,8 +36,8 @@ export const PRODUCTS: Record<Product['id'], Product> = {
     maxOdds: 2.1,
     confidenceMargin: 5,
     groups: 2,
-    // TODO: confirm this is the STAKE 10 price on metrika.tips.
-    regularPrice: 29.99,
+    // Public price on metrika.tips (PUBLIC_PRICE_STAKE10). Empty = no discount line.
+    regularPrice: Number(process.env.PUBLIC_PRICE_STAKE10) || undefined,
     guarantee: 'Loses? Your next STAKE 10 is FREE',
   },
   recovery: {

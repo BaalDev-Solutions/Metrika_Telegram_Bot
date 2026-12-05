@@ -93,3 +93,16 @@ test('discount: measured against the regular price, none when not cheaper', asyn
   assert.equal(discountPct(p, 29.99), null);
   assert.equal(discountPct({ ...p, regularPrice: undefined }, 9.99), null);
 });
+
+test('pricing: streak sets the tier, demand moves it one up or down', async () => {
+  const { choosePrice } = await import('../src/core/pricing.js');
+  assert.equal(choosePrice(4, null).price, 4.99);
+  assert.equal(choosePrice(6, null).price, 9.99);
+  assert.equal(choosePrice(8, null).price, 14.99);
+  assert.equal(choosePrice(12, null).price, 19.99);
+  assert.equal(choosePrice(4, 0.3).price, 9.99, 'high demand: +1');
+  assert.equal(choosePrice(8, 0.01).price, 9.99, 'low demand: -1');
+  assert.equal(choosePrice(4, 0.01).price, 4.99, 'never below the lowest price');
+  assert.equal(choosePrice(12, 0.5).price, 19.99, 'never above the highest price');
+  assert.equal(choosePrice(6, 0.1).price, 9.99, 'normal demand: no change');
+});

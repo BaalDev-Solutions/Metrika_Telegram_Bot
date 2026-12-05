@@ -173,3 +173,12 @@ test('sales: "Yes" sends one short text with the buy button, never the offer aga
   assert.equal(log.filter((l) => l.startsWith('offer')).length, offersBefore);
   assert.equal(log.at(-1), 'text');
 });
+
+test('sales: pricing rule sets the offered and charged price', async () => {
+  const { sales, repo, sub, log } = setup();
+  (sales as any).settings.experiments = TEST_EXPERIMENTS.map((e) => (e.id === 'price' ? { ...e, mode: 'rule' } : e));
+  await sales.makeOffer(sub, 'streak', 8); // run 8, no demand data → €14.99
+  const offer = repo.activeOffer('stake10', 'streak')!;
+  assert.equal(sales.priceFor(sub, offer), 14.99);
+  assert.ok(log.some((l) => l.includes('price=14.99')), log.join(' | '));
+});

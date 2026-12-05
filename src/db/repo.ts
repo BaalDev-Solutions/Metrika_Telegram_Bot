@@ -297,6 +297,21 @@ export class Repo {
     return Number(res.changes);
   }
 
+  /** Newest offer of a product+reason whose deadline has passed. */
+  lastClosedOffer(productId: string, reason: string, now = new Date()): Offer | undefined {
+    return this.db
+      .prepare(`SELECT * FROM offers WHERE product_id = ? AND reason = ? AND deadline <= ? ORDER BY deadline DESC LIMIT 1`)
+      .get(productId, reason, now.toISOString()) as Offer | undefined;
+  }
+
+  /** Users an offer was shown to, and how many bought it. */
+  offerSellThrough(offerId: number): { shown: number; bought: number } {
+    const shown = this.db
+      .prepare(`SELECT COUNT(DISTINCT subscriber_id) AS n FROM sale_decisions WHERE offer_id = ?`)
+      .get(offerId) as { n: number };
+    return { shown: shown.n, bought: this.purchaseCount(offerId) };
+  }
+
   /** Per arm: shown, bought, failed (no + expired), pending. */
   armStats(policy: string): Array<{ arm: string; shown: number; bought: number; failed: number; pending: number }> {
     return this.db

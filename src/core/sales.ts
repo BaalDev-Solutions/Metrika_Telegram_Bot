@@ -3,6 +3,7 @@ import { computeStats } from './stats.js';
 import { PLAYBOOKS, scheduleTimes } from './playbooks.js';
 import { EXPERIMENTS, getExperiment, type Experiment, type Variant } from './experiments.js';
 import { chooseArm, probabilityBest } from './policy.js';
+import { STAKE10_PRICING, choosePrice, type PriceDecision, type PricingPolicy } from './pricing.js';
 import type { Pick } from '../engine/types.js';
 import type { PaymentProvider } from '../payments/index.js';
 import type { Publisher, ResolutionListener, Sender } from './publisher.js';
@@ -23,6 +24,8 @@ export interface SalesSettings {
   timeUnitMs: number;
   /** A/B tests the agent runs (default: EXPERIMENTS). */
   experiments?: Experiment[];
+  /** STAKE 10 pricing policy (default: STAKE10_PRICING). */
+  pricing?: PricingPolicy;
 }
 
 const FOLLOWUP_POLICY = 'followups';
@@ -167,7 +170,7 @@ export class Sales implements ResolutionListener {
       });
     // A/B tests: this user's headline and price for this offer.
     const copy = this.assignVariant(sub, offer, 'offer-copy');
-    this.assignVariant(sub, offer, 'price');
+    this.setPrice(sub, offer, run);
     const price = this.priceFor(sub, offer);
     const checkout = await this.payments.checkoutButton(offer, sub, `Get ${product.name} – ${formatPrice(price, offer.currency)}`, price);
     const taken = this.repo.purchaseCount(offer.id);
@@ -242,6 +245,7 @@ export class Sales implements ResolutionListener {
     if (existing) return exp.variants.find((v) => v.id === existing.arm);
 
     let chosen: Variant;
+    if (exp.mode === 'rule') return undefined; // decided by its rule (e.g. setPrice), not here
     if (exp.mode === 'ab') {
       chosen = exp.variants[Math.floor(Math.random() * exp.variants.length)]!;
     } else {
@@ -257,11 +261,29 @@ export class Sales implements ResolutionListener {
     return chosen;
   }
 
-  /** Price this user was offered (price test), else the offer price. */
+  /** Pricing policy: price from the streak and the demand of the last offer. Kept for the whole offer. */
+  setPrice(sub: Subscriber, offer: Offer, run: number): PriceDecision | null {
+    if (this.repo.getDecision(sub.id, offer.id, 'price')) return null;
+    const exp = getExperiment('price', this.experiments);
+    if (exp && exp.mode !== 'rule') {
+      this.assignVariant(sub, offer, 'price'); // price handled as an A/B test instead
+      return null;
+    }
+    const policy = this.settings.pricing ?? STAKE10_PRICING;
+    const last = this.repo.lastClosedOffer(offer.product_id, offer.reason);
+    const st = last ? this.repo.offerSellThrough(last.id) : null;
+    const demand = st && st.shown >= policy.minShown ? st.bought / st.shown : null;
+    const decision = choosePrice(run, demand, policy);
+    this.repo.insertDecision(sub.id, offer.id, 'price', `p${decision.price}`);
+    return decision;
+  }
+
+  /** Price this user was offered (pricing policy or price test), else the offer price. */
   priceFor(sub: Subscriber, offer: Offer): number {
     const d = this.repo.getDecision(sub.id, offer.id, 'price');
-    const v = d && getExperiment('price', this.experiments)?.variants.find((x) => x.id === d.arm);
-    return v?.price ?? offer.price;
+    if (!d) return offer.price;
+    const v = getExperiment('price', this.experiments)?.variants.find((x) => x.id === d.arm);
+    return v?.price ?? Number(d.arm.replace(/^p/, ''));
   }
 
   /** Schedules the push playbook chosen by the followups experiment. */
