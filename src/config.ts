@@ -1,0 +1,31 @@
+import 'dotenv/config';
+
+function num(name: string, fallback: number): number {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const value = Number(raw);
+  if (Number.isNaN(value)) throw new Error(`${name} must be a number, got "${raw}"`);
+  return value;
+}
+
+export const config = {
+  telegramToken: process.env.TELEGRAM_BOT_TOKEN ?? '',
+  adminIds: (process.env.ADMIN_IDS ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map(Number),
+  engine: (process.env.ENGINE ?? 'mock') as 'mock' | 'metrika',
+  metrikaApiUrl: process.env.METRIKA_API_URL ?? '',
+  metrikaApiKey: process.env.METRIKA_API_KEY ?? '',
+  dbPath: process.env.DB_PATH ?? 'data/publisher.db',
+  minOdds: num('MIN_ODDS', 1.4),
+  picksPerBatch: num('PICKS_PER_BATCH', 3),
+  summaryMinRun: num('SUMMARY_MIN_RUN', 4),
+  summaryWindow: num('SUMMARY_WINDOW', 18),
+  metrikaUrl: process.env.METRIKA_URL ?? 'https://www.metrika.tips/dashboard/picks-explorer',
+};
+
+export function isAdmin(userId: number): boolean {
+  return config.adminIds.length === 0 || config.adminIds.includes(userId);
+}

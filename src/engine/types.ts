@@ -1,0 +1,52 @@
+/**
+ * Prediction engine contract. Metrika is one implementation; any other engine
+ * (a mock, another model, a CSV) plugs in by implementing PredictionEngine.
+ */
+
+export type PickStatus = 'open' | 'live' | 'won' | 'lost' | 'void';
+
+export interface Operator {
+  id: string;
+  name: string;
+  affiliateUrl: string;
+  shortUrl?: string;
+}
+
+export interface Pick {
+  id: string;
+  sport: string;
+  league: string;
+  market: string; // e.g. "Both to score"
+  selection: string; // e.g. "Yes"
+  homeTeam: string;
+  awayTeam: string;
+  kickoffAt: string; // ISO date
+  odds: number;
+  confidence: number; // 0-100
+  stakePct: number; // e.g. 1.5 = 1.5%
+  operator: Operator;
+  analysis: string;
+  status: PickStatus;
+  score?: string;
+}
+
+export interface Batch {
+  id: string;
+  generatedAt: string;
+  nextGenerationAt?: string;
+  picks: Pick[];
+}
+
+export interface Resolution {
+  pickId: string;
+  status: Exclude<PickStatus, 'open' | 'live'>;
+  score?: string;
+}
+
+export interface PredictionEngine {
+  readonly name: string;
+  /** Latest batch of picks, or null if none is available. */
+  getLatestBatch(): Promise<Batch | null>;
+  /** Current state of one pick (used to poll for results). */
+  getPick(pickId: string): Promise<Pick | null>;
+}

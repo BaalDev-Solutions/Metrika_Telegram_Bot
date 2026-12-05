@@ -1,0 +1,207 @@
+import { Bot, GrammyError, InlineKeyboard } from 'grammy';
+import type { Publication, Repo } from '../db/repo.js';
+import type { Publisher, Sender } from '../core/publisher.js';
+import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
+import { MockEngine } from '../engine/mockEngine.js';
+import { isAdmin } from '../config.js';
+import {
+  LANGUAGES,
+  SUBSCRIPTION_TEXT,
+  esc,
+  metrikaButton,
+  pickPost,
+  resultReply,
+  statsMessage,
+  summaryPost,
+} from './templates.js';
+
+interface Deps {
+  token: string;
+  repo: Repo;
+  publisher: Publisher;
+  engine: PredictionEngine;
+  metrikaUrl: string;
+}
+
+/** Telegram module: transport (Sender) + user commands + admin test commands. */
+export function createTelegramBot({ token, repo, publisher, engine, metrikaUrl }: Deps) {
+  const bot = new Bot(token);
+
+  // Sender: the only place that talks to the Telegram API on behalf of the core.
+  const sender: Sender = {
+    async sendPick(sub, pick) {
+      const { text, keyboard } = pickPost(pick, metrikaUrl);
+      const msg = await bot.api.sendMessage(sub.external_id, text, {
+        parse_mode: 'HTML',
+        reply_markup: keyboard,
+        link_preview_options: { is_disabled: true },
+      });
+      return msg.message_id;
+    },
+    async sendResult(sub, replyTo, pick, status, stats) {
+      const { text, keyboard } = resultReply(pick, status, stats, metrikaUrl);
+      const msg = await bot.api.sendMessage(sub.external_id, text, {
+        parse_mode: 'HTML',
+        reply_markup: keyboard,
+        reply_parameters: { message_id: replyTo, allow_sending_without_reply: true },
+      });
+      return msg.message_id;
+    },
+    async sendSummary(sub, window, stats) {
+      const msg = await bot.api.sendMessage(sub.external_id, summaryPost(window, stats), {
+        parse_mode: 'HTML',
+        reply_markup: metrikaButton(metrikaUrl),
+      });
+      return msg.message_id;
+    },
+  };
+
+  // --- User commands ---------------------------------------------------------
+
+  bot.command('start', async (ctx) => {
+    if (!ctx.from) return;
+    repo.upsertSubscriber(String(ctx.chat.id), ctx.from.username ?? null);
+    const kb = new InlineKeyboard();
+    LANGUAGES.forEach((l, i) => {
+      kb.text(l.label, `lang:${l.code}`);
+      if (i % 2 === 1) kb.row();
+    });
+    await ctx.reply('👋 Welcome to Metrika Picks!\n\nChoose your language:', { reply_markup: kb });
+  });
+
+  bot.callbackQuery(/^lang:(\w+)$/, async (ctx) => {
+    const code = ctx.match[1]!;
+    const sub = repo.upsertSubscriber(String(ctx.chat!.id), ctx.from.username ?? null);
+    repo.setLanguage(sub.id, code);
+    const label = LANGUAGES.find((l) => l.code === code)?.label ?? code;
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageText(
+      `✅ Language set: ${label}\n\nYou're in! You'll receive our best picks with every new batch.` +
+        (code !== 'en' ? '\n\n(For now picks are sent in English.)' : ''),
+    );
+  });
+
+  bot.command('stats', async (ctx) => {
+    const stats = publisher.stats();
+    const last = repo
+      .resolved(10)
+      .map((p) => ({ pick: JSON.parse(p.snapshot) as Pick, status: p.status }));
+    await ctx.reply(statsMessage(stats, last), { parse_mode: 'HTML', reply_markup: metrikaButton(metrikaUrl) });
+  });
+
+  bot.command('subscription', async (ctx) => {
+    await ctx.reply(SUBSCRIPTION_TEXT, { reply_markup: metrikaButton(metrikaUrl) });
+  });
+
+  bot.command('stop', async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat.id));
+    if (sub) repo.setBlocked(sub.id);
+    await ctx.reply('👋 You will not receive more picks. Send /start to come back anytime.');
+  });
+
+  // --- Admin test commands (prototype) ------------------------------------------
+
+  const admin = (id?: number) => id !== undefined && isAdmin(id);
+
+  bot.command('help', async (ctx) => {
+    const lines = ['/start – choose language and subscribe', '/stats – latest stats', '/subscription – plan info', '/stop – unsubscribe'];
+    if (admin(ctx.from?.id)) {
+      lines.push(
+        '',
+        '<b>Admin (testing)</b>',
+        '/batch – generate a mock batch and publish it',
+        '/publish – publish the engine’s latest batch',
+        '/open – list open picks with result buttons',
+        '/resolve &lt;pickId&gt; won|lost|void [score]',
+        '/summary – force the summary post',
+        '/poll – poll the engine for results',
+      );
+    }
+    await ctx.reply(lines.join('\n'), { parse_mode: 'HTML' });
+  });
+
+  bot.command('batch', async (ctx) => {
+    if (!admin(ctx.from?.id)) return;
+    if (!(engine instanceof MockEngine)) return ctx.reply('Only available with ENGINE=mock.');
+    const batch = engine.generateBatch();
+    await ctx.reply(
+      `🧪 Mock batch ${batch.id}: ${batch.picks.length} picks generated\n` +
+        batch.picks.map((p) => `• @${p.odds.toFixed(2)} conf ${p.confidence}% ${p.homeTeam} vs ${p.awayTeam}`).join('\n'),
+    );
+    await publishAndReport(ctx.chat.id);
+  });
+
+  bot.command('publish', async (ctx) => {
+    if (!admin(ctx.from?.id)) return;
+    await publishAndReport(ctx.chat.id);
+  });
+
+  async function publishAndReport(chatId: number) {
+    const report = await publisher.publishLatest();
+    const text = report.skipped
+      ? `⏭ Skipped: ${report.skipped}`
+      : `📤 Published ${report.selected.length} picks from ${report.batchId} → ${report.deliveries} deliveries, ${report.errors} errors.`;
+    await bot.api.sendMessage(chatId, text);
+  }
+
+  bot.command('open', async (ctx) => {
+    if (!admin(ctx.from?.id)) return;
+    const open = repo.openPublications();
+    if (open.length === 0) return ctx.reply('No open picks.');
+    for (const pub of open) {
+      const pick = JSON.parse(pub.snapshot) as Pick;
+      const kb = new InlineKeyboard()
+        .text('✅ Won', `res:${pick.id}:won`)
+        .text('✖️ Lost', `res:${pick.id}:lost`)
+        .text('🔵 Draw', `res:${pick.id}:void`);
+      await ctx.reply(`<code>${esc(pick.id)}</code>\n${esc(pick.homeTeam)} vs ${esc(pick.awayTeam)} — ${esc(pick.selection)} @${pick.odds.toFixed(2)}`, {
+        parse_mode: 'HTML',
+        reply_markup: kb,
+      });
+    }
+  });
+
+  bot.callbackQuery(/^res:([^:]+):(won|lost|void)$/, async (ctx) => {
+    if (!admin(ctx.from.id)) return ctx.answerCallbackQuery('Admins only');
+    const [, pickId, status] = ctx.match;
+    const result = await applyResolution({ pickId: pickId!, status: status as Resolution['status'] });
+    await ctx.answerCallbackQuery(result);
+    await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+  });
+
+  bot.command('resolve', async (ctx) => {
+    if (!admin(ctx.from?.id)) return;
+    const [pickId, status, score] = ctx.match.trim().split(/\s+/);
+    if (!pickId || !['won', 'lost', 'void'].includes(status ?? '')) {
+      return ctx.reply('Usage: /resolve <pickId> won|lost|void [score]');
+    }
+    await ctx.reply(await applyResolution({ pickId, status: status as Resolution['status'], score }));
+  });
+
+  async function applyResolution(res: Resolution): Promise<string> {
+    if (engine instanceof MockEngine) engine.resolve(res);
+    const out = await publisher.resolve(res);
+    if (!out) return 'Pick not found or already resolved.';
+    return `Resolved ${res.status}: ${out.replies} replies${out.summarySent ? ', summary posted' : ''}.`;
+  }
+
+  bot.command('summary', async (ctx) => {
+    if (!admin(ctx.from?.id)) return;
+    const sent = await publisher.maybeSendSummary(true);
+    if (!sent) await ctx.reply('No resolved picks yet.');
+  });
+
+  bot.command('poll', async (ctx) => {
+    if (!admin(ctx.from?.id)) return;
+    await ctx.reply(`Polled: ${await publisher.pollResults()} resolved.`);
+  });
+
+  bot.catch((err) => {
+    const e = err.error;
+    console.error('Bot error:', e instanceof GrammyError ? e.description : e);
+  });
+
+  return { bot, sender };
+}
+
+export type ResolvedRow = { pick: Pick; status: Publication['status'] };

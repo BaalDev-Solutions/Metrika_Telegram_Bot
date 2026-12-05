@@ -1,0 +1,47 @@
+# Metrika Publisher (prototype)
+
+Telegram bot that publishes Metrika picks, replies with results and tracks the streak.
+Prototype for testing the logic as a client; see the blueprint for the full design.
+
+## Run
+
+```bash
+pnpm install
+cp .env.example .env   # set TELEGRAM_BOT_TOKEN
+pnpm start             # long polling, SQLite in data/publisher.db
+```
+
+## Modules
+
+| Folder | Module | Role |
+| --- | --- | --- |
+| `src/telegram` | Telegram | Commands, message templates, the `Sender` that talks to the Bot API |
+| `src/engine` | Prediction engine | `PredictionEngine` interface; `MockEngine` (local) and `MetrikaEngine` (API, paths to confirm) |
+| `src/core` | Rules | Pick selection, streak/stats, publishing, results, summary |
+| `src/db` | Database | SQLite schema (`node:sqlite`) and repository |
+
+Telegram and the engine are swappable: the core only knows the `Sender` and `PredictionEngine` interfaces.
+
+## Testing the flow in Telegram (ENGINE=mock)
+
+1. `/start` → pick a language → you are subscribed.
+2. `/batch` → generates a mock batch and publishes the top 3 (odds ≥ 1.40, highest confidence, random tie-break).
+3. `/open` → each open pick with ✅ / ✖️ / 🔵 buttons. Tapping one replies to the original post.
+4. After more than 3 wins in a row the summary is posted automatically. `/summary` forces it.
+5. `/stats`, `/subscription`, `/stop`, `/help`.
+
+Admin commands are open to everyone while `ADMIN_IDS` is empty.
+
+## Rules (from `.env`)
+
+- `MIN_ODDS=1.40` inclusive, `PICKS_PER_BATCH=3`, picks starting within 30 minutes are skipped.
+- Record = wins/(wins+losses); draws excluded; a draw does not break the win run, a loss resets it.
+- Summary when the win run ≥ `SUMMARY_MIN_RUN` (4), over the last `SUMMARY_WINDOW` (18) results, once per window.
+
+## Not in the prototype yet
+
+Card and ticket images (text posts for now), Metrika webhooks, Kunfupay, products and agents.
+
+```bash
+pnpm typecheck && pnpm test
+```

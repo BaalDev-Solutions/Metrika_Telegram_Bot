@@ -1,0 +1,151 @@
+import type { Repo, Publication, Subscriber } from '../db/repo.js';
+import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
+import { selectPicks } from './selection.js';
+import { computeStats, type Stats } from './stats.js';
+
+/**
+ * Channel-neutral sender. The Telegram module implements it; a Telegram channel
+ * or X destination would implement the same interface later.
+ */
+export interface Sender {
+  /** Returns the message id of the post, used later to reply with the result. */
+  sendPick(sub: Subscriber, pick: Pick): Promise<number>;
+  sendResult(sub: Subscriber, replyTo: number, pick: Pick, status: Resolution['status'], stats: Stats): Promise<number>;
+  sendSummary(sub: Subscriber, window: Array<{ pick: Pick; status: Publication['status'] }>, stats: Stats): Promise<number>;
+}
+
+export interface PublisherSettings {
+  minOdds: number;
+  picksPerBatch: number;
+  minLeadMinutes: number;
+  summaryMinRun: number;
+  summaryWindow: number;
+}
+
+export interface PublishReport {
+  batchId: string | null;
+  skipped?: string;
+  selected: Pick[];
+  deliveries: number;
+  errors: number;
+}
+
+export class Publisher {
+  constructor(
+    private readonly repo: Repo,
+    private readonly engine: PredictionEngine,
+    private sender: Sender,
+    private readonly settings: PublisherSettings,
+  ) {}
+
+  setSender(sender: Sender): void {
+    this.sender = sender;
+  }
+
+  /** Publish the latest batch to every active subscriber. Safe to call repeatedly. */
+  async publishLatest(): Promise<PublishReport> {
+    const batch = await this.engine.getLatestBatch();
+    if (!batch) return { batchId: null, skipped: 'no batch available', selected: [], deliveries: 0, errors: 0 };
+    if (this.repo.batchPublished(batch.id)) {
+      return { batchId: batch.id, skipped: 'batch already published', selected: [], deliveries: 0, errors: 0 };
+    }
+
+    const selected = selectPicks(batch.picks, {
+      minOdds: this.settings.minOdds,
+      count: this.settings.picksPerBatch,
+      minLeadMinutes: this.settings.minLeadMinutes,
+    });
+    this.repo.markBatchPublished(batch.id, this.engine.name, batch.generatedAt);
+
+    const subs = this.repo.activeSubscribers();
+    let deliveries = 0;
+    let errors = 0;
+    for (const pick of selected) {
+      const publicationId = this.repo.insertPublication(pick, batch.id);
+      for (const sub of subs) {
+        const ok = await this.deliver(sub, publicationId, 'pick', () => this.sender.sendPick(sub, pick));
+        ok ? deliveries++ : errors++;
+      }
+    }
+    return { batchId: batch.id, selected, deliveries, errors };
+  }
+
+  /** Apply a result: update the record, reply to every pick post, maybe post a summary. */
+  async resolve(res: Resolution): Promise<{ replies: number; summarySent: boolean } | null> {
+    const pub = this.repo.getPublicationByPick(res.pickId);
+    if (!pub || pub.status !== 'open') return null;
+
+    this.repo.resolvePublication(pub.id, res.status, res.score ?? null);
+    const pick = { ...(JSON.parse(pub.snapshot) as Pick), score: res.score };
+    const stats = this.stats();
+
+    let replies = 0;
+    for (const d of this.repo.pickDeliveries(pub.id)) {
+      if (d.status !== 'active') continue;
+      const sub = this.repo.getSubscriber(d.external_id)!;
+      const ok = await this.deliver(sub, pub.id, 'result', () =>
+        this.sender.sendResult(sub, d.message_id!, pick, res.status, stats),
+      );
+      if (ok) replies++;
+    }
+    const summarySent = await this.maybeSendSummary();
+    return { replies, summarySent };
+  }
+
+  /** Poll the engine for results of open publications (fallback for missed webhooks). */
+  async pollResults(): Promise<number> {
+    let resolved = 0;
+    for (const pub of this.repo.openPublications()) {
+      const pick = await this.engine.getPick(pub.pick_id);
+      if (pick && (pick.status === 'won' || pick.status === 'lost' || pick.status === 'void')) {
+        await this.resolve({ pickId: pick.id, status: pick.status, score: pick.score });
+        resolved++;
+      }
+    }
+    return resolved;
+  }
+
+  stats(): Stats {
+    const window = computeStats(this.repo.resolved(this.settings.summaryWindow));
+    const run = computeStats(this.repo.resolved(500)).run;
+    return { ...window, run };
+  }
+
+  /** Post the summary when the current win run reaches the threshold, once per window. */
+  async maybeSendSummary(force = false): Promise<boolean> {
+    const resolved = this.repo.resolved(this.settings.summaryWindow);
+    if (resolved.length === 0) return false;
+    const stats = this.stats();
+    if (!force && stats.run < this.settings.summaryMinRun) return false;
+    if (!force && this.repo.summarySent(resolved[0]!.id)) return false;
+
+    const window = resolved
+      .slice()
+      .reverse()
+      .map((p) => ({ pick: JSON.parse(p.snapshot) as Pick, status: p.status }));
+    for (const sub of this.repo.activeSubscribers()) {
+      await this.deliver(sub, null, 'summary', () => this.sender.sendSummary(sub, window, stats));
+    }
+    if (!this.repo.summarySent(resolved[0]!.id)) this.repo.insertSummary(resolved[0]!.id, stats.wins, stats.total);
+    return true;
+  }
+
+  private async deliver(
+    sub: Subscriber,
+    publicationId: number | null,
+    kind: 'pick' | 'result' | 'summary',
+    send: () => Promise<number>,
+  ): Promise<boolean> {
+    try {
+      const messageId = await send();
+      this.repo.insertDelivery({ publication_id: publicationId, subscriber_id: sub.id, kind, message_id: messageId });
+      return true;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.repo.insertDelivery({ publication_id: publicationId, subscriber_id: sub.id, kind, message_id: null, error: message });
+      // 403 = the user blocked the bot: stop sending to them.
+      if (message.includes('403')) this.repo.setBlocked(sub.id);
+      return false;
+    }
+  }
+}
