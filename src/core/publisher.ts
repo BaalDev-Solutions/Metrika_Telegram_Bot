@@ -4,6 +4,7 @@ import type { Product } from './products.js';
 import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
 import { selectPicks } from './selection.js';
 import { computeStats, type Stats } from './stats.js';
+import { resultUnits } from './units.js';
 
 /**
  * Channel-neutral sender. The Telegram module implements it; a Telegram channel
@@ -44,6 +45,20 @@ export interface Sender {
 /** Notified after a pick is resolved and its replies are sent (used by Sales). */
 export interface ResolutionListener {
   onResolved(e: { publication: Publication; status: Resolution['status']; subscriberIds: number[]; stats: Stats }): Promise<void>;
+}
+
+/** Details of a pick for the event log. */
+export function pickMeta(pick: Pick, product: string): Record<string, unknown> {
+  return {
+    product,
+    pickId: pick.id,
+    odds: pick.odds,
+    confidence: pick.confidence,
+    league: pick.league,
+    market: pick.marketFamily ?? pick.market,
+    legs: pick.legs?.length,
+    kickoffAt: pick.kickoffAt,
+  };
 }
 
 export interface PublisherSettings {
@@ -116,7 +131,7 @@ export class Publisher {
       const pick = JSON.parse(publication.snapshot) as Pick;
       const deadline = Date.parse(pick.expiresAt ?? pick.kickoffAt);
       if (deadline <= Date.now()) continue;
-      const ok = await this.deliver(subscriber, publication.id, 'pick', () => this.sender.sendPick(subscriber, pick));
+      const ok = await this.deliver(subscriber, publication.id, 'pick', () => this.sender.sendPick(subscriber, pick), pickMeta(pick, 'free'));
       ok ? deliveries++ : errors++;
     }
     return { deliveries, errors };
@@ -145,7 +160,7 @@ export class Publisher {
       const pub = this.repo.getPublicationByPick(pick.id);
       if (pub && (pub.status !== 'open' || this.repo.pickMessageId(pub.id, sub.id))) continue; // already theirs or resolved
       const publicationId = pub?.id ?? this.repo.insertPublication(pick, batch.id);
-      await this.deliver(sub, publicationId, 'pick', () => this.sender.sendPick(sub, pick));
+      await this.deliver(sub, publicationId, 'pick', () => this.sender.sendPick(sub, pick), pickMeta(pick, 'free'));
       return pick;
     }
     return null;
@@ -218,7 +233,13 @@ export class Publisher {
       const product = pub.product === 'free' ? undefined : this.productOf(pub.product);
       // Every user sees their own record: everything they received, free and paid.
       const stats = this.userStats(sub.id);
-      const ok = await this.deliver(sub, pub.id, 'result', () => this.sender.sendResult(sub, messageId, pick, status, stats, product));
+      const ok = await this.deliver(sub, pub.id, 'result', () => this.sender.sendResult(sub, messageId, pick, status, stats, product), {
+        ...pickMeta(pick, pub.product),
+        status,
+        units: resultUnits(pick, status, product),
+        record: `${stats.wins}/${stats.total}`,
+        run: stats.run,
+      });
       if (!ok) continue; // retried by reconcile(), up to 3 attempts
       replies++;
       if (await this.maybeSendUserSummary(sub)) summarySent = true;
@@ -281,24 +302,28 @@ export class Publisher {
       .slice()
       .reverse()
       .map((p) => ({ publicationId: p.id, pick: JSON.parse(p.snapshot) as Pick, status: p.status }));
-    await this.deliver(sub, null, 'summary', () => this.sender.sendSummary(sub, window, stats));
+    await this.deliver(sub, null, 'summary', () => this.sender.sendSummary(sub, window, stats), { record: `${stats.wins}/${stats.total}`, run: stats.run });
     this.repo.insertSummary(resolved[0]!.id, stats.wins, stats.total, dest);
     return true;
   }
 
+  /** Sends one message, records it (delivery + event log). `meta` adds details to the event. */
   async deliver(
     sub: Subscriber,
     publicationId: number | null,
     kind: 'pick' | 'result' | 'summary' | 'offer' | 'text',
     send: () => Promise<number>,
+    meta: Record<string, unknown> = {},
   ): Promise<boolean> {
     try {
       const messageId = await send();
       this.repo.insertDelivery({ publication_id: publicationId, subscriber_id: sub.id, kind, message_id: messageId });
+      if (kind !== 'text' || meta.what) this.repo.logEvent(sub.id, `sent.${kind}`, { publicationId, messageId, ...meta });
       return true;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.repo.insertDelivery({ publication_id: publicationId, subscriber_id: sub.id, kind, message_id: null, error: message });
+      this.repo.logEvent(sub.id, 'send.failed', { kind, publicationId, error: message.slice(0, 200) });
       // 403 = the user blocked the bot: stop sending to them.
       if (message.includes('403')) this.repo.setBlocked(sub.id);
       return false;

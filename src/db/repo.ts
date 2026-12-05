@@ -13,6 +13,22 @@ export interface Subscriber {
   ref_code: string | null;
   referred_by: number | null;
   referral_gifts: number;
+  first_name: string | null;
+  last_name: string | null;
+  tg_language: string | null;
+  is_premium: number | null;
+  source: string | null;
+  last_seen_at: string | null;
+  blocked_at: string | null;
+  created_at: string;
+}
+
+export interface EventRow {
+  id: number;
+  subscriber_id: number | null;
+  type: string;
+  data: string;
+  is_test: number;
   created_at: string;
 }
 
@@ -94,7 +110,93 @@ export interface Delivery {
 const DEST = 'telegram_bot';
 
 export class Repo {
+  /** Events logged while this is true are flagged as test data (kept out of learning and reports). */
+  testMode = false;
+
   constructor(private readonly db: DB) {}
+
+  // Event log and profile ------------------------------------------------------------
+
+  /** Appends one event. Never throws: logging must not break a send or a sale. */
+  logEvent(subscriberId: number | null, type: string, data: object = {}): void {
+    try {
+      this.db
+        .prepare(`INSERT INTO events (subscriber_id, type, data, is_test) VALUES (?, ?, ?, ?)`)
+        .run(subscriberId, type, JSON.stringify(data), this.testMode ? 1 : 0);
+    } catch (e) {
+      console.error('event log failed', type, e instanceof Error ? e.message : e);
+    }
+  }
+
+  /** Updates who the user is (from Telegram) and when they were last active. */
+  touchSubscriber(id: number, p: { firstName?: string; lastName?: string; username?: string; tgLanguage?: string; isPremium?: boolean }): void {
+    this.db
+      .prepare(
+        `UPDATE subscribers SET first_name = ?, last_name = ?, username = COALESCE(?, username), tg_language = ?,
+           is_premium = ?, last_seen_at = datetime('now') WHERE id = ?`,
+      )
+      .run(p.firstName ?? null, p.lastName ?? null, p.username ?? null, p.tgLanguage ?? null, p.isPremium ? 1 : 0, id);
+  }
+
+  /** Where the user came from; set once. */
+  setSource(id: number, source: string): void {
+    this.db.prepare(`UPDATE subscribers SET source = ? WHERE id = ? AND source IS NULL`).run(source.slice(0, 64), id);
+  }
+
+  userEvents(subscriberId: number, limit = 5000): EventRow[] {
+    return this.db
+      .prepare(`SELECT * FROM events WHERE subscriber_id = ? ORDER BY id DESC LIMIT ?`)
+      .all(subscriberId, limit) as unknown as EventRow[];
+  }
+
+  allSubscribers(): Subscriber[] {
+    return this.db.prepare(`SELECT * FROM subscribers ORDER BY COALESCE(last_seen_at, created_at) DESC`).all() as unknown as Subscriber[];
+  }
+
+  findSubscriber(q: string): Subscriber | undefined {
+    const name = q.replace(/^@/, '');
+    return this.db
+      .prepare(`SELECT * FROM subscribers WHERE id = ? OR external_id = ? OR lower(username) = lower(?) LIMIT 1`)
+      .get(Number(q) || -1, q, name) as Subscriber | undefined;
+  }
+
+  /** Everything this user received (any product, any status), newest first. */
+  userPublications(subscriberId: number): Publication[] {
+    return this.db
+      .prepare(
+        `SELECT p.* FROM publications p
+         WHERE EXISTS (SELECT 1 FROM deliveries d WHERE d.publication_id = p.id AND d.subscriber_id = ?
+                       AND d.kind = 'pick' AND d.message_id IS NOT NULL)
+         ORDER BY p.id DESC`,
+      )
+      .all(subscriberId) as unknown as Publication[];
+  }
+
+  userPurchases(subscriberId: number): Array<{ product_id: string; amount: number; currency: string; provider: string; created_at: string }> {
+    return this.db
+      .prepare(
+        `SELECT o.product_id, pu.amount, pu.currency, pu.provider, pu.created_at FROM purchases pu JOIN offers o ON o.id = pu.offer_id
+         WHERE pu.subscriber_id = ? AND pu.status = 'paid' ORDER BY pu.id`,
+      )
+      .all(subscriberId) as unknown as Array<{ product_id: string; amount: number; currency: string; provider: string; created_at: string }>;
+  }
+
+  /** Offers shown to this user and how each ended. */
+  userOffers(subscriberId: number): Array<{ offer_id: number; product_id: string; outcome: string; created_at: string }> {
+    return this.db
+      .prepare(
+        `SELECT d.offer_id, o.product_id, d.outcome, d.created_at FROM sale_decisions d JOIN offers o ON o.id = d.offer_id
+         WHERE d.subscriber_id = ? AND d.policy = 'followups' ORDER BY d.id`,
+      )
+      .all(subscriberId) as unknown as Array<{ offer_id: number; product_id: string; outcome: string; created_at: string }>;
+  }
+
+  userGuarantees(subscriberId: number): { offered: number; claimed: number } {
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS offered, COALESCE(SUM(status = 'claimed'), 0) AS claimed FROM guarantees WHERE subscriber_id = ?`)
+      .get(subscriberId) as { offered: number; claimed: number };
+    return { offered: row.offered, claimed: row.claimed };
+  }
 
   // Subscribers -------------------------------------------------------------
 
@@ -138,7 +240,9 @@ export class Repo {
   }
 
   setBlocked(id: number): void {
-    this.db.prepare(`UPDATE subscribers SET status = 'blocked', state = 'blocked' WHERE id = ?`).run(id);
+    this.db
+      .prepare(`UPDATE subscribers SET status = 'blocked', state = 'blocked', blocked_at = COALESCE(blocked_at, datetime('now')) WHERE id = ?`)
+      .run(id);
   }
 
   activeSubscribers(): Subscriber[] {

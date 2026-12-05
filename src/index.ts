@@ -19,6 +19,8 @@ if (!config.telegramToken) {
 }
 
 const repo = new Repo(openDb(config.dbPath));
+// Everything logged while test buttons or simulated payments are on is flagged as test data.
+repo.testMode = config.simulation || config.payments === 'simulated';
 const engine = createEngine();
 
 const placeholder: Sender = {

@@ -12,6 +12,8 @@ import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
 import { MockEngine } from '../engine/mockEngine.js';
 import { isAdmin } from '../config.js';
 import type { Sales } from '../core/sales.js';
+import { buildProfile } from '../core/profile.js';
+import { fmtUnits } from '../core/units.js';
 import { comboCardPng, productCardPng } from '../images/productCard.js';
 import { inviteCardPng } from '../images/inviteCard.js';
 import { PRODUCTS } from '../core/products.js';
@@ -22,6 +24,7 @@ import {
   metrikaButton,
   offerPost,
   pickKeyboard,
+  profileMessage,
   pickPost,
   resultReply,
   statsMessage,
@@ -40,6 +43,43 @@ interface Deps {
 /** Telegram module: transport (Sender) + user commands + admin test commands. */
 export function createTelegramBot({ token, simulation, repo, publisher, engine, metrikaUrl }: Deps) {
   const bot = new Bot(token);
+
+  // Every user action is logged (commands, button taps, messages) and the profile kept fresh.
+  bot.use(async (ctx, next) => {
+    const from = ctx.from;
+    if (from && ctx.chat?.type === 'private') {
+      const sub = repo.getSubscriber(String(ctx.chat.id));
+      if (sub) {
+        repo.touchSubscriber(sub.id, {
+          firstName: from.first_name,
+          lastName: from.last_name,
+          username: from.username,
+          tgLanguage: from.language_code,
+          isPremium: from.is_premium,
+        });
+        const text = ctx.message?.text;
+        if (ctx.callbackQuery?.data) repo.logEvent(sub.id, 'user.tap', { data: ctx.callbackQuery.data });
+        else if (text?.startsWith('/')) {
+          const [command, ...args] = text.slice(1).split(/\s+/);
+          repo.logEvent(sub.id, 'user.command', { command: command!.split('@')[0]!.toLowerCase(), args: args.join(' ').slice(0, 100) });
+        } else if (text) repo.logEvent(sub.id, 'user.message', { text: text.slice(0, 500) });
+      }
+    }
+    await next();
+  });
+
+  // The user blocked or unblocked the bot in Telegram.
+  bot.on('my_chat_member', async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat.id));
+    if (!sub) return;
+    const status = ctx.myChatMember.new_chat_member.status;
+    if (status === 'kicked') {
+      repo.setBlocked(sub.id);
+      repo.logEvent(sub.id, 'user.blocked', {});
+    } else if (status === 'member') {
+      repo.logEvent(sub.id, 'user.unblocked', {});
+    }
+  });
 
   /** The user's invite link: t.me/<bot>?start=r<code>. */
   const inviteLink = (sub: { ref_code: string | null }) => `https://t.me/${bot.botInfo.username}?start=r${sub.ref_code ?? ''}`;
@@ -188,7 +228,21 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
 
   bot.command('start', async (ctx) => {
     if (!ctx.from) return;
+    const isNew = !repo.getSubscriber(String(ctx.chat.id));
     const sub = repo.upsertSubscriber(String(ctx.chat.id), ctx.from.username ?? null);
+    const payload = ctx.match.trim();
+    if (isNew) {
+      repo.touchSubscriber(sub.id, {
+        firstName: ctx.from.first_name,
+        lastName: ctx.from.last_name,
+        username: ctx.from.username,
+        tgLanguage: ctx.from.language_code,
+        isPremium: ctx.from.is_premium,
+      });
+      // Where they came from: an invite link, a campaign tag (t.me/<bot>?start=<tag>), or directly.
+      repo.setSource(sub.id, /^r[0-9a-f]+$/.test(payload) ? 'referral' : payload && !/^p\d+$/.test(payload) ? payload : 'direct');
+      repo.logEvent(sub.id, 'user.joined', { payload, tgLanguage: ctx.from.language_code });
+    }
     // Deep link from a summary line: /start p<publicationId> → point at the original pick.
     // Invite link: /start r<code> → remember who invited this user (counted once they choose a language).
     const ref = /^r([0-9a-f]+)$/.exec(ctx.match.trim());
@@ -216,6 +270,7 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
     const sub = repo.upsertSubscriber(String(ctx.chat!.id), ctx.from.username ?? null);
     const firstTime = !sub.language;
     repo.setLanguage(sub.id, code);
+    repo.logEvent(sub.id, 'user.language', { language: code, firstTime });
     // A friend who followed an invite link counts once they choose a language.
     if (firstTime && sub.referred_by) void sales.onReferralQualified(sub.referred_by).catch((e) => console.error('referral failed', e));
     const label = LANGUAGES.find((l) => l.code === code)?.label ?? code;
@@ -241,6 +296,7 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
       `🔗 <code>${inviteLink(sub)}</code>  <i>(tap to copy)</i>`,
     ].join('\n');
     const gifts = repo.referralGifts(sub.id);
+    repo.logEvent(sub.id, 'share.opened', { from: 'invite' });
     const extra = {
       caption,
       parse_mode: 'HTML' as const,
@@ -254,6 +310,7 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
     await ctx.answerCallbackQuery();
     if (!repo.getSubscriber(String(ctx.chat!.id))) return;
     const sub = repo.upsertSubscriber(String(ctx.chat!.id), ctx.from.username ?? null);
+    repo.logEvent(sub.id, 'share.opened', { from: 'win', odds: ctx.match[1] });
     await ctx.reply('📣 <b>Share your win</b>\nEvery 5 friends who join = <b>1 free STAKE 10</b>', {
       parse_mode: 'HTML',
       reply_markup: shareKeyboard(sub, `✅ I just won @${ctx.match[1]} with METRIKA picks 🔥 Join free:`),
@@ -283,7 +340,10 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
 
   bot.command('stop', async (ctx) => {
     const sub = repo.getSubscriber(String(ctx.chat.id));
-    if (sub) repo.setBlocked(sub.id);
+    if (sub) {
+      repo.setBlocked(sub.id);
+      repo.logEvent(sub.id, 'user.stopped', {});
+    }
     await ctx.reply('👋 You will not receive more picks. Send /start to come back anytime.');
   });
 
@@ -306,6 +366,8 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
         '/offer – warm-up + STAKE 10 offer now',
         '/testimonials – approve shared comments',
         '/sales – what the sales agent has learned',
+        '/users – every account with its key numbers',
+        '/user &lt;id or @username&gt; – everything about one account',
         '/poll – poll the engine for results',
       );
     }
@@ -458,6 +520,38 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
     repo.setTestimonialApproved(Number(ctx.match[2]), ctx.match[1] === 'approve' ? 1 : -1);
     await ctx.answerCallbackQuery(ctx.match[1] === 'approve' ? 'Approved' : 'Rejected');
     await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+  });
+
+  // "I'm in" / "Skip" under each pick: tells us which picks each user actually follows.
+  bot.callbackQuery(/^pick:(like|dislike):(.+)$/, async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat!.id));
+    const [, vote, pickId] = ctx.match;
+    if (sub) repo.logEvent(sub.id, 'pick.vote', { pickId, vote });
+    await ctx.answerCallbackQuery(vote === 'like' ? '👍 Good luck!' : '👎 Noted');
+  });
+
+  bot.command('users', async (ctx) => {
+    if (!admin(ctx.from?.id)) return;
+    const lines = repo
+      .allSubscribers()
+      .slice(0, 40)
+      .map((u) => {
+        const p = buildProfile(repo, u);
+        const name = u.username ? `@${u.username}` : (u.first_name ?? u.external_id);
+        return (
+          `<b>#${u.id}</b> ${esc(name)} · ${esc(u.state)}\n` +
+          `   ${p.record.wins}W-${p.record.losses}L · ${fmtUnits(p.units.total)} · offers ${p.funnel.offers} → bought ${p.funnel.bought} · €${p.spent.total.toFixed(2)}`
+        );
+      });
+    await ctx.reply([`👥 <b>Users (${repo.allSubscribers().length})</b>`, '', ...lines, '', 'Details: /user &lt;id or @username&gt;'].join('\n'), { parse_mode: 'HTML' });
+  });
+
+  bot.command('user', async (ctx) => {
+    if (!admin(ctx.from?.id)) return;
+    const q = ctx.match.trim();
+    const u = q ? repo.findSubscriber(q) : repo.getSubscriber(String(ctx.chat.id));
+    if (!u) return ctx.reply('User not found. Usage: /user <id or @username>');
+    await ctx.reply(profileMessage(buildProfile(repo, u)), { parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
   });
 
   bot.command('sales', async (ctx) => {

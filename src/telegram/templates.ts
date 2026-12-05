@@ -5,6 +5,7 @@ import type { Publication } from '../db/repo.js';
 import type { OfferContext, SummaryRow } from '../core/publisher.js';
 import { discountPct, formatPrice, type Product } from '../core/products.js';
 import { comboUnits, fmtUnits } from '../core/units.js';
+import type { UserProfile } from '../core/profile.js';
 import type { Offer } from '../db/repo.js';
 
 /**
@@ -34,6 +35,8 @@ export function pickKeyboard(pick: Pick, metrikaUrl: string, simulation: boolean
   // Operator button only with a real link (Telegram rejects empty URLs).
   if (/^https?:\/\//.test(pick.operator.affiliateUrl)) kb.url(`🎯 Place your bet at ${pick.operator.name}`, pick.operator.affiliateUrl).row();
   kb.url('🏆 Become a winner with Metrika Super IA', metrikaUrl);
+  // Which picks does this user actually play? (recorded per user)
+  kb.row().text('👍 I’m in', `pick:like:${pick.id}`).text('👎 Skip', `pick:dislike:${pick.id}`);
   if (simulation) kb.row().text('✖️ Loss', `sim:${pick.id}:lost`).text('✅ Win', `sim:${pick.id}:won`);
   return kb;
 }
@@ -217,4 +220,42 @@ function truncate(s: string, max: number): string {
 function formatKickoff(iso: string): string {
   const d = new Date(iso);
   return d.toUTCString().slice(0, 22) + ' UTC';
+}
+
+/** Admin view of one account: everything we know, grouped. */
+export function profileMessage(p: UserProfile): string {
+  const u = p.sub;
+  const name = [u.first_name, u.last_name].filter(Boolean).join(' ') || '—';
+  const list = (o: Record<string, number>) => Object.entries(o).map(([k, v]) => `${k} ×${v}`).join(', ') || '—';
+  return [
+    `👤 <b>#${u.id} ${esc(name)}</b>${u.username ? ` · @${esc(u.username)}` : ''}`,
+    `<i>${p.tags.map(esc).join(' · ') || 'no tags yet'}</i>`,
+    '',
+    '<b>Profile</b>',
+    `State: ${esc(u.state)} · status: ${esc(u.status)}`,
+    `Language: ${esc(u.language ?? '—')} (Telegram app: ${esc(u.tg_language ?? '—')})`,
+    `Joined: ${u.created_at.slice(0, 16)} UTC (${p.daysSinceJoin} days ago) · source: ${esc(u.source ?? '—')}`,
+    `Last seen: ${p.lastSeen ? p.lastSeen.slice(0, 16) + ' UTC' : '—'}`,
+    `Most active hours (UTC): ${p.activeHours.length ? p.activeHours.map((h) => `${h}h`).join(', ') : '—'}`,
+    '',
+    '<b>Picks</b>',
+    `Record: <b>${p.record.wins}W-${p.record.losses}L</b>${p.record.draws ? `-${p.record.draws}D` : ''} (${p.record.rate}%) · open ${p.record.open}`,
+    `Run now: ${p.record.run} · best run: ${p.record.best}`,
+    `Units: <b>${fmtUnits(p.units.total)}</b> (free ${fmtUnits(p.units.free)}, paid ${fmtUnits(p.units.paid)})`,
+    `Follows: 👍 ${p.follows.in} · 👎 ${p.follows.skip}` +
+      (p.follows.markets.length ? ` · likes ${p.follows.markets.map(esc).join(', ')}` : '') +
+      (p.follows.leagues.length ? ` · ${p.follows.leagues.map(esc).join(', ')}` : ''),
+    '',
+    '<b>Sales</b>',
+    `Offers: ${p.funnel.offers} → bought <b>${p.funnel.bought}</b>, declined ${p.funnel.declined}, expired ${p.funnel.expired} (${p.funnel.conversion}%)`,
+    `Spent: <b>${formatPrice(p.spent.total, p.spent.currency)}</b> in ${p.spent.purchases} purchase(s) · ${esc(list(p.spent.byProduct))}`,
+    `First / last purchase: ${p.spent.firstAt?.slice(0, 16) ?? '—'} / ${p.spent.lastAt?.slice(0, 16) ?? '—'}`,
+    `Guarantees: offered ${p.guarantees.offered}, claimed ${p.guarantees.claimed}`,
+    '',
+    '<b>Engagement</b>',
+    `Invited friends: ${p.referrals.joined} · gifts won: ${p.referrals.gifts} · invited by: ${p.referrals.invitedBy ? `#${p.referrals.invitedBy}` : '—'}`,
+    `Commands: ${esc(list(p.activity.commands))}`,
+    `Button taps: ${p.activity.taps} · messages: ${p.activity.messages} · share menus opened: ${p.activity.shares}`,
+    ...(p.activity.lastMessages.length ? [`Last messages: ${p.activity.lastMessages.map((m) => `“${esc(truncate(m, 60))}”`).join(' · ')}`] : []),
+  ].join('\n');
 }

@@ -39,3 +39,15 @@ export function comboUnits(legs: Pick[], product: Product): UnitsBreakdown {
 export function fmtUnits(u: number): string {
   return `${u > 0 ? '+' : u < 0 ? '−' : ''}${Math.abs(u).toFixed(2)}u`;
 }
+
+/**
+ * Units won or lost on any result, played as recommended:
+ *   combo product → combo + singles (comboUnits)
+ *   paid / free STAKE 10 → 10 units on the pick
+ *   free pick → its stake % as units (1.5% = 1.5u)
+ */
+export function resultUnits(pick: Pick, status: string, product?: Product): number {
+  if (pick.legs?.length && product) return comboUnits(pick.legs, product).total;
+  const stake = product ? 10 : pick.stakePct;
+  return status === 'won' ? r2(stake * (pick.odds - 1)) : status === 'lost' ? -stake : 0;
+}

@@ -164,6 +164,19 @@ CREATE TABLE IF NOT EXISTS meta (
   value TEXT NOT NULL
 );
 
+-- Append-only log of everything that happens with a user: what we sent, what they did.
+-- The source for profiles, reports and the agent's learning. is_test = made in test mode.
+CREATE TABLE IF NOT EXISTS events (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  subscriber_id INTEGER,
+  type          TEXT NOT NULL,               -- e.g. sent.pick, user.tap, offer.shown, purchase
+  data          TEXT NOT NULL DEFAULT '{}',  -- JSON details
+  is_test       INTEGER NOT NULL DEFAULT 0,
+  created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS events_sub ON events (subscriber_id, type, created_at);
+CREATE INDEX IF NOT EXISTS events_type ON events (type, created_at);
+
 CREATE TABLE IF NOT EXISTS testimonials (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   subscriber_id  INTEGER NOT NULL,
@@ -199,6 +212,14 @@ export function openDb(path: string): DB {
   // Columns added after the first prototype run.
   addColumn(db, 'publications', 'product', "TEXT NOT NULL DEFAULT 'free'");
   addColumn(db, 'subscribers', 'awaiting', 'TEXT');
+  // Profile: who the user is (from Telegram) and where they came from.
+  addColumn(db, 'subscribers', 'first_name', 'TEXT');
+  addColumn(db, 'subscribers', 'last_name', 'TEXT');
+  addColumn(db, 'subscribers', 'tg_language', 'TEXT'); // language of their Telegram app
+  addColumn(db, 'subscribers', 'is_premium', 'INTEGER');
+  addColumn(db, 'subscribers', 'source', 'TEXT'); // campaign tag from the /start link, or 'referral'
+  addColumn(db, 'subscribers', 'last_seen_at', 'TEXT');
+  addColumn(db, 'subscribers', 'blocked_at', 'TEXT');
   // 'all' = broadcast to every subscriber (resumable); 'direct' = sent to chosen users only.
   // Rows from before this column existed are marked direct so they are never re-broadcast.
   if (addColumn(db, 'publications', 'audience', "TEXT NOT NULL DEFAULT 'direct'")) {

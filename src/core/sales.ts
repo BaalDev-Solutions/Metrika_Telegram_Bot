@@ -6,7 +6,7 @@ import { chooseArm, probabilityBest } from './policy.js';
 import { PRICING, STAKE10_PRICING, choosePrice, type PriceDecision, type PricingPolicy } from './pricing.js';
 import type { Pick } from '../engine/types.js';
 import type { PaymentProvider } from '../payments/index.js';
-import type { Publisher, ResolutionListener, Sender } from './publisher.js';
+import { pickMeta, type Publisher, type ResolutionListener, type Sender } from './publisher.js';
 import { esc } from './text.js';
 import type { StreakCardData } from '../images/streakCard.js';
 import { PAID_PRODUCTS, PRODUCTS, comboCandidates, formatPrice, getProduct, productCandidates, usualPrice, type Product } from './products.js';
@@ -63,6 +63,7 @@ export class Sales implements ResolutionListener {
   startWarmUp(sub: Subscriber, run: number): void {
     this.repo.cancelJobs(sub.id, 'warmup:');
     this.repo.setState(sub.id, 'warming');
+    this.repo.logEvent(sub.id, 'warmup.started', { run });
     const d = this.settings.warmupDelayMs;
     const at = (n: number) => new Date(Date.now() + n * d);
     this.repo.addJob('warmup:streak', sub.id, { run }, at(0));
@@ -227,6 +228,7 @@ export class Sales implements ResolutionListener {
 
   async askGuarantee(sub: Subscriber, publicationId: number): Promise<void> {
     if (!this.repo.offerGuarantee(sub.id, publicationId)) return;
+    this.repo.logEvent(sub.id, 'guarantee.offered', { publicationId });
     await this.publisher.deliver(sub, null, 'text', () =>
       this.sender.sendText(sub, '🔐 <b>Do you want your guarantee?</b>\nWe send you a <b>STAKE 10</b>, free.', [
         { text: '✅ Yes, send it', data: `guar:${publicationId}:yes` },
@@ -237,6 +239,7 @@ export class Sales implements ResolutionListener {
 
   async answerGuarantee(sub: Subscriber, publicationId: number, yes: boolean): Promise<void> {
     if (!this.repo.claimGuarantee(sub.id, publicationId, yes)) return; // already answered
+    this.repo.logEvent(sub.id, yes ? 'guarantee.claimed' : 'guarantee.declined', { publicationId });
     if (!yes) {
       await this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, '👍 OK. The next win is coming.'));
       return;
@@ -254,6 +257,7 @@ export class Sales implements ResolutionListener {
     const per = this.settings.referralsPerGift ?? 5;
     const joined = this.repo.qualifiedReferrals(referrerId);
     const earned = Math.floor(joined / per);
+    this.repo.logEvent(referrerId, 'referral.joined', { joined });
     const send = (html: string) => this.publisher.deliver(referrer, null, 'text', () => this.sender.sendText(referrer, html));
     if (this.repo.referralGifts(referrerId) >= earned) {
       await send(`👥 A friend joined with your link: <b>${joined % per}/${per}</b> to your next free <b>STAKE 10</b>.`);
@@ -261,6 +265,7 @@ export class Sales implements ResolutionListener {
     }
     while (this.repo.referralGifts(referrerId) < earned) {
       this.repo.addReferralGift(referrerId);
+      this.repo.logEvent(referrerId, 'referral.gift', { joined });
       await send(`🎁 <b>${per} friends joined with your link!</b> Here is your free <b>STAKE 10</b>:`);
       await this.deliverProduct(referrer, PRODUCTS.gift);
     }
@@ -326,8 +331,12 @@ export class Sales implements ResolutionListener {
     const taken = this.repo.purchaseCount(offer.id);
     const headline = copy?.headline?.replace('{run}', String(run));
     const referencePrice = this.referencePrice(product);
-    const ok = await this.publisher.deliver(sub, null, 'offer', () =>
-      this.sender.sendOffer(sub, offer, product, { run, taken, checkout, price, headline, referencePrice }),
+    const ok = await this.publisher.deliver(
+      sub,
+      null,
+      'offer',
+      () => this.sender.sendOffer(sub, offer, product, { run, taken, checkout, price, headline, referencePrice }),
+      { offerId: offer.id, product: product.id, price, referencePrice, reason, run, headline: copy?.id, pickOdds: pick.odds, purchasesBefore: this.repo.purchasesBy(sub.id) },
     );
     if (ok) {
       this.repo.setState(sub.id, 'offered');
@@ -369,6 +378,14 @@ export class Sales implements ResolutionListener {
     this.repo.setState(sub.id, 'buyer');
     this.repo.cancelFollowups(sub.id, offer.id);
     this.repo.setDecisionOutcome(sub.id, offer.id, 'bought');
+    this.repo.logEvent(sub.id, 'purchase', {
+      offerId: offer.id,
+      product: offer.product_id,
+      amount: this.priceFor(sub, offer),
+      currency: offer.currency,
+      provider: this.payments.name,
+      minutesAfterOffer: Math.round((Date.now() - Date.parse(offer.created_at.replace(' ', 'T') + 'Z')) / 60_000),
+    });
     const product = getProduct(offer.product_id) ?? PRODUCTS.stake10;
     if (opts.paid) {
       await this.publisher.deliver(sub, null, 'text', () =>
@@ -530,6 +547,7 @@ export class Sales implements ResolutionListener {
       }
       const ok = await this.sendFollowup(sub!, offer!, f.kind, now);
       this.repo.setFollowupStatus(f.id, ok ? 'sent' : 'cancelled');
+      if (ok) this.repo.logEvent(sub!.id, 'sent.followup', { offerId: offer!.id, kind: f.kind, step: f.step });
       if (ok) sent++;
     }
     return sent;
@@ -574,6 +592,7 @@ export class Sales implements ResolutionListener {
   async answerInterest(sub: Subscriber, offerId: number, yes: boolean): Promise<void> {
     const offer = this.repo.getOffer(offerId);
     if (!offer) return;
+    this.repo.logEvent(sub.id, 'interest.answered', { offerId, yes });
     if (!yes) return this.decline(sub, offerId);
     const product = getProduct(offer.product_id) ?? PRODUCTS.stake10;
     const price = this.priceFor(sub, offer);
@@ -590,6 +609,7 @@ export class Sales implements ResolutionListener {
       this.repo.cancelFollowups(sub.id, offerId);
       this.repo.setDecisionOutcome(sub.id, offerId, 'no');
     }
+    this.repo.logEvent(sub.id, 'offer.declined', { offerId });
     this.repo.setState(sub.id, 'slowed'); // the sale stops; the next win can start a new one
     await this.publisher.deliver(sub, null, 'text', () =>
       this.sender.sendText(sub, '👍 <b>Understood.</b> You can keep winning, although slower, with the free picks.'),
@@ -605,7 +625,7 @@ export class Sales implements ResolutionListener {
     const existing = this.repo.getPublicationByPick(pick.id);
     const publicationId = existing?.id ?? this.repo.insertPublication(pick, `paid-${product.id}`, product.id);
     if (pick.legs?.length) this.repo.insertComboLegs(publicationId, pick.legs.map((l) => l.id));
-    return this.publisher.deliver(sub, publicationId, 'pick', () => this.sender.sendPick(sub, pick, product));
+    return this.publisher.deliver(sub, publicationId, 'pick', () => this.sender.sendPick(sub, pick, product), pickMeta(pick, product.id));
   }
 
   /**
