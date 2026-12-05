@@ -29,10 +29,10 @@ export function metrikaButton(url: string): InlineKeyboard {
 }
 
 export function pickKeyboard(pick: Pick, metrikaUrl: string, simulation: boolean): InlineKeyboard {
-  const kb = new InlineKeyboard()
-    .url(`🎯 Place your bet at ${pick.operator.name}`, pick.operator.affiliateUrl)
-    .row()
-    .url('🏆 Become a winner with Metrika Super IA', metrikaUrl);
+  const kb = new InlineKeyboard();
+  // Operator button only with a real link (Telegram rejects empty URLs).
+  if (/^https?:\/\//.test(pick.operator.affiliateUrl)) kb.url(`🎯 Place your bet at ${pick.operator.name}`, pick.operator.affiliateUrl).row();
+  kb.url('🏆 Become a winner with Metrika Super IA', metrikaUrl);
   if (simulation) kb.row().text('✖️ Loss', `sim:${pick.id}:lost`).text('✅ Win', `sim:${pick.id}:won`);
   return kb;
 }
@@ -54,7 +54,9 @@ export function pickPost(
     '',
     `<b>Analysis:</b> ${esc(truncate(pick.analysis, 600))}`,
     '',
-    `🤑 Place your bet here: <a href="${esc(op.affiliateUrl)}">${esc(op.name)}</a>`,
+    /^https?:\/\//.test(op.affiliateUrl)
+      ? `🤑 Place your bet here: <a href="${esc(op.affiliateUrl)}">${esc(op.name)}</a>`
+      : `🤑 Place your bet at <b>${esc(op.name)}</b>`,
   ];
   if (op.shortUrl) lines.push(esc(op.shortUrl));
   return { text: lines.join('\n'), keyboard: pickKeyboard(pick, metrikaUrl, simulation) };

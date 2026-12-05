@@ -97,12 +97,17 @@ if (config.engine === 'metrika' && config.metrikaWebhookSecret) {
 }
 if (Object.keys(webhookRoutes).length > 0) startWebhookServer(config.webhookPort, webhookRoutes);
 
-// With a real engine, check for new batches and results every 5 minutes (fallback for webhooks).
+// With a real engine, check for new batches and results now and every 5 minutes (fallback for webhooks).
 if (config.engine !== 'mock') {
-  setInterval(() => {
-    publisher.publishLatest().catch((e) => console.error('publish failed', e));
-    publisher.pollResults().catch((e) => console.error('poll failed', e));
-  }, 5 * 60_000);
+  const tick = () => {
+    publisher
+      .publishLatest()
+      .then((r) => r.selected.length && console.log(`published ${r.selected.length} picks from ${r.batchId}: ${r.deliveries} deliveries`))
+      .catch((e) => console.error('publish failed', e instanceof Error ? e.message : e));
+    publisher.pollResults().catch((e) => console.error('poll failed', e instanceof Error ? e.message : e));
+  };
+  setTimeout(tick, 3_000); // after the bot has started
+  setInterval(tick, 5 * 60_000);
 }
 
 process.once('SIGINT', () => bot.stop());

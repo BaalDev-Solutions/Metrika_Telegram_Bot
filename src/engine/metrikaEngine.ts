@@ -94,7 +94,8 @@ export class MetrikaEngine implements PredictionEngine {
         const op: Operator = {
           id: String(o.id ?? o.slug ?? o.name),
           name: String(o.name ?? o.id),
-          affiliateUrl: o.affiliateUrl ?? o.cpaUrl ?? o.ctaUrl ?? o.url ?? '',
+          // No affiliate link yet → Metrika's fallback CTA (the operator catalog has `fallbackCtaUrl`).
+          affiliateUrl: o.affiliateUrl ?? o.cpaUrl ?? o.ctaUrl ?? o.fallbackCtaUrl ?? body.defaultCtaUrl ?? '',
           shortUrl: o.shortUrl ?? undefined,
         };
         map.set(op.name.toLowerCase(), op);
