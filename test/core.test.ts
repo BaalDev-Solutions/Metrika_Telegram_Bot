@@ -103,3 +103,19 @@ test('pricing: first purchase cheapest, then user streak and odds raise the pric
   assert.equal(choosePrice({ purchases: 1, userRun: 0, odds: 1.95 }).price, 14.99, 'high odds: one level up');
   assert.equal(choosePrice({ purchases: 6, userRun: 6, odds: 2.1 }).price, 19.99, 'never above the top');
 });
+
+test('publisher: sendNextPickTo gives each user the next pick they have not received', async () => {
+  const repo = new Repo(openDb(':memory:'));
+  const engine = new MockEngine();
+  let id = 0;
+  const got: string[] = [];
+  const sender = { sendPick: async (_s: any, p: Pick) => (got.push(p.id), ++id) } as unknown as Sender;
+  const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 3, minLeadMinutes: 30, summaryMinRun: 4, summaryWindow: 18 });
+  const sub = repo.upsertSubscriber('9', 'x');
+  repo.setLanguage(sub.id, 'en');
+  const batch = engine.generateBatch(4);
+  const eligible = batch.picks.filter((p) => p.odds >= 1.4).length;
+  for (let i = 0; i < eligible; i++) assert.ok(await publisher.sendNextPickTo(sub));
+  assert.equal(await publisher.sendNextPickTo(sub), null, 'nothing left in this batch');
+  assert.equal(new Set(got).size, eligible, 'never the same pick twice');
+});

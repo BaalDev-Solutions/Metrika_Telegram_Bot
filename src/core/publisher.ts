@@ -108,6 +108,28 @@ export class Publisher {
     return { batchId: batch.id, selected, deliveries, errors };
   }
 
+  /**
+   * Testing with a real engine: send this user the best pick of the latest batch that they
+   * have not received yet (it keeps the rules: odds, kickoff, expiresAt). Returns the pick or null.
+   */
+  async sendNextPickTo(sub: Subscriber): Promise<Pick | null> {
+    const batch = await this.engine.getLatestBatch();
+    if (!batch) return null;
+    const ranked = selectPicks(batch.picks, {
+      minOdds: this.settings.minOdds,
+      count: batch.picks.length,
+      minLeadMinutes: this.settings.minLeadMinutes,
+    });
+    for (const pick of ranked) {
+      const pub = this.repo.getPublicationByPick(pick.id);
+      if (pub && (pub.status !== 'open' || this.repo.pickMessageId(pub.id, sub.id))) continue; // already theirs or resolved
+      const publicationId = pub?.id ?? this.repo.insertPublication(pick, batch.id);
+      await this.deliver(sub, publicationId, 'pick', () => this.sender.sendPick(sub, pick));
+      return pick;
+    }
+    return null;
+  }
+
   /** Apply a result: update the record, reply to every pick post, maybe post each user's summary. */
   async resolve(res: Resolution): Promise<{ replies: number; summarySent: boolean } | null> {
     const pub = this.repo.getPublicationByPick(res.pickId);

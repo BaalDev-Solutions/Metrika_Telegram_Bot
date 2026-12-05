@@ -302,7 +302,14 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
   // --- Simulation: one pick at a time, resolved with the Win | Loss buttons ---------
 
   async function sendSimPick(chatId: number) {
-    if (!(engine instanceof MockEngine)) return bot.api.sendMessage(chatId, 'Simulation needs ENGINE=mock.');
+    if (!(engine instanceof MockEngine)) {
+      // Real engine: the next real pick of the latest batch this user has not received yet.
+      const sub = repo.getSubscriber(String(chatId));
+      if (!sub) return;
+      const pick = await publisher.sendNextPickTo(sub);
+      if (!pick) await bot.api.sendMessage(chatId, '⏳ You have every pick of the current batch. New picks arrive with the next batch.');
+      return;
+    }
     engine.generateBatch(6);
     const report = await publisher.publishLatest({ count: 1 });
     if (report.selected.length === 0) await bot.api.sendMessage(chatId, 'No pick passed the rules in this batch. Try /sim again.');
