@@ -24,6 +24,15 @@ export interface Checkout {
   created_at: string;
 }
 
+export interface Followup {
+  id: number;
+  subscriber_id: number;
+  offer_id: number;
+  kind: 'interest' | 'record' | 'expiring';
+  due_at: string;
+  status: 'pending' | 'sent' | 'cancelled';
+}
+
 export interface Testimonial {
   id: number;
   subscriber_id: number;
@@ -242,6 +251,37 @@ export class Repo {
       .prepare(`INSERT INTO purchases (offer_id, subscriber_id, provider, payment_ref, amount, currency) VALUES (?, ?, ?, ?, ?, ?)`)
       .run(p.offerId, p.subscriberId, p.provider, p.paymentRef, p.amount, p.currency);
     return Number(res.lastInsertRowid);
+  }
+
+  // Sale follow-ups ---------------------------------------------------------------
+
+  scheduleFollowup(subscriberId: number, offerId: number, kind: Followup['kind'], dueAt: Date): void {
+    this.db
+      .prepare(`INSERT OR IGNORE INTO followups (subscriber_id, offer_id, kind, due_at) VALUES (?, ?, ?, ?)`)
+      .run(subscriberId, offerId, kind, dueAt.toISOString());
+  }
+
+  dueFollowups(now = new Date()): Followup[] {
+    return this.db
+      .prepare(`SELECT * FROM followups WHERE status = 'pending' AND due_at <= ? ORDER BY due_at, id`)
+      .all(now.toISOString()) as unknown as Followup[];
+  }
+
+  setFollowupStatus(id: number, status: Followup['status']): void {
+    this.db.prepare(`UPDATE followups SET status = ? WHERE id = ?`).run(status, id);
+  }
+
+  cancelFollowups(subscriberId: number, offerId: number): void {
+    this.db
+      .prepare(`UPDATE followups SET status = 'cancelled' WHERE subscriber_id = ? AND offer_id = ? AND status = 'pending'`)
+      .run(subscriberId, offerId);
+  }
+
+  /** Resolved publications of one paid product (all buyers), newest first. */
+  productResults(productId: string, limit: number): Publication[] {
+    return this.db
+      .prepare(`SELECT * FROM publications WHERE product = ? AND status != 'open' ORDER BY resolved_at DESC, id DESC LIMIT ?`)
+      .all(productId, limit) as unknown as Publication[];
   }
 
   // Payment checkouts ---------------------------------------------------------------

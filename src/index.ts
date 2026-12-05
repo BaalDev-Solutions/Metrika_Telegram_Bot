@@ -62,7 +62,20 @@ const sales = new Sales(repo, publisher, sender, payments, candidates, {
   offerCap: config.offerCap,
   offerMinutes: config.offerMinutes,
   warmupDelayMs: config.warmupDelaySec * 1000,
+  followups: (() => {
+    const unit = config.followupsFast ? 1000 : 60_000;
+    return {
+      interestAfterMs: config.followupInterestMin * unit,
+      recordAfterMs: config.followupRecordMin * unit,
+      // Fast mode: "expiring" fires this many seconds after the offer instead of before the deadline.
+      expiringBeforeMs: config.followupsFast
+        ? config.offerMinutes * 60_000 - (config.followupRecordMin + 20) * 1000
+        : config.followupExpiringMin * 60_000,
+    };
+  })(),
 }, { streak: streakCardPng });
+// Send due sale follow-ups every 5 seconds.
+setInterval(() => sales.processFollowups().catch((e) => console.error('follow-ups failed', e)), 5_000);
 publisher.setListener(sales);
 if (kunfupay) {
   const kp = kunfupay;

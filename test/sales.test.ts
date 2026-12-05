@@ -34,7 +34,7 @@ function setup() {
   const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 1, minLeadMinutes: 30, summaryMinRun: 4, summaryWindow: 18 });
   publisher.productOf = (pid) => PRODUCTS[pid as keyof typeof PRODUCTS];
   const pool = () => Promise.resolve([mk(1.8, 75), mk(1.9, 74), mk(1.3, 90), mk(2.0, 50)]);
-  const sales = new Sales(repo, publisher, sender, new SimulatedPayments(), pool, { triggerRun: 4, offerCap: 100, offerMinutes: 120, warmupDelayMs: 0 });
+  const sales = new Sales(repo, publisher, sender, new SimulatedPayments(), pool, { triggerRun: 4, offerCap: 100, offerMinutes: 120, warmupDelayMs: 0, followups: { interestAfterMs: 10 * 60_000, recordAfterMs: 30 * 60_000, expiringBeforeMs: 30 * 60_000 } });
   publisher.setListener(sales);
   const sub = repo.upsertSubscriber('1', 'u');
   repo.setLanguage(sub.id, 'en');
@@ -80,4 +80,33 @@ test('sales: closed offer cannot be bought', async () => {
   const { sales, repo, sub } = setup();
   const offer = repo.createOffer({ product_id: 'stake10', price: 14.99, currency: 'EUR', cap: 100, deadline: new Date(Date.now() - 1000).toISOString(), reason: 'streak' });
   assert.equal(await sales.confirmPurchase(sub, offer.id, null), 'This offer has closed.');
+});
+
+test('sales: follow-ups after the offer, stopped by a purchase', async () => {
+  const { sales, repo, sub, log } = setup();
+  await sales.makeOffer(sub, 'streak', 4);
+  const offer = repo.activeOffer('stake10', 'streak')!;
+  const at = (min: number) => new Date(Date.now() + min * 60_000);
+
+  assert.equal(await sales.processFollowups(at(5)), 0);
+  assert.equal(await sales.processFollowups(at(11)), 1, 'interest after 10 min');
+  assert.equal(await sales.processFollowups(at(31)), 0, 'record skipped: no results yet');
+  assert.equal(await sales.processFollowups(at(91)), 1, 'expiring 30 min before the 120 min deadline');
+  assert.equal(log.filter((l) => l === 'text').length, 2);
+
+  // A second user buys: their pending follow-ups are cancelled.
+  const other = repo.upsertSubscriber('2', 'v');
+  repo.setLanguage(other.id, 'en');
+  await sales.makeOffer(other, 'streak', 4);
+  await sales.confirmPurchase(repo.getSubscriberById(other.id)!, offer.id, 'ref');
+  assert.equal(await sales.processFollowups(at(200)), 0);
+});
+
+test('sales: "No" to interest stops the pushes', async () => {
+  const { sales, repo, sub } = setup();
+  await sales.makeOffer(sub, 'streak', 4);
+  const offer = repo.activeOffer('stake10', 'streak')!;
+  await sales.answerInterest(sub, offer.id, false);
+  assert.equal(repo.getSubscriberById(sub.id)!.state, 'slowed');
+  assert.equal(await sales.processFollowups(new Date(Date.now() + 200 * 60_000)), 0);
 });

@@ -84,7 +84,8 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
       let reply_markup: InlineKeyboard | undefined;
       if (buttons?.length) {
         reply_markup = new InlineKeyboard();
-        for (const b of buttons) b.url ? reply_markup.url(b.text, b.url).row() : reply_markup.text(b.text, b.data!).row();
+        // Buttons with `data` on the same row (e.g. Yes | No); link buttons each on their own row.
+        for (const b of buttons) b.url ? reply_markup.url(b.text, b.url).row() : reply_markup.text(b.text, b.data!);
       }
       const msg = await bot.api.sendMessage(sub.external_id, html, { parse_mode: 'HTML', reply_markup });
       return msg.message_id;
@@ -132,11 +133,18 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
     }
   });
 
+  bot.callbackQuery(/^interest:(\d+):(yes|no)$/, async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat!.id));
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+    if (sub) await sales.answerInterest(sub, Number(ctx.match[1]), ctx.match[2] === 'yes');
+  });
+
   bot.callbackQuery(/^decline:(\d+)$/, async (ctx) => {
     const sub = repo.getSubscriber(String(ctx.chat!.id));
     await ctx.answerCallbackQuery();
     await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
-    if (sub) await sales.decline(sub);
+    if (sub) await sales.decline(sub, Number(ctx.match[1]));
   });
 
   // --- User commands ---------------------------------------------------------

@@ -1,4 +1,5 @@
-import type { Offer, Repo, Subscriber } from '../db/repo.js';
+import type { Followup, Offer, Repo, Subscriber } from '../db/repo.js';
+import { computeStats } from './stats.js';
 import type { Pick } from '../engine/types.js';
 import type { PaymentProvider } from '../payments/index.js';
 import type { Publisher, ResolutionListener, Sender } from './publisher.js';
@@ -15,6 +16,12 @@ export interface SalesSettings {
   offerMinutes: number;
   /** Pause between warm-up messages. */
   warmupDelayMs: number;
+  /** Push messages after the offer while the user has not bought or said no. */
+  followups: {
+    interestAfterMs: number; // "Interested? Yes / No"
+    recordAfterMs: number; // "We won X/Y of our last STAKE 10"
+    expiringBeforeMs: number; // "Expiring in N min" (before the real deadline)
+  };
 }
 
 /**
@@ -160,7 +167,10 @@ export class Sales implements ResolutionListener {
     const ok = await this.publisher.deliver(sub, null, 'offer', () =>
       this.sender.sendOffer(sub, offer, product, { run, taken, checkout }),
     );
-    if (ok) this.repo.setState(sub.id, 'offered');
+    if (ok) {
+      this.repo.setState(sub.id, 'offered');
+      this.scheduleFollowups(sub, offer);
+    }
   }
 
   /** Payment confirmed (simulated button or Kunfupay webhook). */
@@ -184,6 +194,7 @@ export class Sales implements ResolutionListener {
       currency: offer.currency,
     });
     this.repo.setState(sub.id, 'buyer');
+    this.repo.cancelFollowups(sub.id, offer.id);
     const product = PRODUCTS[offer.product_id as Product['id']];
     if (opts.paid) {
       await this.publisher.deliver(sub, null, 'text', () =>
@@ -203,7 +214,88 @@ export class Sales implements ResolutionListener {
     );
   }
 
-  async decline(sub: Subscriber): Promise<void> {
+  // --- Follow-ups: pushes after the offer --------------------------------------------
+
+  private scheduleFollowups(sub: Subscriber, offer: Offer): void {
+    const now = Date.now();
+    const deadline = Date.parse(offer.deadline);
+    const f = this.settings.followups;
+    const plan: Array<[Followup['kind'], number]> = [
+      ['interest', now + f.interestAfterMs],
+      ['record', now + f.recordAfterMs],
+      ['expiring', deadline - f.expiringBeforeMs],
+    ];
+    for (const [kind, at] of plan) {
+      if (at > now && at < deadline) this.repo.scheduleFollowup(sub.id, offer.id, kind, new Date(at));
+    }
+  }
+
+  /** Sends due follow-ups. Called by a timer; skips users who bought, said no or whose offer closed. */
+  async processFollowups(now = new Date()): Promise<number> {
+    let sent = 0;
+    for (const f of this.repo.dueFollowups(now)) {
+      const sub = this.repo.getSubscriberById(f.subscriber_id);
+      const offer = this.repo.getOffer(f.offer_id);
+      const open =
+        sub?.status === 'active' &&
+        sub.state === 'offered' &&
+        offer &&
+        Date.parse(offer.deadline) > now.getTime() &&
+        this.repo.purchaseCount(offer.id) < offer.cap &&
+        !this.repo.hasPurchased(offer.id, sub.id);
+      if (!open) {
+        this.repo.setFollowupStatus(f.id, 'cancelled');
+        continue;
+      }
+      const ok = await this.sendFollowup(sub!, offer!, f.kind, now);
+      this.repo.setFollowupStatus(f.id, ok ? 'sent' : 'cancelled');
+      if (ok) sent++;
+    }
+    return sent;
+  }
+
+  private async sendFollowup(sub: Subscriber, offer: Offer, kind: Followup['kind'], now: Date): Promise<boolean> {
+    const product = PRODUCTS[offer.product_id as Product['id']];
+    const text = (html: string, buttons?: Array<{ text: string; data?: string; url?: string }>) =>
+      this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, html, buttons));
+
+    if (kind === 'interest') {
+      return text(`🤔 <b>Interested in ${esc(product.name)}?</b>`, [
+        { text: '✅ Yes', data: `interest:${offer.id}:yes` },
+        { text: '❌ No', data: `interest:${offer.id}:no` },
+      ]);
+    }
+    if (kind === 'record') {
+      // Real record: this product's own results once it has 3+, otherwise the free picks.
+      const own = this.repo.productResults(product.id, 12);
+      const ownStats = computeStats(own);
+      const useOwn = ownStats.total >= 3;
+      const st = useOwn ? ownStats : computeStats(this.repo.resolved(12));
+      if (st.total === 0) return false;
+      const what = useOwn ? `${esc(product.name)} picks` : 'picks';
+      return text(`🏆 We won <b>${st.wins}/${st.total}</b> of our last ${what}`);
+    }
+    // expiring
+    const minutes = Math.max(1, Math.round((Date.parse(offer.deadline) - now.getTime()) / 60_000));
+    const left = offer.cap - this.repo.purchaseCount(offer.id);
+    const checkout = await this.payments.checkoutButton(offer, sub, `Get ${product.name} – ${formatPrice(offer.price, offer.currency)}`);
+    return text(
+      [`⏰ <b>EXPIRING IN ${minutes} MIN</b>`, `👥 Only <b>${left}</b> places left`].join('\n'),
+      [{ text: checkout.text, url: checkout.url, data: checkout.data }],
+    );
+  }
+
+  /** Answer to "Interested?". Yes → show the offer again. No → stop pushing. */
+  async answerInterest(sub: Subscriber, offerId: number, yes: boolean): Promise<void> {
+    const offer = this.repo.getOffer(offerId);
+    if (!offer) return;
+    if (!yes) return this.decline(sub, offerId);
+    await this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, '👍 <b>Great!</b> Here it is:'));
+    await this.makeOffer(sub, offer.reason, this.publisher.stats().run);
+  }
+
+  async decline(sub: Subscriber, offerId?: number): Promise<void> {
+    if (offerId) this.repo.cancelFollowups(sub.id, offerId);
     this.repo.setState(sub.id, 'slowed');
     await this.publisher.deliver(sub, null, 'text', () =>
       this.sender.sendText(sub, '👍 No problem. We keep sending you free picks.'),

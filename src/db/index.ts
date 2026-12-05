@@ -88,6 +88,16 @@ CREATE TABLE IF NOT EXISTS webhook_events (
   received_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS followups (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  subscriber_id INTEGER NOT NULL,
+  offer_id      INTEGER NOT NULL,
+  kind          TEXT NOT NULL,               -- interest | record | expiring
+  due_at        TEXT NOT NULL,               -- ISO
+  status        TEXT NOT NULL DEFAULT 'pending', -- pending | sent | cancelled
+  UNIQUE (subscriber_id, offer_id, kind)
+);
+
 CREATE TABLE IF NOT EXISTS testimonials (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   subscriber_id  INTEGER NOT NULL,
