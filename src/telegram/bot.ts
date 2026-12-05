@@ -211,8 +211,9 @@ export function createTelegramBot({ token, simulation, repo, publisher, engine, 
   });
 
   bot.command('invite', async (ctx) => {
-    const sub = repo.getSubscriber(String(ctx.chat.id));
-    if (!sub?.language) return ctx.reply('Send /start first.');
+    if (!repo.getSubscriber(String(ctx.chat.id))?.language) return ctx.reply('Send /start first.');
+    // upsert also gives older accounts their invite code.
+    const sub = repo.upsertSubscriber(String(ctx.chat.id), ctx.from?.username ?? null);
     const per = 5;
     const joined = repo.qualifiedReferrals(sub.id);
     await ctx.reply(
