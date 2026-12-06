@@ -787,7 +787,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     const sub = repo.getSubscriber(String(ctx.chat!.id));
     const [, vote, pickId] = ctx.match;
     if (sub) repo.logEvent(sub.id, 'pick.vote', { pickId, vote });
-    // The choice stays on the pick: the tapped button gets a ▪️ at the end, the other goes back to normal.
+    // The choice stays on the pick: the tapped button gets a ✔️ at the end, the other goes back to normal.
     // Every other button (operator, Metrika) is kept as it is.
     const l = L(ctx);
     const rows = ctx.callbackQuery.message?.reply_markup?.inline_keyboard;
@@ -795,8 +795,8 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       const marked = rows.map((row) =>
         row.map((b) => {
           const data = 'callback_data' in b ? b.callback_data : undefined;
-          if (data?.startsWith('pick:like:')) return { ...b, text: tx(l, '👍 I’m in', '👍 La juego') + (vote === 'like' ? ' ▪️' : '') };
-          if (data?.startsWith('pick:dislike:')) return { ...b, text: tx(l, '👎 Skip', '👎 Paso') + (vote === 'dislike' ? ' ▪️' : '') };
+          if (data?.startsWith('pick:like:')) return { ...b, text: tx(l, '👍 I’m in', '👍 La juego') + (vote === 'like' ? ' ✔️' : '') };
+          if (data?.startsWith('pick:dislike:')) return { ...b, text: tx(l, '👎 Skip', '👎 Paso') + (vote === 'dislike' ? ' ✔️' : '') };
           return b;
         }),
       );
