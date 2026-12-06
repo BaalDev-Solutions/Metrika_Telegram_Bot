@@ -36,6 +36,8 @@ export const config = {
   /** The user's own win run that starts a sale. */
   saleTriggerRun: num('SALE_TRIGGER_RUN', 3),
   summaryWindow: num('SUMMARY_WINDOW', 18),
+  /** A loss waits up to this long for a win, a draw or a new pick to follow it (0 = no wait). */
+  lossHoldHours: num('LOSS_HOLD_HOURS', 12),
   /** Adds Win | Loss buttons under each pick so results can be simulated by hand. */
   simulation: (process.env.SIMULATION ?? ((process.env.ENGINE ?? 'mock') === 'mock' ? 'true' : 'false')) === 'true',
   offerCap: num('OFFER_CAP', 100),

@@ -50,6 +50,7 @@ const publisher = new Publisher(repo, engine, placeholder, {
   minLeadMinutes: 30,
   summaryMinRun: config.summaryMinRun,
   summaryWindow: config.summaryWindow,
+  lossHoldHours: config.lossHoldHours,
 });
 
 const adminStats = new AdminStats(db);

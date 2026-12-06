@@ -92,6 +92,8 @@ export function pickMeta(pick: Pick, product: string): Record<string, unknown> {
   };
 }
 
+type OwedResult = { publication: Publication; subscriber: Subscriber; messageId: number };
+
 export interface PublisherSettings {
   minOdds: number;
   picksPerBatch: number;
@@ -100,6 +102,11 @@ export interface PublisherSettings {
   summaryWindow: number;
   /** Most regular picks a Premium subscriber gets per day. */
   premiumDailyCap?: number;
+  /**
+   * A lost result is never left as the last message: it waits for a win, a draw or a new
+   * pick to follow it, at most this many hours. Not set = losses are sent at once.
+   */
+  lossHoldHours?: number;
 }
 
 export interface PublishReport {
@@ -223,23 +230,19 @@ export class Publisher {
     let picks = 0;
     let results = 0;
     if (!this.channel) return { picks, results };
-    if (!this.repo.flag('publishing_paused') && Date.now() >= this.channelRetryAt) {
-      for (const pub of this.repo.channelOwedPicks()) {
-        const pick = JSON.parse(pub.snapshot) as Pick;
-        if (Date.parse(pick.expiresAt ?? pick.kickoffAt) <= Date.now()) continue;
-        try {
-          this.repo.setChannelPost(pub.id, await this.channel.postPick(pick));
-        } catch (e) {
-          // Usually the bot is not an admin of the channel, or the id is wrong: wait before trying again.
-          this.channelRetryAt = Date.now() + 10 * 60_000;
-          console.error(`channel post failed (next try in 10 min): ${e instanceof Error ? e.message : e}`);
-          break; // results of picks already posted still go out below
-        }
-        this.repo.logEvent(null, 'channel.pick', { publicationId: pub.id, pickId: pick.id });
-        picks++;
-      }
-    }
-    for (const { publication: pub, messageId } of this.repo.channelOwedResults()) {
+    // Order: losses, then the other results, then new picks, so a loss is never the last post.
+    const canPost = !this.repo.flag('publishing_paused') && Date.now() >= this.channelRetryAt;
+    const newPicks = canPost
+      ? this.repo.channelOwedPicks().filter((pub) => {
+          const pick = JSON.parse(pub.snapshot) as Pick;
+          return Date.parse(pick.expiresAt ?? pick.kickoffAt) > Date.now();
+        })
+      : [];
+    const owed = this.repo.channelOwedResults();
+    const good = owed.filter((r) => r.publication.status !== 'lost');
+    const follows = good.length > 0 || newPicks.length > 0;
+    const losses = owed.filter((r) => r.publication.status === 'lost' && (follows || this.holdExpired(r.publication)));
+    for (const { publication: pub, messageId } of [...losses, ...good]) {
       try {
         const id = await this.channel.postResult(messageId, this.resolvedPick(pub), pub.status as Resolution['status'], this.stats());
         this.repo.setChannelResult(pub.id, id);
@@ -249,6 +252,19 @@ export class Publisher {
         this.repo.setChannelResult(pub.id, null); // counted as an attempt; retried up to 3 times
         console.error(`channel result for #${pub.id} failed`, e instanceof Error ? e.message : e);
       }
+    }
+    for (const pub of newPicks) {
+      const pick = JSON.parse(pub.snapshot) as Pick;
+      try {
+        this.repo.setChannelPost(pub.id, await this.channel.postPick(pick));
+      } catch (e) {
+        // Usually the bot is not an admin of the channel, or the id is wrong: wait before trying again.
+        this.channelRetryAt = Date.now() + 10 * 60_000;
+        console.error(`channel post failed (next try in 10 min): ${e instanceof Error ? e.message : e}`);
+        break;
+      }
+      this.repo.logEvent(null, 'channel.pick', { publicationId: pub.id, pickId: pick.id });
+      picks++;
     }
     return { picks, results };
   }
@@ -379,34 +395,67 @@ export class Publisher {
     return { ...snap, legs: snap.legs.map((l) => ({ ...l, status: (legs.get(l.id) ?? 'open') as Pick['status'] })) };
   }
 
-  /** Sends owed result replies (one publication, or every recent one), then each user's summary and sale step. */
+  /** A held loss has waited long enough (or losses are not held at all). */
+  private holdExpired(pub: Publication): boolean {
+    const hours = this.settings.lossHoldHours ?? 0;
+    if (hours <= 0 || !pub.resolved_at) return true;
+    return Date.now() - Date.parse(pub.resolved_at.replace(' ', 'T') + 'Z') >= hours * 3_600_000;
+  }
+
+  /**
+   * Sends owed result replies (one publication, or every recent one), then each user's summary
+   * and sale step. For each user losses go first, and a loss with nothing to follow it waits
+   * (see lossHoldHours) for a win, a draw or the next pick.
+   */
   async sendOwedResults(publicationId?: number): Promise<{ replies: number; summarySent: boolean }> {
     let replies = 0;
     let summarySent = false;
-    for (const { publication: pub, subscriber: sub, messageId } of this.repo.owedResults(publicationId)) {
-      const status = pub.status as Resolution['status'];
-      const pick = this.resolvedPick(pub);
-      const product = pub.product === 'free' ? undefined : this.productOf(pub.product);
-      // Every user sees their own record: everything they received, free and paid.
-      const stats = this.userStats(sub.id);
-      const ok = await this.deliver(sub, pub.id, 'result', () => this.sender.sendResult(sub, messageId, pick, status, stats, product), {
-        ...pickMeta(pick, pub.product),
-        status,
-        units: resultUnits(pick, status, product),
-        record: `${stats.wins}/${stats.total}`,
-        run: stats.run,
-      });
-      if (!ok) continue; // retried by reconcile(), up to 3 attempts
-      replies++;
-      if (await this.maybeSendUserSummary(sub)) summarySent = true;
-      await this.listener?.onResolved({ publication: pub, status, subscriberIds: [sub.id], stats: this.stats() });
+    const rows = new Map<string, OwedResult>();
+    for (const r of [...this.repo.owedResults(publicationId), ...this.repo.owedLosses()]) {
+      rows.set(`${r.publication.id}:${r.subscriber.id}`, r);
+    }
+    const bySub = new Map<number, OwedResult[]>();
+    for (const r of rows.values()) bySub.set(r.subscriber.id, [...(bySub.get(r.subscriber.id) ?? []), r]);
+    for (const list of bySub.values()) {
+      const good = list.filter((r) => r.publication.status !== 'lost');
+      const losses = list.filter((r) => r.publication.status === 'lost' && (good.length > 0 || this.holdExpired(r.publication)));
+      for (const row of [...losses, ...good]) {
+        const r = await this.sendResultRow(row);
+        if (!r) continue; // retried by reconcile(), up to 3 attempts
+        replies++;
+        if (r.summarySent) summarySent = true;
+      }
     }
     return { replies, summarySent };
   }
 
+  /** Before a new pick goes to a user: the losses that were waiting for something to follow them. */
+  private async flushHeldLosses(sub: Subscriber): Promise<void> {
+    for (const row of this.repo.owedLosses(sub.id)) await this.sendResultRow(row);
+  }
+
+  private async sendResultRow({ publication: pub, subscriber: sub, messageId }: OwedResult): Promise<{ summarySent: boolean } | null> {
+    const status = pub.status as Resolution['status'];
+    const pick = this.resolvedPick(pub);
+    const product = pub.product === 'free' ? undefined : this.productOf(pub.product);
+    // Every user sees their own record: everything they received, free and paid.
+    const stats = this.userStats(sub.id);
+    const ok = await this.deliver(sub, pub.id, 'result', () => this.sender.sendResult(sub, messageId, pick, status, stats, product), {
+      ...pickMeta(pick, pub.product),
+      status,
+      units: resultUnits(pick, status, product),
+      record: `${stats.wins}/${stats.total}`,
+      run: stats.run,
+    });
+    if (!ok) return null;
+    const summarySent = await this.maybeSendUserSummary(sub);
+    await this.listener?.onResolved({ publication: pub, status, subscriberIds: [sub.id], stats: this.stats() });
+    return { summarySent };
+  }
+
   /** Poll the engine for results of open publications (fallback for missed webhooks). */
   async pollResults(): Promise<number> {
-    let resolved = 0;
+    const found: Resolution[] = [];
     const targets = [
       ...this.repo.openPublications().filter((p) => !p.pick_id.startsWith('cmb-')),
       ...this.repo.openLegs().map((id) => ({ pick_id: id })), // legs of open combos
@@ -420,8 +469,7 @@ export class Publisher {
       try {
         const pick = await this.engine.getPick(pub.pick_id);
         if (pick && (pick.status === 'won' || pick.status === 'lost' || pick.status === 'void')) {
-          await this.resolve({ pickId: pick.id, status: pick.status, score: pick.score });
-          resolved++;
+          found.push({ pickId: pick.id, status: pick.status, score: pick.score });
         }
       } catch (e) {
         const status = (e as { status?: number }).status;
@@ -429,7 +477,17 @@ export class Publisher {
         if (status === 429 || status === 503) break; // rate limited: try again next round
       }
     }
-    return resolved;
+    // Losses are always announced before winners.
+    const order = { lost: 0, void: 1, won: 2 };
+    found.sort((a, b) => order[a.status] - order[b.status]);
+    for (const res of found) {
+      try {
+        await this.resolve(res);
+      } catch (e) {
+        console.error(`resolve ${res.pickId} failed`, e instanceof Error ? e.message : e);
+      }
+    }
+    return found.length;
   }
 
   /** Record of all free picks published (for a public channel later). Users see userStats(). */
@@ -471,6 +529,7 @@ export class Publisher {
     send: () => Promise<number>,
     meta: Record<string, unknown> = {},
   ): Promise<boolean> {
+    if (kind === 'pick') await this.flushHeldLosses(sub).catch((e) => console.error('held losses failed', e instanceof Error ? e.message : e));
     try {
       const messageId = await send();
       this.repo.insertDelivery({ publication_id: publicationId, subscriber_id: sub.id, kind, message_id: messageId });

@@ -792,6 +792,21 @@ export class Repo {
     return rows.map((r) => ({ publication: this.getPublication(r.pid)!, subscriber: this.getSubscriberById(r.sid)!, messageId: r.mid }));
   }
 
+  /** Lost results of the last day not yet told to the user (they may be waiting for a win or a pick to follow). */
+  owedLosses(subscriberId?: number): Array<{ publication: Publication; subscriber: Subscriber; messageId: number }> {
+    const rows = this.db
+      .prepare(
+        `SELECT p.id AS pid, s.id AS sid, MAX(d.message_id) AS mid FROM publications p
+           JOIN deliveries d ON d.publication_id = p.id AND d.kind = 'pick' AND d.message_id IS NOT NULL
+           JOIN subscribers s ON s.id = d.subscriber_id AND s.status = 'active'
+         WHERE p.status = 'lost' AND p.resolved_at > datetime('now', '-1 day') AND (? IS NULL OR s.id = ?)
+           AND NOT EXISTS (SELECT 1 FROM deliveries r WHERE r.publication_id = p.id AND r.subscriber_id = s.id AND r.kind = 'result')
+         GROUP BY p.id, s.id ORDER BY p.id, s.id`,
+      )
+      .all(subscriberId ?? null, subscriberId ?? null) as Array<{ pid: number; sid: number; mid: number }>;
+    return rows.map((r) => ({ publication: this.getPublication(r.pid)!, subscriber: this.getSubscriberById(r.sid)!, messageId: r.mid }));
+  }
+
   // Sale follow-ups ---------------------------------------------------------------
 
   scheduleFollowup(subscriberId: number, offerId: number, step: number, kind: Followup['kind'], dueAt: Date): void {

@@ -331,3 +331,57 @@ test('links: metrika.tips links are tagged for analytics; bookmaker affiliate li
   const kb = JSON.stringify(pickPost(mk('p', 1.8, 60), 'https://www.metrika.tips/dashboard/picks-explorer').keyboard);
   assert.ok(kb.includes('utm_content=pick') && kb.includes('https://op.example'));
 });
+
+test('results: losses go before winners, and a loss is never left as the last message', async () => {
+  const repo = new Repo(openDb(':memory:'));
+  const engine = new MockEngine();
+  const log: string[] = [];
+  let id = 100;
+  const sender = {
+    sendPick: async (_s: any, pick: Pick) => (log.push(`pick ${pick.id}`), ++id),
+    sendResult: async (_s: any, _r: number, _p: Pick, status: string) => (log.push(`result ${status}`), ++id),
+    sendSummary: async () => ++id,
+    sendShareable: async () => ++id,
+    sendOffer: async () => ++id,
+    sendImage: async () => 0,
+    sendPlans: async () => ++id,
+    sendText: async () => ++id,
+  } as unknown as Sender;
+  const publisher = new Publisher(repo, engine, sender, {
+    minOdds: 1.4, picksPerBatch: 3, minLeadMinutes: 30, summaryMinRun: 99, summaryWindow: 18, lossHoldHours: 12,
+  });
+  const channel: string[] = [];
+  publisher.setChannel({
+    postPick: async (pick) => (channel.push(`pick ${pick.id}`), ++id),
+    postResult: async (_r, _p, status) => (channel.push(`result ${status}`), ++id),
+  });
+  const sub = repo.upsertSubscriber('42', 'tester');
+  repo.setLanguage(sub.id, 'en');
+  engine.generateBatch(10);
+  const [a, b, c] = (await publisher.publishLatest()).selected;
+  await publisher.syncChannel();
+  log.length = 0;
+  channel.length = 0;
+
+  // A loss alone waits: nothing is sent, in the chat or in the channel.
+  assert.equal((await publisher.resolve({ pickId: a!.id, status: 'lost' }))?.replies, 0);
+  await publisher.syncChannel();
+  assert.deepEqual(log, []);
+  assert.deepEqual(channel, []);
+
+  // A win arrives: the loss goes first, the win ends the chat.
+  await publisher.resolve({ pickId: b!.id, status: 'won' });
+  await publisher.syncChannel();
+  assert.deepEqual(log, ['result lost', 'result won']);
+  assert.deepEqual(channel, ['result lost', 'result won']);
+
+  // Another loss waits again, until the next pick is sent after it.
+  await publisher.resolve({ pickId: c!.id, status: 'lost' });
+  engine.generateBatch(10);
+  const next = (await publisher.publishLatest()).selected;
+  await publisher.syncChannel();
+  assert.equal(log[2], 'result lost');
+  assert.equal(log[3], `pick ${next[0]!.id}`);
+  assert.equal(channel[2], 'result lost');
+  assert.ok(String(channel[3]).startsWith('pick '));
+});
