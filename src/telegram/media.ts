@@ -55,7 +55,7 @@ export class MediaCache {
       })
       .then((buf) => {
         if (!buf) {
-          this.failedUntil.set(key, Date.now() + 5 * 60_000);
+          this.failedUntil.set(key, Date.now() + 45_000); // short: the next retry (every minute) fetches again
           this.recent.delete(key);
         }
         return buf;

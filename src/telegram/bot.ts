@@ -135,8 +135,12 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       const id = pick.legs?.length
         ? await media.send(`combo:${product?.id ?? 'combo'}:${pick.id}`, () => superoddsCardPng(product ?? PRODUCTS.superodds, { odds: pick.odds, legs: pick.legs?.length }), photoTo(sub.external_id, extra))
         : await media.send(`card:${pick.id}`, async () => (await engine.getCardImage?.(pick.id, 'en')) ?? null, photoTo(sub.external_id, extra));
-      // No card available: the sample card (also uploaded once).
-      return id ?? (await media.send('sample-card', () => readFileSync(SAMPLE_CARD), photoTo(sub.external_id, extra)))!;
+      if (id) return id;
+      // Every pick goes out with Metrika's own card. If it can't be fetched right now, the send
+      // fails and is retried (reconcile), never replaced by another image. The mock engine has
+      // no cards, so it uses the sample card.
+      if (engine.name !== 'mock') throw new Error(`Metrika card.png not available for pick ${pick.id}; will retry`);
+      return (await media.send('sample-card', () => readFileSync(SAMPLE_CARD), photoTo(sub.external_id, extra)))!;
     },
     async sendResult(sub, replyTo, pick, status, stats, product) {
       const { lead, text, keyboard } = resultReply(pick, status, stats, metrikaUrl, product);
