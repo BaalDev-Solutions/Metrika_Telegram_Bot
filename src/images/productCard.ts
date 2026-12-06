@@ -15,8 +15,8 @@ function accentLastWord(text: string, accent: Shade): Array<{ text: string; shad
 /** Product taglines in Spanish (the catalogue is written in English). */
 export const TAGLINE_ES: Record<string, string> = {
   stake10: 'Nuestro pick simple de máxima confianza',
-  superodds: 'Cuota alta, riesgo bajo: combinada + simples stake 10',
-  megacuota: 'Cuota enorme: combinada + simples stake 10',
+  superodds: 'Cuota alta, riesgo bajo: combinada + simples de stake alto',
+  megacuota: 'Cuota enorme: combinada + simples de stake alto',
   recovery: 'Tu garantía',
   daily10: 'Tu STAKE 10 diario, incluido en Premium',
   gift: 'Gracias por invitar a tus amigos',

@@ -227,11 +227,17 @@ test('combos: units per selection and combo, guarantee offered on loss', async (
   const { makeCombo, PRODUCTS } = await import('../src/core/products.js');
   const legs = [mk(1.5, 70), mk(2.0, 60)];
   const won = comboUnits(legs.map((l) => ({ ...l, status: 'won' as const })), PRODUCTS.superodds);
-  assert.deepEqual(won.singles.map((x) => x.units), [5, 10]);
-  assert.equal(won.combo.units, 2); // 1u × (3.00 − 1)
-  assert.equal(won.total, 17);
+  // Singles: stake 10 at odds 1.50, stake 8 at odds 2.00. Combo @3.00 in the 2.5–4.5 window: stake 4.
+  assert.deepEqual(won.singles.map((x) => x.stake), [10, 8]);
+  assert.deepEqual(won.singles.map((x) => x.units), [5, 8]);
+  assert.equal(won.combo.stake, 4);
+  assert.equal(won.combo.units, 8); // 4u × (3.00 − 1)
+  assert.equal(won.total, 21);
+  const { comboStakeFor, singleStakeFor } = await import('../src/core/units.js');
+  assert.deepEqual([2.5, 3.5, 4.5, 9].map((o) => comboStakeFor(PRODUCTS.superodds, o)), [5, 4, 2, 2], 'bigger combo odds, lower stake, never under 2');
+  assert.deepEqual([1.3, 1.5, 1.65, 1.8, 2.2].map((o) => singleStakeFor(PRODUCTS.superodds, o)), [10, 10, 9, 9, 8]);
   const lost = comboUnits([{ ...legs[0]!, status: 'lost' as const }, { ...legs[1]!, status: 'won' as const }], PRODUCTS.superodds);
-  assert.equal(lost.total, -10 + 10 - 1);
+  assert.equal(lost.total, -10 + 8 - 4);
   assert.equal(makeCombo(legs).odds, 3);
 });
 

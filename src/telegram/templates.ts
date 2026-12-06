@@ -4,8 +4,8 @@ import type { Stats } from '../core/stats.js';
 import type { Publication } from '../db/repo.js';
 import type { OfferContext, PlansView, SummaryRow } from '../core/publisher.js';
 import { PREMIUM, perDay } from '../core/plans.js';
-import { discountPct, formatPrice, type Product } from '../core/products.js';
-import { comboUnits, fmtUnits } from '../core/units.js';
+import { PRODUCTS, discountPct, formatPrice, type Product } from '../core/products.js';
+import { comboStakeFor, comboUnits, fmtUnits, singleStakeFor } from '../core/units.js';
 import type { UserProfile } from '../core/profile.js';
 import type { Offer } from '../db/repo.js';
 import { fmtDateTime, fmtShort, tx, type Lang } from '../core/i18n.js';
@@ -190,19 +190,19 @@ const NUM = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣'];
 function comboPost(combo: Pick, product: Product | undefined, l: Lang): string {
   const name = product?.name ?? tx(l, 'COMBO', 'COMBINADA');
   const legs = combo.legs ?? [];
-  const cu = product?.comboStakeUnits ?? 1;
-  const su = product?.singleStakeUnits ?? 10;
+  const p = product ?? PRODUCTS.superodds;
+  const cu = comboStakeFor(p, combo.odds);
   return [
     `🚀 <b>${esc(name)} @${combo.odds.toFixed(2)}</b>`,
     '',
     ...legs.flatMap((leg, i) => [
-      `${NUM[i] ?? `${i + 1}.`} <b>@${leg.odds.toFixed(2)}</b>  ${esc(leg.homeTeam)} – ${esc(leg.awayTeam)}`,
+      `${NUM[i] ?? `${i + 1}.`} <b>@${leg.odds.toFixed(2)} · Stake ${singleStakeFor(p, leg.odds)}</b>  ${esc(leg.homeTeam)} – ${esc(leg.awayTeam)}`,
       `      ${esc(leg.selection)} <i>(${esc(leg.market)})</i> · ${fmtDateTime(leg.kickoffAt, l)}`,
     ]),
     '',
     tx(l, '📋 <b>HOW TO BET</b>', '📋 <b>CÓMO APOSTAR</b>'),
-    tx(l, `• The combo of all ${legs.length}: <b>${cu}u</b> (low stake, big odds)`, `• La combinada de las ${legs.length}: <b>${cu}u</b> (stake bajo, cuota alta)`),
-    tx(l, `• Each selection as a single: <b>${su}u</b> (stake 10)`, `• Cada selección como simple: <b>${su}u</b> (stake 10)`),
+    tx(l, `• The combo of all ${legs.length} @${combo.odds.toFixed(2)}: <b>Stake ${cu}</b> (big odds, low stake)`, `• La combinada de las ${legs.length} @${combo.odds.toFixed(2)}: <b>Stake ${cu}</b> (cuota alta, stake bajo)`),
+    tx(l, '• Each selection as a single: <b>the stake next to it</b> (lower odds, high stake)', '• Cada selección como simple: <b>el stake que tiene al lado</b> (cuota baja, stake alto)'),
     '',
     RESPONSIBLE(l),
   ].join('\n');
@@ -215,7 +215,7 @@ function unitsLines(combo: Pick, product: Product | undefined, l: Lang): string[
   const icon = (st: string) => (st === 'won' ? '✅' : st === 'lost' ? '✖️' : '🔵');
   return [
     tx(l, '📊 <b>Your units</b>', '📊 <b>Tus unidades</b>'),
-    ...u.singles.map((s) => `${icon(s.leg.status)} @${s.leg.odds.toFixed(2)} ${esc(s.leg.homeTeam)} – ${esc(s.leg.awayTeam)}: <b>${fmtUnits(s.units)}</b>`),
+    ...u.singles.map((s) => `${icon(s.leg.status)} @${s.leg.odds.toFixed(2)} (${s.stake}u) ${esc(s.leg.homeTeam)} – ${esc(s.leg.awayTeam)}: <b>${fmtUnits(s.units)}</b>`),
     `${icon(u.combo.status)} ${tx(l, 'Combo', 'Combinada')} @${u.combo.odds.toFixed(2)} (${u.combo.stake}u): <b>${fmtUnits(u.combo.units)}</b>`,
     `💰 <b>Total: ${fmtUnits(u.total)}</b>`,
   ];

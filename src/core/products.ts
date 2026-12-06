@@ -9,8 +9,8 @@ import type { Pick } from '../engine/types.js';
  *   SAFE SUPERODDS  combo, odds 2.50–4.50,   €19.99 · 24.99 · 29.99
  *   MEGACUOTA       combo, odds 6.00–15.00,  €29.99 · 39.99 · 49.99
  *
- * Combos: bet the combo with a low stake (comboStakeUnits) and each selection as a
- * single at stake 10 (singleStakeUnits). Losing a paid product offers the guarantee:
+ * Combos: bet the combo with a low stake (2–5) and each selection as a
+ * single with a high stake (8–10). Losing a paid product offers the guarantee:
  * a free STAKE 10, if the buyer wants it.
  */
 export type ProductId = 'stake10' | 'superodds' | 'megacuota' | 'recovery' | 'gift' | 'daily10';
@@ -34,9 +34,13 @@ export interface Product {
   /** Combos: number of selections. */
   minLegs?: number;
   maxLegs?: number;
-  /** Combos: units on the combo and on each selection as a single. */
-  comboStakeUnits?: number;
-  singleStakeUnits?: number;
+  /**
+   * Combos, [lowest, highest] stake in units. The bigger the odds, the lower the stake:
+   * the combo (the biggest odds) is played low, each selection as a single is played high.
+   * The exact stake of each bet comes from its odds (see units.ts).
+   */
+   comboStake?: [number, number];
+  singleStake?: [number, number];
   /** Short line under the name on images and offers. */
   tagline: string;
   /** Guarantee shown in the sale; it must match what Sales does after a loss. */
@@ -56,15 +60,15 @@ export const PRODUCTS: Record<ProductId, Product> = {
     id: 'superodds', name: 'SAFE SUPERODDS', type: 'paid', kind: 'combo',
     prices: [19.99, 24.99, 29.99], price: 19.99, currency: 'EUR',
     minOdds: 2.5, maxOdds: 4.5, confidenceMargin: 0, groups: 2, minLegs: 2, maxLegs: 4,
-    comboStakeUnits: 1, singleStakeUnits: 10,
-    tagline: 'Big odds, low risk: combo + stake 10 singles', guarantee: GUARANTEE,
+    comboStake: [2, 5], singleStake: [8, 10],
+    tagline: 'Big odds, low risk: combo + high-stake singles', guarantee: GUARANTEE,
   },
   megacuota: {
     id: 'megacuota', name: 'MEGACUOTA', type: 'paid', kind: 'combo',
     prices: [29.99, 39.99, 49.99], price: 29.99, currency: 'EUR',
     minOdds: 6, maxOdds: 15, confidenceMargin: 0, groups: 2, minLegs: 3, maxLegs: 5,
-    comboStakeUnits: 1, singleStakeUnits: 10,
-    tagline: 'Huge odds: combo + stake 10 singles', guarantee: GUARANTEE,
+    comboStake: [2, 5], singleStake: [8, 10],
+    tagline: 'Huge odds: combo + high-stake singles', guarantee: GUARANTEE,
   },
   recovery: {
     id: 'recovery', name: 'STAKE 10 · FREE', type: 'recovery', kind: 'single',
