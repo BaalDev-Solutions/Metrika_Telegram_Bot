@@ -51,6 +51,7 @@ const publisher = new Publisher(repo, engine, placeholder, {
   summaryMinRun: config.summaryMinRun,
   summaryWindow: config.summaryWindow,
   lossHoldHours: config.lossHoldHours,
+  freeLimits: { maxOpen: config.freePicksMaxOpen, waitForResults: config.freePicksWaitForResults },
 });
 
 const adminStats = new AdminStats(db);

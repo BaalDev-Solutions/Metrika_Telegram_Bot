@@ -107,6 +107,13 @@ export interface PublisherSettings {
    * pick to follow it, at most this many hours. Not set = losses are sent at once.
    */
   lossHoldHours?: number;
+  /**
+   * Rationing of free picks for members without Premium. No free pick while a paid pick of
+   * theirs (STAKE 10 and the others) is open or waiting to be delivered; never more than
+   * `maxOpen` free picks without a result; with `waitForResults`, none while any is still open.
+   * Not set = no limits.
+   */
+  freeLimits?: { maxOpen: number; waitForResults: boolean };
 }
 
 export interface PublishReport {
@@ -204,7 +211,7 @@ export class Publisher {
     let deliveries = 0;
     let errors = 0;
     if (this.repo.flag('publishing_paused')) return { deliveries, errors }; // admin switch; results are still sent
-    for (const { publication, subscriber } of this.repo.owedPicks(this.settings.premiumDailyCap ?? 10)) {
+    for (const { publication, subscriber } of this.repo.owedPicks(this.settings.premiumDailyCap ?? 10, new Date(), this.settings.freeLimits)) {
       const pick = JSON.parse(publication.snapshot) as Pick;
       const deadline = Date.parse(pick.expiresAt ?? pick.kickoffAt);
       if (deadline <= Date.now()) continue;
@@ -298,6 +305,7 @@ export class Publisher {
    */
   async sendFirstPick(sub: Subscriber): Promise<Pick | null> {
     if (this.repo.flag('publishing_paused')) return null;
+    if (!this.mayGetFreePick(sub)) return null; // back after /stop with picks still open
     // Publish anything new first, so the newcomer's pick is the same publication everybody
     // else gets (a pick first sent here alone would never be broadcast to the others).
     const had = new Set(this.repo.userPublications(sub.id).map((p) => p.pick_id));
@@ -319,6 +327,16 @@ export class Publisher {
       if (ok) return pick;
     }
     return null;
+  }
+
+  /** The free-pick limits for one member (see PublisherSettings.freeLimits). Premium members have none. */
+  mayGetFreePick(sub: Subscriber): boolean {
+    const f = this.settings.freeLimits;
+    if (!f || this.repo.activeSubscription(sub.id)) return true;
+    const open = this.repo.openPicksOf(sub.id);
+    if (open.paid > 0 || this.repo.pendingJobs(sub.id, 'deliver') > 0) return false;
+    if (f.waitForResults && open.free > 0) return false;
+    return open.free < f.maxOpen;
   }
 
   /** True when a newcomer joining now would get a pick (something open passes the rules). */

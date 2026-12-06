@@ -402,3 +402,69 @@ test('streak: best run, 20 results at most, restarts under 66% after three losse
   assert.equal(run('WLWLLLWLW'), '1/1', 'results before the restart never come back');
   assert.equal(run('WLWLLWW'), '2/2', 'two losses alone do not restart it');
 });
+
+test('free picks are rationed: none while picks are open, three at most, none with a paid pick pending', async () => {
+  const mk = (waitForResults: boolean) => {
+    const repo = new Repo(openDb(':memory:'));
+    const engine = new MockEngine();
+    const got: string[] = [];
+    let id = 100;
+    const sender = {
+      sendPick: async (_s: any, pick: Pick) => (got.push(pick.id), ++id),
+      sendResult: async () => ++id, sendSummary: async () => ++id, sendShareable: async () => ++id,
+      sendOffer: async () => ++id, sendImage: async () => 0, sendPlans: async () => ++id, sendText: async () => ++id,
+    } as unknown as Sender;
+    const publisher = new Publisher(repo, engine, sender, {
+      minOdds: 1.4, picksPerBatch: 5, minLeadMinutes: 30, summaryMinRun: 99, summaryWindow: 18,
+      freeLimits: { maxOpen: 3, waitForResults },
+    });
+    const sub = repo.upsertSubscriber('42', 'tester');
+    repo.setLanguage(sub.id, 'en');
+    return { repo, engine, publisher, got, sub };
+  };
+
+  // Five free picks in the batch: only three reach a free member.
+  const a = mk(true);
+  a.engine.generateBatch(10);
+  await a.publisher.publishLatest();
+  assert.equal(a.got.length, 3, 'never more than three open');
+  await a.publisher.sendOwedPicks();
+  assert.equal(a.got.length, 3, 'nothing more while they are open');
+  // One result is not enough when we wait for all of them…
+  await a.publisher.resolve({ pickId: a.got[0]!, status: 'won' });
+  await a.publisher.sendOwedPicks();
+  assert.equal(a.got.length, 3);
+  // …once all three have a result, the rest of the batch can go.
+  await a.publisher.resolve({ pickId: a.got[1]!, status: 'won' });
+  await a.publisher.resolve({ pickId: a.got[2]!, status: 'won' });
+  await a.publisher.sendOwedPicks();
+  assert.equal(a.got.length, 5);
+
+  // Without waiting for results: a freed slot is filled, still three at most.
+  const b = mk(false);
+  b.engine.generateBatch(10);
+  await b.publisher.publishLatest();
+  assert.equal(b.got.length, 3);
+  await b.publisher.resolve({ pickId: b.got[0]!, status: 'won' });
+  await b.publisher.sendOwedPicks();
+  assert.equal(b.got.length, 4);
+
+  // A paid pick without a result blocks free picks.
+  const c = mk(true);
+  const paid = { ...c.engine.generateBatch(1).picks[0]!, id: 'paid-1' };
+  const pubId = c.repo.insertPublication(paid, 'paid', 'stake10', 'direct');
+  c.repo.insertDelivery({ publication_id: pubId, subscriber_id: c.sub.id, kind: 'pick', message_id: 1 });
+  c.engine.generateBatch(10);
+  await c.publisher.publishLatest();
+  assert.equal(c.got.length, 0, 'no free pick while STAKE 10 is pending');
+  await c.publisher.resolve({ pickId: 'paid-1', status: 'won' });
+  await c.publisher.sendOwedPicks();
+  assert.equal(c.got.length, 3);
+
+  // Premium members are not rationed.
+  const d = mk(true);
+  d.repo.addSubscriptionPeriod({ subscriberId: d.sub.id, planId: 'premium-week', endsAt: new Date(Date.now() + 7 * 86_400_000), amount: 19.99, currency: 'EUR', provider: 'simulated', recurringId: 0 });
+  d.engine.generateBatch(10);
+  await d.publisher.publishLatest();
+  assert.ok(d.got.length > 3, 'Premium gets them all');
+});

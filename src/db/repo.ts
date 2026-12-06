@@ -595,7 +595,11 @@ export class Repo {
    *   - 'all' picks → every active subscriber who was subscribed when it was published
    *   - 'all' and 'premium' picks → Premium subscribers, up to `premiumDailyCap` picks a day
    */
-  owedPicks(premiumDailyCap = 10, now = new Date()): Array<{ publication: Publication; subscriber: Subscriber }> {
+  owedPicks(
+    premiumDailyCap = 10,
+    now = new Date(),
+    free?: { maxOpen: number; waitForResults: boolean },
+  ): Array<{ publication: Publication; subscriber: Subscriber }> {
     const rows = this.db
       .prepare(
         `SELECT p.id AS pid, s.id AS sid,
@@ -615,15 +619,43 @@ export class Repo {
     // Premium extras count against the subscriber's daily cap.
     const sentToday = new Map<number, number>();
     const out: Array<{ publication: Publication; subscriber: Subscriber }> = [];
+    // Free members: too much free content hurts sales, so free picks are rationed (see `free`).
+    const room = new Map<number, number>(); // free picks this subscriber may still get in this round
     for (const r of rows) {
       if (!r.basic) {
         const n = sentToday.get(r.sid) ?? this.picksToday(r.sid);
         if (n >= premiumDailyCap) continue;
         sentToday.set(r.sid, n + 1);
+      } else if (free && !this.activeSubscription(r.sid, now)) {
+        let left = room.get(r.sid);
+        if (left === undefined) {
+          const open = this.openPicksOf(r.sid);
+          const blocked = open.paid > 0 || this.pendingJobs(r.sid, 'deliver') > 0 || (free.waitForResults && open.free > 0);
+          left = blocked ? 0 : Math.max(0, free.maxOpen - open.free);
+        }
+        if (left <= 0) {
+          room.set(r.sid, 0);
+          continue;
+        }
+        room.set(r.sid, left - 1);
       }
       out.push({ publication: this.getPublication(r.pid)!, subscriber: this.getSubscriberById(r.sid)! });
     }
     return out;
+  }
+
+  /** Picks this subscriber received that have no result yet: free ones, and paid or gifted products. */
+  openPicksOf(subscriberId: number): { free: number; paid: number } {
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(p.product = 'free'), 0) AS free, COALESCE(SUM(p.product != 'free'), 0) AS paid
+         FROM publications p
+         WHERE p.status = 'open'
+           AND EXISTS (SELECT 1 FROM deliveries d WHERE d.publication_id = p.id AND d.subscriber_id = ?
+                       AND d.kind = 'pick' AND d.message_id IS NOT NULL)`,
+      )
+      .get(subscriberId) as { free: number; paid: number };
+    return { free: Number(row.free), paid: Number(row.paid) };
   }
 
   /** Regular picks (not paid products) delivered to a subscriber today (UTC). */

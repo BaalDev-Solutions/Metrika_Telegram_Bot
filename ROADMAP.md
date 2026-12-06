@@ -58,3 +58,4 @@ Advised:
 - No refunds: the guarantee is another pick.
 - Premium is offered only in `/subscription`.
 - Every pick uses the image Metrika sends.
+- Free picks are rationed for members without Premium: none while a paid pick of theirs is pending, none while any pick is still open, three open at most (`FREE_PICKS_MAX_OPEN`, `FREE_PICKS_WAIT_FOR_RESULTS`).

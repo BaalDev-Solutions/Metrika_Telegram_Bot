@@ -36,6 +36,10 @@ export const config = {
   /** The user's own win run that starts a sale. */
   saleTriggerRun: num('SALE_TRIGGER_RUN', 3),
   summaryWindow: num('SUMMARY_WINDOW', 18),
+  /** Free members never hold more than this many free picks without a result. */
+  freePicksMaxOpen: num('FREE_PICKS_MAX_OPEN', 3),
+  /** true = no new free pick while any pick of theirs is still open. */
+  freePicksWaitForResults: (process.env.FREE_PICKS_WAIT_FOR_RESULTS ?? 'true') === 'true',
   /** A loss waits up to this long for a win, a draw or a new pick to follow it (0 = no wait). */
   lossHoldHours: num('LOSS_HOLD_HOURS', 6),
   /** Adds Win | Loss buttons under each pick so results can be simulated by hand. */
