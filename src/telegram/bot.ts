@@ -29,6 +29,7 @@ import { inviteCardPng } from '../images/inviteCard.js';
 import { PRODUCTS, formatPrice } from '../core/products.js';
 import {
   LANGUAGES,
+  utm,
   planLabel,
   welcomeMessage,
   plansPost,
@@ -254,7 +255,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       const msg = await bot.api.sendMessage(sub.external_id, summaryPost(window, stats, bot.botInfo.username ?? "", langOf(sub.language)), {
         link_preview_options: { is_disabled: true },
         parse_mode: 'HTML',
-        reply_markup: metrikaButton(metrikaUrl, langOf(sub.language)),
+        reply_markup: metrikaButton(metrikaUrl, langOf(sub.language), 'summary'),
       });
       return msg.message_id;
     },
@@ -291,7 +292,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
   /** Channel buttons: the bookmaker (when it has a real link) and the way into the bot. */
   const channelKeyboard = (pick: Pick | null, l: Lang) => {
     const kb = new InlineKeyboard();
-    if (pick && /^https?:\/\//.test(pick.operator.affiliateUrl)) kb.url(tx(l, `🎯 Place your bet at ${pick.operator.name}`, `🎯 Apuesta en ${pick.operator.name}`), pick.operator.affiliateUrl).row();
+    if (pick && /^https?:\/\//.test(pick.operator.affiliateUrl)) kb.url(tx(l, `🎯 Place your bet at ${pick.operator.name}`, `🎯 Apuesta en ${pick.operator.name}`), utm(pick.operator.affiliateUrl, 'channel_operator')).row();
     return kb.url(tx(l, '🚀 Get the picks free', '🚀 Recibe los picks gratis'), `https://t.me/${bot.botInfo.username}?start=channel`);
   };
 
@@ -507,7 +508,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     const premium = access
       ? `\n\n💎 <b>Premium</b> ${renewing ? tx(l, 'renews', 'se renueva el') : tx(l, 'active until', 'activo hasta el')} <b>${fmtShort(access.ends_at).slice(0, 5)}</b> · /subscription`
       : '';
-    await ctx.reply(statsMessage(stats, last, l) + premium, { parse_mode: 'HTML', reply_markup: metrikaButton(metrikaUrl, l) });
+    await ctx.reply(statsMessage(stats, last, l) + premium, { parse_mode: 'HTML', reply_markup: metrikaButton(metrikaUrl, l, 'stats') });
   });
 
   // The member's own week, as an image to share (also sent by itself on Mondays after a good week).

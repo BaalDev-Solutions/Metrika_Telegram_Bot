@@ -55,19 +55,37 @@ export function welcomeMessage(record: EngineRecord | null, perBatch: number, l:
   ].join('\n');
 }
 
+/**
+ * Tags links to metrika.tips so Metrika's analytics can count visits and signups that come
+ * from the bot, and from which kind of message. No personal data goes in the link.
+ */
+export function utm(url: string, content: string): string {
+  try {
+    const u = new URL(url);
+    if (!/(^|\.)metrika\.tips$/.test(u.hostname) || u.searchParams.has('utm_source')) return url;
+    u.searchParams.set('utm_source', 'telegram');
+    u.searchParams.set('utm_medium', 'bot');
+    u.searchParams.set('utm_campaign', 'metrika_publisher');
+    u.searchParams.set('utm_content', content);
+    return u.toString();
+  } catch {
+    return url;
+  }
+}
+
 const METRIKA_CTA = (l: Lang) => tx(l, '🏆 Become a winner with Metrika Super AI', '🏆 Gana con la Súper IA de Metrika');
 
-export function metrikaButton(url: string, l: Lang = 'en'): InlineKeyboard {
-  return new InlineKeyboard().url(METRIKA_CTA(l), url);
+export function metrikaButton(url: string, l: Lang = 'en', content = 'result'): InlineKeyboard {
+  return new InlineKeyboard().url(METRIKA_CTA(l), utm(url, content));
 }
 
 export function pickKeyboard(pick: Pick, metrikaUrl: string, simulation: boolean, l: Lang = 'en'): InlineKeyboard {
   const kb = new InlineKeyboard();
   // Operator button only with a real link (Telegram rejects empty URLs).
   if (/^https?:\/\//.test(pick.operator.affiliateUrl)) {
-    kb.url(tx(l, `🎯 Place your bet at ${pick.operator.name}`, `🎯 Apuesta en ${pick.operator.name}`), pick.operator.affiliateUrl).row();
+    kb.url(tx(l, `🎯 Place your bet at ${pick.operator.name}`, `🎯 Apuesta en ${pick.operator.name}`), utm(pick.operator.affiliateUrl, 'pick_operator')).row();
   }
-  kb.url(METRIKA_CTA(l), metrikaUrl);
+  kb.url(METRIKA_CTA(l), utm(metrikaUrl, 'pick'));
   // Which picks does this user actually play? (recorded per user)
   kb.row().text(tx(l, '👍 I’m in', '👍 La juego'), `pick:like:${pick.id}`).text(tx(l, '👎 Skip', '👎 Paso'), `pick:dislike:${pick.id}`);
   if (simulation) kb.row().text('✖️ Loss', `sim:${pick.id}:lost`).text('✅ Win', `sim:${pick.id}:won`);
@@ -94,7 +112,7 @@ export function pickPost(
     `<b>${tx(l, 'Analysis', 'Análisis')}:</b> ${esc(truncate(pick.analysis, 600))}`,
     '',
     /^https?:\/\//.test(op.affiliateUrl)
-      ? tx(l, '🤑 Place your bet here: ', '🤑 Apuesta aquí: ') + `<a href="${esc(op.affiliateUrl)}">${esc(op.name)}</a>`
+      ? tx(l, '🤑 Place your bet here: ', '🤑 Apuesta aquí: ') + `<a href="${esc(utm(op.affiliateUrl, 'pick_operator'))}">${esc(op.name)}</a>`
       : tx(l, '🤑 Place your bet at ', '🤑 Apuesta en ') + `<b>${esc(op.name)}</b>`,
   ];
   if (op.shortUrl) lines.push(esc(op.shortUrl));

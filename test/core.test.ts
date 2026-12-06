@@ -287,3 +287,13 @@ test('block: a member blocked by an owner cannot come back with /start; /stop ca
   repo.setUnblocked(a.id);
   assert.deepEqual([repo.getSubscriberById(a.id)!.status, repo.getSubscriberById(a.id)!.banned], ['active', 0]);
 });
+
+test('links: metrika.tips links are tagged for analytics; bookmaker affiliate links are left untouched', async () => {
+  const { utm, pickPost } = await import('../src/telegram/templates.js');
+  assert.equal(utm('https://www.metrika.tips/dashboard/picks-explorer', 'pick'), 'https://www.metrika.tips/dashboard/picks-explorer?utm_source=telegram&utm_medium=bot&utm_campaign=metrika_publisher&utm_content=pick');
+  assert.equal(utm('https://aff.betano.com/x?id=1', 'pick'), 'https://aff.betano.com/x?id=1');
+  assert.equal(utm('https://www.metrika.tips/a?utm_source=x', 'pick'), 'https://www.metrika.tips/a?utm_source=x', 'never tagged twice');
+  assert.equal(utm('', 'pick'), '');
+  const kb = JSON.stringify(pickPost(mk('p', 1.8, 60), 'https://www.metrika.tips/dashboard/picks-explorer').keyboard);
+  assert.ok(kb.includes('utm_content=pick') && kb.includes('https://op.example'));
+});
