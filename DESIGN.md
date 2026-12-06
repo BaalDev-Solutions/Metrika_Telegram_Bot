@@ -20,7 +20,7 @@ fills, hard shadows, one accent per image on a near-black panel.
 | Subtitle | Inter, 30 px, grey `#A3A3A3` |
 | Tiles | Row of stat tiles (small grey label on top, heavy value below). One filled accent tile at most: the price or the key number. A struck usual price only when it was really charged |
 | Footer | `METRIKA.TIPS` left · `18+ · PLAY RESPONSIBLY` right |
-| Fonts | Display: Arial Black (macOS, not bundled; swap for an open heavy font before deploying). Text: Inter (`assets/fonts`) |
+| Fonts | Display: Archivo Black (`assets/fonts/ArchivoBlack-Regular.ttf`, SIL Open Font License in `OFL-ArchivoBlack.txt`; Metrika's wordmark is drawn in Archivo). Text: Inter (`assets/fonts`) |
 | Type scale | hero 132 · title 76 · tile value 38 · subtitle 30 · label 17 |
 
 ## Colours and meaning

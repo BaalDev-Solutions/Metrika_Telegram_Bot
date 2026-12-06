@@ -1,4 +1,4 @@
-import { CANVAS, COLORS, TYPE, fitSize, frame, hero, tiles } from './brand.js';
+import { CANVAS, COLORS, FONT_DISPLAY, TYPE, fitSize, frame, hero, tiles } from './brand.js';
 import { renderPng } from './productCard.js';
 
 export interface InviteCardData {
@@ -39,7 +39,7 @@ export function inviteCardSvg(d: InviteCardData): string {
     tag: 'Invite & win',
     content: `
   ${hero([{ text: 'INVITE ' }, { text: String(d.perGift), shade: 'gold' }, { text: ' FRIENDS' }], 180, fitSize(line + ' ', TYPE.title, 860), 'white')}
-  <text x="${CANVAS.margin + 2}" y="220" font-family="Arial Black, Inter" font-weight="900" font-size="26" fill="url(#shadeGold)" filter="url(#shade)">= 1 FREE STAKE 10</text>
+  <text x="${CANVAS.margin + 2}" y="220" font-family="${FONT_DISPLAY}" font-weight="900" font-size="26" fill="url(#shadeGold)" filter="url(#shade)">= 1 FREE STAKE 10</text>
   <g filter="url(#softShade)">${dots}${gift}</g>
   ${tiles(
     [

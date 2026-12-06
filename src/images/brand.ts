@@ -4,7 +4,7 @@
  * The design agent may only choose among the options exposed here (see DESIGN.md).
  * Logo, colours and font are Metrika's own (assets/brand, Metrika app tokens).
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const asset = (path: string) => fileURLToPath(new URL(`../../assets/${path}`, import.meta.url));
@@ -18,13 +18,9 @@ const MARK_PATH = 'M2468 2220 c-272 -6 -247 7 -347 -186 -38 -73 -121 -224 -184 -
 /** Inter, Metrika's UI font, at the weights the renderer can use (it ignores variable fonts). */
 export const FONT_FILES = ['Inter-Regular.ttf', 'Inter-Medium.ttf', 'Inter-SemiBold.ttf'].map((f) => asset(`fonts/${f}`));
 
-/**
- * Heavy display face for headlines, values and tags. Arial Black from macOS for now (not
- * bundled: it is Apple's); swap for an open font file in assets/fonts before deploying.
- */
-const DISPLAY_FILE = '/System/Library/Fonts/Supplemental/Arial Black.ttf';
-if (existsSync(DISPLAY_FILE)) FONT_FILES.push(DISPLAY_FILE);
-export const FONT_DISPLAY = existsSync(DISPLAY_FILE) ? 'Arial Black' : 'Inter';
+/** Heavy display face for headlines, values and tags: Archivo Black (SIL OFL, like Metrika's wordmark). */
+FONT_FILES.push(asset('fonts/ArchivoBlack-Regular.ttf'));
+export const FONT_DISPLAY = 'Archivo Black';
 
 export const CANVAS = { width: 1200, height: 675, margin: 72 } as const;
 
@@ -170,7 +166,7 @@ export function hero(parts: string | Array<{ text: string; shade?: Shade }>, y: 
 
 /** Largest size (≤ max) that keeps a display-face line inside the content width. */
 export function fitSize(text: string, max: number, width = 1056): number {
-  const perChar = FONT_DISPLAY === 'Arial Black' ? 0.8 : 0.66;
+  const perChar = 0.78; // Archivo Black caps, in em
   return Math.min(max, Math.floor(width / (text.length * perChar)));
 }
 
@@ -190,7 +186,7 @@ export interface Tile {
 
 /** Estimated width of a tile from its text (Inter metrics, rounded up). */
 export function tileWidth(t: Tile): number {
-  return Math.round(Math.max(t.label.length * 11.5, t.value.length * (FONT_DISPLAY === 'Arial Black' ? 29 : 23.5)) + 56);
+  return Math.round(Math.max(t.label.length * 11.5, t.value.length * 28) + 56);
 }
 
 /**
@@ -212,7 +208,7 @@ export function tiles(items: Tile[], y: number, accent: Accent, height = 104): s
     const label = `<text x="${x + 28}" y="${labelY}" font-size="${TYPE.label - 1}" font-weight="600" letter-spacing="2.5" fill="${t.primary ? COLORS.inkOnGreen : COLORS.inkMuted}" fill-opacity="${t.primary ? 0.75 : 1}">${esc(t.label.toUpperCase())}</text>`;
     const value = `<text x="${x + 28}" y="${valueY}" font-family="${FONT_DISPLAY}" font-size="${TYPE.value}" font-weight="900" fill="${ink}">${esc(t.value)}</text>`;
     const strike = t.strike
-      ? `<rect x="${x + 24}" y="${valueY - 15}" width="${t.value.length * 27}" height="5" fill="${COLORS.loss}"/>`
+      ? `<rect x="${x + 24}" y="${valueY - 15}" width="${t.value.length * 24.5}" height="5" fill="${COLORS.loss}"/>`
       : '';
     x += w + gap;
     return bg + label + value + strike;
