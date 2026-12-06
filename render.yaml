@@ -1,0 +1,59 @@
+# Render blueprint: one always-on web service for the bot.
+# In Render: New → Blueprint → pick this repository. Then fill in the secrets it asks for.
+services:
+  - type: web
+    name: metrika-telegram-bot
+    runtime: node
+    region: frankfurt
+    plan: starter # the free plan sleeps, and a sleeping bot sends nothing
+    numInstances: 1 # never more than one: two copies of a Telegram bot fight over the same messages
+    branch: main
+    buildCommand: corepack enable && pnpm install --frozen-lockfile
+    startCommand: pnpm start
+    healthCheckPath: /healthz
+    # The database file lives on this disk until the data moves to Supabase.
+    # A service with a disk is stopped before the new version starts, which is what the bot needs.
+    disk:
+      name: bot-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: 22
+      - key: DB_PATH
+        value: /var/data/publisher.db
+      - key: ENGINE
+        value: metrika
+      - key: PAYMENTS
+        value: kunfupay
+      - key: SIMULATION
+        value: "false"
+      - key: FAST_TIME
+        value: "false"
+      - key: METRIKA_API_URL
+        value: https://www.metrika.tips
+      - key: KUNFUPAY_API_URL
+        value: https://api.kunfupay.com
+      # Secrets and account ids: typed into Render's screen, never stored in the repository.
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: METRIKA_API_TOKEN
+        sync: false
+      - key: METRIKA_WEBHOOK_SECRET
+        sync: false
+      - key: KUNFUPAY_API_KEY
+        sync: false
+      - key: KUNFUPAY_WEBHOOK_SECRET
+        sync: false
+      - key: KUNFUPAY_SUB_STORE_ID
+        sync: false
+      - key: KUNFUPAY_SUB_PRODUCT_ID
+        sync: false
+      - key: KUNFUPAY_SUB_WEEKLY_PLAN_ID
+        sync: false
+      - key: KUNFUPAY_SUB_MONTHLY_PLAN_ID
+        sync: false
+      - key: KUNFUPAY_SUCCESS_URL
+        sync: false

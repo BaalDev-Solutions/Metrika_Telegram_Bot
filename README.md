@@ -102,3 +102,13 @@ Combos (Superbets) and 👍/👎 follow buttons from the feed; per-user language
 ```bash
 pnpm typecheck && pnpm test
 ```
+
+## Deploy (Render)
+
+`render.yaml` describes the service: one always-on web service in Frankfurt with a small disk for the database file.
+
+1. In Render: **New → Blueprint**, pick this repository.
+2. Fill in the secrets it asks for (Telegram token, Metrika token, Kunfupay key and ids). They are never stored in the repository.
+3. After the first deploy, register the service's address in Kunfupay and Metrika as the webhook URL: `https://<service>.onrender.com/webhooks/kunfupay` and `/webhooks/metrika`.
+
+Only one copy of the bot may run at a time (Telegram long polling). `GET /healthz` is the health check.

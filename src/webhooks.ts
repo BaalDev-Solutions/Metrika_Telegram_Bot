@@ -9,6 +9,11 @@ export type WebhookHandler = (raw: Buffer, headers: IncomingHttpHeaders) => Prom
 
 export function startWebhookServer(port: number, routes: Record<string, WebhookHandler>): Server {
   const server = createServer((req, res) => {
+    // Health check for the host (Render): the process is up and listening.
+    if (req.method === 'GET' && (req.url === '/healthz' || req.url === '/')) {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true}');
+      return;
+    }
     const handler = req.method === 'POST' ? routes[req.url ?? ''] : undefined;
     if (!handler) {
       res.writeHead(404).end();
@@ -27,6 +32,6 @@ export function startWebhookServer(port: number, routes: Record<string, WebhookH
       res.writeHead(out.status, { 'Content-Type': 'application/json' }).end(JSON.stringify(out.body));
     });
   });
-  server.listen(port, () => console.log(`Webhooks on :${port} → ${Object.keys(routes).join(', ')}`));
+  server.listen(port, () => console.log(`Webhooks on :${port} → ${Object.keys(routes).join(', ') || 'health check only'}`));
   return server;
 }

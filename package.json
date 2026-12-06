@@ -17,11 +17,15 @@
     "@grammyjs/transformer-throttler": "^1.2.1",
     "@resvg/resvg-js": "^2.6.2",
     "dotenv": "^17.2.3",
-    "grammy": "^1.48.0"
+    "grammy": "^1.48.0",
+    "tsx": "^4.20.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "tsx": "^4.20.0",
     "typescript": "^5.9.0"
-  }
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "packageManager": "pnpm@12.26.0"
 }

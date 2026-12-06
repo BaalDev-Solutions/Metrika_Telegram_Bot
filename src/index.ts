@@ -200,7 +200,8 @@ if (config.adminIds.length === 0) console.warn('ADMIN_IDS is empty: /admin is di
 if (config.engine === 'metrika' && config.metrikaWebhookSecret) {
   webhookRoutes['/webhooks/metrika'] = metrikaWebhookHandler(config.metrikaWebhookSecret, repo, publisher);
 }
-if (Object.keys(webhookRoutes).length > 0) startWebhookServer(config.webhookPort, webhookRoutes);
+// Always started: a hosted web service must listen on its port, and /healthz answers the host's check.
+startWebhookServer(config.webhookPort, webhookRoutes);
 
 // With a real engine, check for new batches and results now and every 5 minutes (fallback for webhooks).
 if (config.engine !== 'mock') {

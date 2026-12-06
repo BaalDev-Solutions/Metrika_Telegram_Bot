@@ -57,7 +57,8 @@ export const config = {
   kunfupaySubProductId: process.env.KUNFUPAY_SUB_PRODUCT_ID ?? '',
   kunfupaySubWeeklyPlanId: process.env.KUNFUPAY_SUB_WEEKLY_PLAN_ID ?? '',
   kunfupaySubMonthlyPlanId: process.env.KUNFUPAY_SUB_MONTHLY_PLAN_ID ?? '',
-  webhookPort: num('WEBHOOK_PORT', 8787),
+  // Hosts such as Render give the port to listen on in PORT.
+  webhookPort: Number(process.env.PORT) || num('WEBHOOK_PORT', 8787),
   metrikaUrl: process.env.METRIKA_URL ?? 'https://www.metrika.tips/dashboard/picks-explorer',
 };
 
