@@ -2,6 +2,8 @@ import { config } from './config.js';
 import { openDb } from './db/index.js';
 import { ClaudeDrafter, supportAgentConfigured } from './core/supportAgent.js';
 import { SubscriptionManager } from './core/subscriptions.js';
+import { Retention } from './core/retention.js';
+import { recapCardPng } from './images/recapCard.js';
 import { getPlan } from './core/plans.js';
 import { Repo } from './db/repo.js';
 import { MockEngine, createEngine } from './engine/index.js';
@@ -35,6 +37,7 @@ const placeholder: Sender = {
   sendOffer: async () => 0,
   sendImage: async () => 0,
   sendPlans: async () => 0,
+  sendShareable: async () => 0,
   sendText: async () => 0,
 };
 const publisher = new Publisher(repo, engine, placeholder, {
@@ -45,7 +48,7 @@ const publisher = new Publisher(repo, engine, placeholder, {
   summaryWindow: config.summaryWindow,
 });
 
-const { bot, sender, channelSender, setSales, setSubscriptions } = createTelegramBot({
+const { bot, sender, channelSender, setSales, setSubscriptions, setRetention } = createTelegramBot({
   token: config.telegramToken,
   stats: new AdminStats(db),
   runtime: { engine: engine.name, payments: config.payments, simulation: config.simulation, dbPath: config.dbPath, startedAt: Date.now() },
@@ -91,6 +94,15 @@ const sales = new Sales(repo, publisher, sender, payments, candidates, {
   warmupDelayMs: config.warmupDelaySec * 1000,
   timeUnitMs: config.fastTime ? 1000 : 60_000,
 }, { streak: streakCardPng }, async () => (engine.getCombos ? engine.getCombos() : []));
+// Retention: weekly recap (Mondays 09:00 UTC) and one win-back after 7 silent days. Checked every 10 minutes.
+const retention = new Retention(repo, publisher, sender, { recap: recapCardPng });
+setRetention(retention);
+const retentionTick = async () => {
+  const recaps = await retention.runWeeklyRecaps();
+  const back = await retention.runWinBack();
+  if (recaps || back) console.log(`retention: ${recaps} weekly recap(s), ${back} win-back(s)`);
+};
+setInterval(() => retentionTick().catch((e) => console.error('retention failed', e)), 10 * 60_000);
 // Recurring Premium: provider events (webhooks, polling, simulator) → access and messages.
 const alertOwners = async (html: string) => {
   for (const id of config.adminIds) await bot.api.sendMessage(id, html, { parse_mode: 'HTML' }).catch(() => undefined);
@@ -145,6 +157,7 @@ await bot.api.setMyCommands([
   { command: 'stats', description: 'Latest stats' },
   { command: 'subscription', description: 'Premium: 5–10 picks + STAKE 10 daily' },
   { command: 'invite', description: 'Invite friends, earn free picks' },
+  { command: 'recap', description: 'Your week, ready to share' },
   { command: 'support', description: 'Write to us: opinions, problems, ideas' },
   { command: 'stop', description: 'Stop receiving picks' },
   ...(config.simulation ? [{ command: 'sim', description: 'Simulation: next pick' }] : []),
@@ -157,6 +170,7 @@ await bot.api.setMyCommands(
     { command: 'stats', description: 'Tus estadísticas' },
     { command: 'subscription', description: 'Premium: 5–10 picks + STAKE 10 al día' },
     { command: 'invite', description: 'Invita a amigos y gana picks gratis' },
+    { command: 'recap', description: 'Tu semana, lista para compartir' },
     { command: 'support', description: 'Escríbenos: opiniones, problemas, ideas' },
     { command: 'stop', description: 'Dejar de recibir picks' },
     { command: 'help', description: 'Todos los comandos' },

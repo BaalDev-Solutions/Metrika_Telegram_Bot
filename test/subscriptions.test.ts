@@ -23,6 +23,7 @@ function setup() {
     sendSummary: async () => ++id,
     sendOffer: async () => ++id,
     sendImage: async () => ++id,
+    sendShareable: async () => ++id,
     sendPlans: async (_s, view) => (views.push(view), ++id),
     sendText: async (_s, html) => (texts.push(html), ++id),
   };

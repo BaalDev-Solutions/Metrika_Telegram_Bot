@@ -48,6 +48,8 @@ export interface Sender {
   sendImage(sub: Subscriber, png: Buffer, caption: string, cacheKey?: string): Promise<number>;
   /** The Premium plans (or the current subscription) with a pay button per plan. */
   sendPlans(sub: Subscriber, view: PlansView): Promise<number>;
+  /** An image (or just text when null) with the share options for the member's invite link. */
+  sendShareable(sub: Subscriber, png: Buffer | null, caption: string, shareText: string, cacheKey?: string): Promise<number>;
   sendText(sub: Subscriber, html: string, buttons?: Array<{ text: string; data?: string; url?: string }>): Promise<number>;
 }
 

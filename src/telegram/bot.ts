@@ -17,6 +17,7 @@ import { registerAdminPanel, type AdminDeps } from './admin.js';
 import { registerSupport } from './support.js';
 import type { SupportDrafter } from '../core/supportAgent.js';
 import type { SubscriptionManager } from '../core/subscriptions.js';
+import type { Retention } from '../core/retention.js';
 import { SUPPORTED, fmtShort, langOf, tx, type Lang } from '../core/i18n.js';
 import { buildProfile } from '../core/profile.js';
 import { fmtUnits } from '../core/units.js';
@@ -132,6 +133,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
   // Set after creation (Sales needs the sender, the bot needs Sales).
   let sales!: Sales;
   let subscriptions!: SubscriptionManager;
+  let retention!: Retention;
 
   /**
    * The pick's texts (market, selection, analysis) in the member's language. The stored pick is
@@ -220,6 +222,15 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       if (cacheKey) return (await media.send(cacheKey, () => png, photoTo(sub.external_id, extra)))!;
       const msg = await bot.api.sendPhoto(sub.external_id, new InputFile(png, 'image.png'), extra);
       return msg.message_id;
+    },
+    async sendShareable(sub, png, caption, shareText, cacheKey) {
+      // upsert gives older accounts their invite code.
+      const withCode = repo.upsertSubscriber(sub.external_id, sub.username);
+      const reply_markup = shareKeyboard({ ...withCode, language: sub.language }, shareText);
+      if (!png) return (await bot.api.sendMessage(sub.external_id, caption, { parse_mode: 'HTML', reply_markup })).message_id;
+      const extra = { caption, parse_mode: 'HTML' as const, reply_markup };
+      if (cacheKey) return (await media.send(cacheKey, () => png, photoTo(sub.external_id, extra)))!;
+      return (await bot.api.sendPhoto(sub.external_id, new InputFile(png, 'image.png'), extra)).message_id;
     },
     async sendText(sub, html, buttons) {
       let reply_markup: InlineKeyboard | undefined;
@@ -469,6 +480,13 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     await ctx.reply(statsMessage(stats, last, l) + premium, { parse_mode: 'HTML', reply_markup: metrikaButton(metrikaUrl, l) });
   });
 
+  // The member's own week, as an image to share (also sent by itself on Mondays after a good week).
+  bot.command('recap', async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat.id));
+    if (!sub?.language) return ctx.reply(START_FIRST(L(ctx)));
+    await retention.sendRecap(sub, new Date(), true);
+  });
+
   bot.command(['subscription', 'premium'], async (ctx) => {
     const sub = repo.getSubscriber(String(ctx.chat.id));
     if (!sub?.language) return ctx.reply(START_FIRST(L(ctx)));
@@ -552,8 +570,8 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     const l = L(ctx);
     const lines =
       l === 'es'
-        ? ['/start – elegir idioma y suscribirte', '/stats – tus estadísticas', '/subscription – Premium', '/invite – invita a amigos y gana picks gratis', '/support – escríbenos: opiniones, problemas, ideas', '/stop – dejar de recibir picks']
-        : ['/start – choose language and subscribe', '/stats – latest stats', '/subscription – Premium', '/invite – invite friends, earn free picks', '/support – write to us: opinions, problems, ideas', '/stop – unsubscribe'];
+        ? ['/start – elegir idioma y suscribirte', '/stats – tus estadísticas', '/subscription – Premium', '/invite – invita a amigos y gana picks gratis', '/recap – tu semana, lista para compartir', '/support – escríbenos: opiniones, problemas, ideas', '/stop – dejar de recibir picks']
+        : ['/start – choose language and subscribe', '/stats – latest stats', '/subscription – Premium', '/invite – invite friends, earn free picks', '/recap – your week, ready to share', '/support – write to us: opinions, problems, ideas', '/stop – unsubscribe'];
     if (admin(ctx.from?.id)) {
       lines.push(
         '',
@@ -816,7 +834,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     console.error('Bot error:', e instanceof GrammyError ? e.description : e);
   });
 
-  return { bot, sender, channelSender, setSales: (s: Sales) => (sales = s), setSubscriptions: (m: SubscriptionManager) => (subscriptions = m) };
+  return { bot, sender, channelSender, setSales: (s: Sales) => (sales = s), setSubscriptions: (m: SubscriptionManager) => (subscriptions = m), setRetention: (r: Retention) => (retention = r) };
 }
 
 export type ResolvedRow = { pick: Pick; status: Publication['status'] };

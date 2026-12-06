@@ -376,6 +376,35 @@ export class Repo {
       .all(subscriberId, limit) as unknown as Publication[];
   }
 
+  /** Picks a member received that were resolved since `since`, newest first. */
+  userResolvedSince(subscriberId: number, since: Date): Publication[] {
+    return this.db
+      .prepare(
+        `SELECT p.* FROM publications p
+         WHERE p.status != 'open' AND p.resolved_at >= ?
+           AND EXISTS (SELECT 1 FROM deliveries d WHERE d.publication_id = p.id AND d.subscriber_id = ?
+                       AND d.kind = 'pick' AND d.message_id IS NOT NULL)
+         ORDER BY p.resolved_at DESC, p.id DESC`,
+      )
+      .all(since.toISOString().slice(0, 19).replace('T', ' '), subscriberId) as unknown as Publication[];
+  }
+
+  /**
+   * Active members with no action for `days` days (never seen counts from when they joined)
+   * who have not had a win-back message yet.
+   */
+  silentSubscribers(days: number, now = new Date()): Subscriber[] {
+    const cutoff = new Date(now.getTime() - days * 86_400_000).toISOString().slice(0, 19).replace('T', ' ');
+    return this.db
+      .prepare(
+        `SELECT s.* FROM subscribers s
+         WHERE s.channel = ? AND s.status = 'active' AND s.language IS NOT NULL
+           AND COALESCE(s.last_seen_at, s.created_at) < ?
+           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.subscriber_id = s.id AND e.type = 'winback.sent')`,
+      )
+      .all(DEST, cutoff) as unknown as Subscriber[];
+  }
+
   /** Resolved paid/recovery picks one subscriber received, newest first. */
   userPaidResults(subscriberId: number): Publication[] {
     return this.db

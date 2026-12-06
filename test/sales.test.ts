@@ -38,6 +38,7 @@ function setup() {
     sendSummary: async () => (log.push('summary'), ++id),
     sendOffer: async (_s, offer, _p, ctx) => (log.push(`offer ${offer.reason} taken=${ctx.taken} price=${ctx.price} head=${ctx.headline}`), ++id),
     sendImage: async () => 0,
+    sendShareable: async () => (log.push('shareable'), ++id),
     sendPlans: async (sub: any, view: any) => (log.push(`plans ${view.reason} active=${!!view.activeUntil}`), ++id),
     sendText: async () => (log.push('text'), ++id),
   };
