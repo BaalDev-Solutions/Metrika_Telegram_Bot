@@ -389,10 +389,34 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     await ctx.reply('👋 Welcome to Metrika Picks!\n\nChoose your language · Elige tu idioma:', { reply_markup: kb });
   });
 
-  // Asked once, after the welcome, so it is the last message they see. Free text: the list of
-  // countries is long, and the answers are standardised later. Never blocks the picks.
-  const askCountry = async (chatId: number, subId: number, l: Lang) => {
-    repo.setAwaiting(subId, 'country');
+  // Welcome: the real record, what they get, and a first pick right now. Sent once.
+  const sendWelcome = async (chatId: number, subId: number, l: Lang) => {
+    if (repo.hasEventType(subId, 'user.welcomed')) return;
+    const fresh = repo.getSubscriberById(subId)!;
+    const record = await engine.getRecord?.().catch(() => null) ?? null;
+    // "Your first pick" is only promised when one can really be sent now.
+    await bot.api.sendMessage(chatId, welcomeMessage(record, config.picksPerBatch, l, await publisher.hasOpenPick()), { parse_mode: 'HTML' });
+    const first = await publisher.sendFirstPick(fresh).catch((e) => (console.error('first pick failed', e instanceof Error ? e.message : e), null));
+    repo.logEvent(subId, 'user.welcomed', { firstPick: first?.id ?? null });
+    if (!first) {
+      const next = await publisher.nextBatchAt();
+      const at = next && Date.parse(next) > Date.now() ? `<b>${new Date(next).toISOString().slice(11, 16)} UTC</b>` : '';
+      await bot.api.sendMessage(
+        chatId,
+        tx(
+          l,
+          `⏳ No open pick right now. Your first picks arrive with the next batch${at ? ` at ${at}` : ' soon'}.`,
+          `⏳ Ahora no hay picks abiertos. Los primeros llegan con la próxima tanda${at ? ` a las ${at}` : ' muy pronto'}.`,
+        ),
+        { parse_mode: 'HTML' },
+      );
+    }
+  };
+
+  // Asked right after the language. Free text: the list of countries is long, and the answers
+  // are standardised later. For a newcomer the welcome follows their answer (or the skip).
+  const askCountry = async (chatId: number, subId: number, l: Lang, thenWelcome = false) => {
+    repo.setAwaiting(subId, thenWelcome ? 'country:welcome' : 'country');
     await bot.api.sendMessage(
       chatId,
       tx(
@@ -406,10 +430,12 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
 
   bot.callbackQuery('country:skip', async (ctx) => {
     const sub = repo.getSubscriber(String(ctx.chat!.id));
-    if (sub?.awaiting === 'country') repo.setAwaiting(sub.id, null);
+    const welcome = sub?.awaiting === 'country:welcome';
+    if (sub?.awaiting?.startsWith('country')) repo.setAwaiting(sub.id, null);
     if (sub) repo.logEvent(sub.id, 'user.country', { skipped: true });
     await ctx.answerCallbackQuery();
     await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+    if (sub && welcome) await sendWelcome(ctx.chat!.id, sub.id, langOf(sub.language));
   });
 
   bot.callbackQuery(/^lang:(\w+)$/, async (ctx) => {
@@ -443,26 +469,8 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       return;
     }
     await ctx.editMessageText(langSet);
-    // Welcome: the real record, what they get, and a first pick right now (no wait for the next batch).
-    const fresh = repo.getSubscriberById(sub.id)!;
-    const record = await engine.getRecord?.().catch(() => null) ?? null;
-    // "Your first pick" is only promised when one can really be sent now.
-    await ctx.reply(welcomeMessage(record, config.picksPerBatch, l, await publisher.hasOpenPick()), { parse_mode: 'HTML' });
-    const first = await publisher.sendFirstPick(fresh).catch((e) => (console.error('first pick failed', e instanceof Error ? e.message : e), null));
-    repo.logEvent(sub.id, 'user.welcomed', { firstPick: first?.id ?? null });
-    if (!first) {
-      const next = await publisher.nextBatchAt();
-      const at = next && Date.parse(next) > Date.now() ? `<b>${new Date(next).toISOString().slice(11, 16)} UTC</b>` : '';
-      await ctx.reply(
-        tx(
-          l,
-          `⏳ No open pick right now. Your first picks arrive with the next batch${at ? ` at ${at}` : ' soon'}.`,
-          `⏳ Ahora no hay picks abiertos. Los primeros llegan con la próxima tanda${at ? ` a las ${at}` : ' muy pronto'}.`,
-        ),
-        { parse_mode: 'HTML' },
-      );
-    }
-    await askCountry(ctx.chat!.id, sub.id, l).catch(() => undefined);
+    // First the country (they can skip it), then the welcome and the first pick.
+    await askCountry(ctx.chat!.id, sub.id, l, true).catch(() => sendWelcome(ctx.chat!.id, sub.id, l));
   });
 
   bot.command('invite', async (ctx) => {
@@ -915,7 +923,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
   bot.on('message:text', async (ctx) => {
     const sub = repo.getSubscriber(String(ctx.chat.id));
     const awaiting = sub?.awaiting ?? '';
-    if (sub && awaiting === 'country') {
+    if (sub && awaiting.startsWith('country')) {
       const country = ctx.message.text.trim().replace(/\s+/g, ' ').slice(0, 60);
       if (!country || country.startsWith('/')) return;
       repo.setCountry(sub.id, country);
@@ -923,6 +931,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       repo.logEvent(sub.id, 'user.country', { country });
       const l = langOf(sub.language);
       await ctx.reply(tx(l, `✅ Thanks! Country saved: <b>${esc(country)}</b>`, `✅ ¡Gracias! País guardado: <b>${esc(country)}</b>`), { parse_mode: 'HTML' });
+      if (awaiting === 'country:welcome') await sendWelcome(ctx.chat.id, sub.id, l);
       return;
     }
     if (!sub || !awaiting.startsWith('testimonial:')) return;

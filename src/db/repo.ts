@@ -195,6 +195,11 @@ export class Repo {
   }
 
   /** True when the member already has an event of this type whose data field equals `value`. */
+  /** This member has at least one event of this type. */
+  hasEventType(subscriberId: number, type: string): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM events WHERE subscriber_id = ? AND type = ? LIMIT 1`).get(subscriberId, type);
+  }
+
   hasEvent(subscriberId: number, type: string, field: string, value: string): boolean {
     return !!this.db
       .prepare(`SELECT 1 FROM events WHERE subscriber_id = ? AND type = ? AND json_extract(data, '$.' || ?) = ? LIMIT 1`)
