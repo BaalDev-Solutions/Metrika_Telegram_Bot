@@ -2,6 +2,7 @@ import { InlineKeyboard, type Bot } from 'grammy';
 import { statSync } from 'node:fs';
 import type { AdminStats, Money } from '../core/adminStats.js';
 import type { Publisher, Sender } from '../core/publisher.js';
+import type { SubscriptionManager } from '../core/subscriptions.js';
 import type { Sales } from '../core/sales.js';
 import type { Repo, Subscriber } from '../db/repo.js';
 import { getPlan } from '../core/plans.js';
@@ -21,6 +22,7 @@ export interface AdminDeps {
   publisher: Publisher;
   sender: Sender;
   sales: () => Sales;
+  subscriptions: () => SubscriptionManager;
   runtime: { engine: string; payments: string; simulation: boolean; dbPath: string; startedAt: number };
 }
 
@@ -105,8 +107,13 @@ export function adminViews(deps: Pick<AdminDeps, 'repo' | 'stats' | 'runtime'>):
       return [
         '💎 <b>ADMIN · PREMIUM</b>',
         '',
-        `Active subscribers: <b>${p.active.length}</b>`,
+        `Active subscribers: <b>${p.active.length}</b> · auto-renewing: <b>${p.recurring.renewing}</b>`,
         `Renewed at least once: ${p.renewedUsers} · ended in the last 7 days (not renewed): ${p.endedLast7d}`,
+        '',
+        '<b>Auto-renewal</b> (weekly / monthly)',
+        `Payments last 30 days: <b>${p.recurring.paymentsPaid30d}</b> paid · ${p.recurring.paymentsFailed30d} failed`,
+        `Payment failing now: ${p.recurring.pastDue} · renewal cancelled by member (30 d): ${p.recurring.canceled30d}`,
+        `Lost for non-payment (30 d): ${p.recurring.lost30d} · disputes/refunds: ${p.recurring.reversed}` + (p.recurring.checkoutsOpen ? ` · checkouts open: ${p.recurring.checkoutsOpen}` : ''),
         '',
         '<b>Plans sold</b>',
         ...(p.byPlan.length
@@ -117,7 +124,7 @@ export function adminViews(deps: Pick<AdminDeps, 'repo' | 'stats' | 'runtime'>):
         ...(p.active.length
           ? p.active.slice(0, 25).map((u) => {
               const days = Math.max(0, (Date.parse(u.ends_at) - now) / 86_400_000);
-              return `${who(u)} · ${esc(productName(u.plan_id))} · ends ${when(u.ends_at)} (${days < 1 ? '<b>today</b>' : `${Math.floor(days)} d`})`;
+              return `${who(u)} · ${esc(productName(u.plan_id))} · ${u.renews ? '🔁 renews' : 'ends'} ${when(u.ends_at)} (${days < 1 ? '<b>today</b>' : `${Math.floor(days)} d`})`;
             })
           : ['Nobody']),
         ...(p.active.length > 25 ? [`… and ${p.active.length - 25} more`] : []),
@@ -251,11 +258,13 @@ export function adminViews(deps: Pick<AdminDeps, 'repo' | 'stats' | 'runtime'>):
         '/users — every account with its numbers',
         '/user &lt;id or @username&gt; — everything about one account',
         '/grant &lt;id or @username&gt; &lt;days&gt; — give Premium',
+        '/revoke &lt;id or @username&gt; — end Premium now (stops the renewal too)',
         '/block &lt;id or @username&gt; — stop sending to a user',
         '/unblock &lt;id or @username&gt; — bring them back',
         '',
         '<b>Messages</b>',
         '/broadcast &lt;text&gt; — message to every active user (asks to confirm)',
+        '/simsub — test: play Kunfupay for your own subscription (renewal, failure, dispute…)',
         '',
         '<b>Other</b>',
         '/sales — what the sales agent has learned',
@@ -314,6 +323,36 @@ export function registerAdminPanel(bot: Bot, deps: AdminDeps): void {
     audit(ctx, 'grant', { userId: user.id, days });
     const until = repo.activeSubscription(user.id)!.ends_at;
     await ctx.reply(`💎 Premium given to ${who(user)} for ${days} day(s). Active until ${when(until)} UTC.`, { parse_mode: 'HTML' });
+  });
+
+  bot.command('revoke', async (ctx) => {
+    if (!isOwner(ctx.from?.id)) return;
+    const user = find(ctx.match.trim());
+    if (!user) return ctx.reply('Usage: /revoke <id or @username>');
+    const done = await deps.subscriptions().revoke(user);
+    audit(ctx, 'revoke', { userId: user.id });
+    await ctx.reply(done ? `⛔ Premium ended for ${who(user)}; the renewal is stopped too.` : `${who(user)} has no active Premium.`, { parse_mode: 'HTML' });
+  });
+
+  // Simulated payments: play the provider for your own subscription (renewal, failure, …).
+  const SIM_ACTIONS = { renew: '🔁 Renewal paid', fail: '⚠️ Payment failed', suspend: '⛔ Suspended', cancel: '🔕 Cancelled at provider', dispute: '⚖️ Dispute', refund: '↩️ Refund' } as const;
+  bot.command('simsub', async (ctx) => {
+    if (!isOwner(ctx.from?.id)) return;
+    if (!deps.sales().payments.simulated) return ctx.reply('Only with PAYMENTS=simulated.');
+    const kb = new InlineKeyboard();
+    Object.entries(SIM_ACTIONS).forEach(([k, label], i) => {
+      kb.text(label, `simsub:${k}`);
+      if (i % 2 === 1) kb.row();
+    });
+    await ctx.reply('🧪 <b>Simulate the payment provider</b> for your own Premium subscription:', { parse_mode: 'HTML', reply_markup: kb });
+  });
+
+  bot.callbackQuery(/^simsub:(\w+)$/, async (ctx) => {
+    if (!isOwner(ctx.from.id)) return ctx.answerCallbackQuery();
+    const sub = repo.getSubscriber(String(ctx.chat!.id));
+    const what = ctx.match[1] as keyof typeof SIM_ACTIONS;
+    if (!sub || !(what in SIM_ACTIONS)) return ctx.answerCallbackQuery();
+    await ctx.answerCallbackQuery(await deps.subscriptions().simulate(sub, what));
   });
 
   bot.command('block', async (ctx) => {

@@ -101,7 +101,7 @@ export class AdminStats {
       `SELECT plan_id, COUNT(*) AS sold,
               COALESCE(SUM(CASE WHEN provider NOT IN ('simulated', 'admin') THEN amount END), 0) AS revenueReal,
               COALESCE(SUM(CASE WHEN provider = 'simulated' THEN amount END), 0) AS revenueTest
-       FROM subscriptions GROUP BY plan_id ORDER BY sold DESC`,
+       FROM subscriptions WHERE plan_id != 'premium-grace' GROUP BY plan_id ORDER BY sold DESC`,
     );
     const ended = this.one(
       `SELECT COUNT(DISTINCT subscriber_id) AS n FROM subscriptions a
@@ -111,7 +111,40 @@ export class AdminStats {
       iso,
     );
     const renewals = this.one(`SELECT COUNT(*) AS n FROM (SELECT subscriber_id FROM subscriptions GROUP BY subscriber_id HAVING COUNT(*) > 1)`);
-    return { active, byPlan, endedLast7d: n(ended.n), renewedUsers: n(renewals.n) };
+    // Recurring agreements (weekly / monthly charged automatically).
+    const rec = this.one(
+      `SELECT
+         SUM(CASE WHEN status = 'active' AND renews = 1 THEN 1 ELSE 0 END) AS renewing,
+         SUM(CASE WHEN status = 'past_due' THEN 1 ELSE 0 END) AS pastDue,
+         SUM(CASE WHEN status = 'canceled' AND cancel_reason = 'user' AND canceled_at > ? THEN 1 ELSE 0 END) AS canceled30d,
+         SUM(CASE WHEN (status = 'suspended' OR cancel_reason = 'unpaid') AND canceled_at > ? THEN 1 ELSE 0 END) AS lost30d,
+         SUM(CASE WHEN cancel_reason IN ('dispute', 'refund') THEN 1 ELSE 0 END) AS reversed,
+         SUM(CASE WHEN status = 'pending' AND created_at > datetime('now', '-1 day') THEN 1 ELSE 0 END) AS checkoutsOpen
+       FROM recurring`,
+      new Date(now.getTime() - 30 * 86_400_000).toISOString(),
+      new Date(now.getTime() - 30 * 86_400_000).toISOString(),
+    );
+    const renewalsPaid = this.one(
+      `SELECT COUNT(*) AS n FROM events WHERE type = 'subscription.payment_succeeded' AND created_at > datetime('now', '-30 days')`,
+    );
+    const failed = this.one(`SELECT COUNT(*) AS n FROM events WHERE type = 'subscription.payment_failed' AND created_at > datetime('now', '-30 days')`);
+    const renewingIds = new Set(this.all<{ subscriber_id: number }>(`SELECT subscriber_id FROM recurring WHERE status IN ('active', 'past_due') AND renews = 1`).map((x) => x.subscriber_id));
+    return {
+      active: active.map((a) => ({ ...a, renews: renewingIds.has(a.id) })),
+      byPlan,
+      endedLast7d: n(ended.n),
+      renewedUsers: n(renewals.n),
+      recurring: {
+        renewing: n(rec.renewing),
+        pastDue: n(rec.pastDue),
+        canceled30d: n(rec.canceled30d),
+        lost30d: n(rec.lost30d),
+        reversed: n(rec.reversed),
+        checkoutsOpen: n(rec.checkoutsOpen),
+        paymentsPaid30d: n(renewalsPaid.n),
+        paymentsFailed30d: n(failed.n),
+      },
+    };
   }
 
   sales() {

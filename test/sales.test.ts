@@ -44,7 +44,7 @@ function setup() {
   const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 1, minLeadMinutes: 30, summaryMinRun: 4, summaryWindow: 18 });
   publisher.productOf = (pid) => PRODUCTS[pid as keyof typeof PRODUCTS];
   const pool = () => Promise.resolve([mk(1.8, 75), mk(1.9, 74), mk(1.3, 90), mk(2.0, 50)]);
-  const sales = new Sales(repo, publisher, sender, new SimulatedPayments(), pool, { triggerRun: 4, offerCap: 100, offerMinutes: 120, warmupDelayMs: 0, timeUnitMs: 60_000, experiments: TEST_EXPERIMENTS });
+  const sales = new Sales(repo, publisher, sender, new SimulatedPayments(repo), pool, { triggerRun: 4, offerCap: 100, offerMinutes: 120, warmupDelayMs: 0, timeUnitMs: 60_000, experiments: TEST_EXPERIMENTS });
   publisher.setListener(sales);
   const sub = repo.upsertSubscriber('1', 'u');
   repo.setLanguage(sub.id, 'en');

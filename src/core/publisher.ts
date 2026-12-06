@@ -56,6 +56,9 @@ export interface PlansView {
   reason: 'menu' | 'ended';
   /** Active subscription end (ISO), if any. */
   activeUntil?: string;
+  /** Premium is active and renews automatically: the plan, next charge and whether the last one failed. */
+  renewing?: { plan: Plan; nextCharge: string; pastDue: boolean };
+  /** Plans to buy. Empty while Premium is active (status only: no checkout is created just to look). */
   plans: Array<{ plan: Plan; offerId: number; checkout: CheckoutButton }>;
 }
 

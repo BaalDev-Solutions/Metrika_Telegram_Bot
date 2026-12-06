@@ -16,6 +16,7 @@ import type { AdminStats } from '../core/adminStats.js';
 import { registerAdminPanel, type AdminDeps } from './admin.js';
 import { registerSupport } from './support.js';
 import type { SupportDrafter } from '../core/supportAgent.js';
+import type { SubscriptionManager } from '../core/subscriptions.js';
 import { buildProfile } from '../core/profile.js';
 import { fmtUnits } from '../core/units.js';
 import { premiumCardPng, productCardPng } from '../images/productCard.js';
@@ -122,6 +123,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
 
   // Set after creation (Sales needs the sender, the bot needs Sales).
   let sales!: Sales;
+  let subscriptions!: SubscriptionManager;
 
   // Sender: the only place that talks to the Telegram API on behalf of the core.
   const sender: Sender = {
@@ -208,7 +210,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
   };
 
   // Admin panel (/admin). Registered before the catch-all text handler.
-  registerAdminPanel(bot, { repo, stats, publisher, sender, sales: () => sales, runtime });
+  registerAdminPanel(bot, { repo, stats, publisher, sender, sales: () => sales, subscriptions: () => subscriptions, runtime });
 
   // --- Sales: offer buttons ----------------------------------------------------
 
@@ -364,13 +366,67 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     const last = repo
       .userResolved(sub.id, 10)
       .map((p) => ({ pick: JSON.parse(p.snapshot) as Pick, status: p.status }));
-    await ctx.reply(statsMessage(stats, last), { parse_mode: 'HTML', reply_markup: metrikaButton(metrikaUrl) });
+    // Premium status in one line, so members always know where they stand.
+    const access = repo.activeSubscription(sub.id);
+    const renewing = repo.renewingRecurring(sub.id);
+    const premium = access
+      ? `\n\n💎 <b>Premium</b> ${renewing ? 'renews' : 'active until'} <b>${access.ends_at.slice(0, 10)}</b> · /subscription`
+      : '';
+    await ctx.reply(statsMessage(stats, last) + premium, { parse_mode: 'HTML', reply_markup: metrikaButton(metrikaUrl) });
   });
 
   bot.command(['subscription', 'premium'], async (ctx) => {
     const sub = repo.getSubscriber(String(ctx.chat.id));
     if (!sub?.language) return ctx.reply('Send /start first.');
     await sales.showPlans(sub);
+  });
+
+  // --- Premium subscription: buy, subscribe, cancel the renewal -----------------------
+
+  // "Keep Premium" on the status view: show the plans (creates the checkouts only now).
+  bot.callbackQuery('plans:buy', async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat!.id));
+    await ctx.answerCallbackQuery();
+    if (sub) await sales.showPlans(sub, 'menu', new Date(), { buy: true });
+  });
+
+  // Simulated payments: tapping Weekly / Monthly subscribes at once.
+  bot.callbackQuery(/^subpay:(\d+)$/, async (ctx) => {
+    if (!sales.payments.simulated) return ctx.answerCallbackQuery('Use the payment link');
+    const result = await subscriptions.simulateSubscribe(Number(ctx.match[1]));
+    await ctx.answerCallbackQuery(result);
+    await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+  });
+
+  bot.callbackQuery('subcancel:ask', async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat!.id));
+    const access = sub && repo.activeSubscription(sub.id);
+    await ctx.answerCallbackQuery();
+    if (!sub || !access || !repo.renewingRecurring(sub.id)) return ctx.reply('Your Premium does not renew automatically.');
+    await ctx.reply(
+      ['🔕 <b>Cancel the auto-renewal?</b>', '', `You keep Premium until <b>${access.ends_at.slice(0, 16).replace('T', ' ')} UTC</b>.`, 'After that you will not be charged again.'].join('\n'),
+      { parse_mode: 'HTML', reply_markup: new InlineKeyboard().text('Yes, cancel it', 'subcancel:yes').text('No, keep it', 'subcancel:no') },
+    );
+  });
+
+  bot.callbackQuery('subcancel:no', async (ctx) => {
+    await ctx.answerCallbackQuery('👍 Premium keeps renewing');
+    await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+  });
+
+  bot.callbackQuery('subcancel:yes', async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat!.id));
+    if (!sub) return ctx.answerCallbackQuery();
+    const result = await subscriptions.cancelRenewal(sub, 'user');
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+    const access = repo.activeSubscription(sub.id);
+    if (result === 'error') return ctx.reply('⚠️ We could not cancel it right now. Please try again in a minute, or write to /support.');
+    if (result === 'none') return ctx.reply('Your Premium does not renew automatically.');
+    await ctx.reply(
+      ['🔕 <b>Auto-renewal cancelled</b>', '', access ? `You keep Premium until <b>${access.ends_at.slice(0, 16).replace('T', ' ')} UTC</b>.` : '', 'You will not be charged again.'].filter(Boolean).join('\n'),
+      { parse_mode: 'HTML' },
+    );
   });
 
   bot.command('stop', async (ctx) => {
@@ -646,7 +702,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     console.error('Bot error:', e instanceof GrammyError ? e.description : e);
   });
 
-  return { bot, sender, setSales: (s: Sales) => (sales = s) };
+  return { bot, sender, setSales: (s: Sales) => (sales = s), setSubscriptions: (m: SubscriptionManager) => (subscriptions = m) };
 }
 
 export type ResolvedRow = { pick: Pick; status: Publication['status'] };

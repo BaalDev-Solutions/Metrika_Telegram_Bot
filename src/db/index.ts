@@ -202,6 +202,27 @@ CREATE TABLE IF NOT EXISTS testimonials (
   created_at     TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- Recurring Premium (weekly / monthly), charged by the payment provider every period.
+-- Access itself is the rows in \`subscriptions\` (one per paid period); this is the billing agreement.
+CREATE TABLE IF NOT EXISTS recurring (
+  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  subscriber_id      INTEGER NOT NULL,
+  plan_id            TEXT NOT NULL,              -- premium-week | premium-month
+  offer_id           INTEGER NOT NULL,           -- the plan offer it was bought from (revenue)
+  provider           TEXT NOT NULL,              -- simulated | kunfupay
+  session_id         TEXT NOT NULL UNIQUE,       -- provider subscription session id
+  checkout_url       TEXT,
+  status             TEXT NOT NULL DEFAULT 'pending', -- pending | active | past_due | canceled | suspended
+  renews             INTEGER NOT NULL DEFAULT 0,  -- 1 = the next period will be charged
+  current_period_end TEXT,                        -- ISO, end of the last paid period
+  failed_payments    INTEGER NOT NULL DEFAULT 0,  -- in a row
+  cancel_reason      TEXT,                        -- user | owner | provider | dispute | refund | suspended
+  canceled_at        TEXT,
+  created_at         TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at         TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS recurring_sub ON recurring (subscriber_id, status);
+
 CREATE TABLE IF NOT EXISTS support_tickets (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   subscriber_id  INTEGER NOT NULL,
@@ -256,6 +277,8 @@ export function openDb(path: string): DB {
   addColumn(db, 'subscribers', 'ref_code', 'TEXT');
   addColumn(db, 'subscribers', 'referred_by', 'INTEGER');
   addColumn(db, 'subscribers', 'referral_gifts', 'INTEGER NOT NULL DEFAULT 0');
+  // Access periods paid by a recurring agreement point to it.
+  addColumn(db, 'subscriptions', 'recurring_id', 'INTEGER');
   // Support agent: the drafted answer waiting for an owner's approval.
   addColumn(db, 'support_tickets', 'draft', 'TEXT');
   addColumn(db, 'support_tickets', 'draft_escalate', 'TEXT'); // why a person should answer, if the agent says so

@@ -63,6 +63,25 @@ export interface Subscription {
   currency: string;
   provider: string;
   created_at: string;
+  recurring_id: number | null;
+}
+
+export interface Recurring {
+  id: number;
+  subscriber_id: number;
+  plan_id: string;
+  offer_id: number;
+  provider: string;
+  session_id: string;
+  checkout_url: string | null;
+  status: 'pending' | 'active' | 'past_due' | 'canceled' | 'suspended';
+  renews: number;
+  current_period_end: string | null;
+  failed_payments: number;
+  cancel_reason: string | null;
+  canceled_at: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface Job {
@@ -584,6 +603,103 @@ export class Repo {
       .prepare(`INSERT INTO subscriptions (subscriber_id, plan_id, starts_at, ends_at, amount, currency, provider) VALUES (?, ?, ?, ?, ?, ?, ?)`)
       .run(s.subscriberId, s.planId, start.toISOString(), end.toISOString(), s.amount, s.currency, s.provider);
     return this.activeSubscription(s.subscriberId, now)!;
+  }
+
+  /** Adds one paid period ending at `endsAt` (recurring renewals: the provider gives the period end). */
+  addSubscriptionPeriod(s: { subscriberId: number; planId: string; endsAt: Date; amount: number; currency: string; provider: string; recurringId: number }, now = new Date()): Subscription {
+    const current = this.activeSubscription(s.subscriberId, now);
+    const start = current ? new Date(current.ends_at) : now;
+    this.db
+      .prepare(`INSERT INTO subscriptions (subscriber_id, plan_id, starts_at, ends_at, amount, currency, provider, recurring_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(s.subscriberId, s.planId, start.toISOString(), s.endsAt.toISOString(), s.amount, s.currency, s.provider, s.recurringId);
+    return this.activeSubscription(s.subscriberId, now)!;
+  }
+
+  /** Ends Premium access now (revoke, suspension, dispute, refund). Returns how many periods were cut. */
+  endAccess(subscriberId: number, now = new Date()): number {
+    const iso = now.toISOString();
+    this.db.prepare(`UPDATE subscriptions SET starts_at = ? WHERE subscriber_id = ? AND starts_at > ?`).run(iso, subscriberId, iso);
+    return Number(this.db.prepare(`UPDATE subscriptions SET ends_at = ? WHERE subscriber_id = ? AND ends_at > ?`).run(iso, subscriberId, iso).changes);
+  }
+
+  // Recurring agreements -----------------------------------------------------------------
+
+  createRecurring(r: { subscriberId: number; planId: string; offerId: number; provider: string; sessionId: string; checkoutUrl?: string | null }): Recurring {
+    this.db
+      .prepare(`INSERT OR IGNORE INTO recurring (subscriber_id, plan_id, offer_id, provider, session_id, checkout_url) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(r.subscriberId, r.planId, r.offerId, r.provider, r.sessionId, r.checkoutUrl ?? null);
+    return this.getRecurringBySession(r.sessionId)!;
+  }
+
+  getRecurringBySession(sessionId: string): Recurring | undefined {
+    return this.db.prepare(`SELECT * FROM recurring WHERE session_id = ?`).get(sessionId) as Recurring | undefined;
+  }
+
+  getRecurring(id: number): Recurring | undefined {
+    return this.db.prepare(`SELECT * FROM recurring WHERE id = ?`).get(id) as Recurring | undefined;
+  }
+
+  /** The member's agreement that is paid and still charging (active or past due), if any. */
+  renewingRecurring(subscriberId: number): Recurring | undefined {
+    return this.db
+      .prepare(`SELECT * FROM recurring WHERE subscriber_id = ? AND status IN ('active', 'past_due') AND renews = 1 ORDER BY id DESC LIMIT 1`)
+      .get(subscriberId) as Recurring | undefined;
+  }
+
+  /** The member's most recent agreement that was ever paid (unpaid checkouts are left out). */
+  latestRecurring(subscriberId: number): Recurring | undefined {
+    return this.db
+      .prepare(`SELECT * FROM recurring WHERE subscriber_id = ? AND status != 'pending' ORDER BY id DESC LIMIT 1`)
+      .get(subscriberId) as Recurring | undefined;
+  }
+
+  /** A checkout started but not paid yet, for this plan (reused instead of creating another). */
+  pendingRecurring(subscriberId: number, planId: string): Recurring | undefined {
+    return this.db
+      .prepare(`SELECT * FROM recurring WHERE subscriber_id = ? AND plan_id = ? AND status = 'pending' AND created_at > datetime('now', '-23 hours') ORDER BY id DESC LIMIT 1`)
+      .get(subscriberId, planId) as Recurring | undefined;
+  }
+
+  updateRecurring(
+    id: number,
+    f: { status?: Recurring['status']; renews?: number; current_period_end?: string | null; failed_payments?: number; cancel_reason?: string | null; canceled_at?: string | null },
+  ): void {
+    const keys = Object.keys(f) as Array<keyof typeof f & string>;
+    if (!keys.length) return;
+    this.db
+      .prepare(`UPDATE recurring SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`)
+      .run(...keys.map((k) => f[k] as string | number | null), id);
+  }
+
+  /** Agreements to check with the provider: unpaid checkouts of the last day, and paid ones near or past their period end. */
+  recurringToCheck(now = new Date(), withinMs = 2 * 3600_000): Recurring[] {
+    return this.db
+      .prepare(
+        `SELECT * FROM recurring WHERE (status = 'pending' AND created_at > datetime('now', '-1 day'))
+           OR (status IN ('active', 'past_due') AND (current_period_end IS NULL OR current_period_end < ?))`,
+      )
+      .all(new Date(now.getTime() + withinMs).toISOString()) as unknown as Recurring[];
+  }
+
+  /** Payments recorded for an agreement (its plan offer and member). */
+  recurringPayments(r: Recurring): Array<{ id: number; payment_ref: string | null; amount: number }> {
+    return this.db
+      .prepare(`SELECT id, payment_ref, amount FROM purchases WHERE offer_id = ? AND subscriber_id = ? ORDER BY id`)
+      .all(r.offer_id, r.subscriber_id) as Array<{ id: number; payment_ref: string | null; amount: number }>;
+  }
+
+  hasPaymentRef(ref: string): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM purchases WHERE payment_ref = ?`).get(ref);
+  }
+
+  setPurchaseRef(purchaseId: number, ref: string): void {
+    this.db.prepare(`UPDATE purchases SET payment_ref = ? WHERE id = ?`).run(ref, purchaseId);
+  }
+
+  /** Marks the member's payments of an agreement as refunded or disputed (they stop counting as revenue). */
+  setPurchasesStatus(r: Recurring, status: 'refunded' | 'disputed', paymentRef?: string): void {
+    if (paymentRef) this.db.prepare(`UPDATE purchases SET status = ? WHERE payment_ref = ?`).run(status, paymentRef);
+    else this.db.prepare(`UPDATE purchases SET status = ? WHERE offer_id = ? AND subscriber_id = ? AND status = 'paid' AND id = (SELECT MAX(id) FROM purchases WHERE offer_id = ? AND subscriber_id = ?)`).run(status, r.offer_id, r.subscriber_id, r.offer_id, r.subscriber_id);
   }
 
   userSubscriptions(subscriberId: number): Subscription[] {

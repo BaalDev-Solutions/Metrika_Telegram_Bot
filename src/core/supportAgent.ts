@@ -111,7 +111,7 @@ export function supportFacts(referralsPerGift = 5): string {
     `- MEGACUOTA: a combo of ${p('megacuota').minLegs}–${p('megacuota').maxLegs} picks, combined odds ${p('megacuota').minOdds.toFixed(0)}–${p('megacuota').maxOdds.toFixed(0)}, same way to play. Prices ${prices('megacuota')}.`,
     '- Offers are made in the chat after wins; "Not now" stops that offer. Paid picks are delivered in the chat right after payment; if the pick is not ready yet, it is delivered as soon as it is.',
     '- Guarantee: if a paid pick loses, the member can ask for a free STAKE 10 (button under the result). If that free pick also loses, nothing more is owed. There are no refunds.',
-    `- Premium (/subscription): ${PREMIUM.tagline}, up to ${PREMIUM.dailyPickCap} picks a day. Plans: ${PLANS.map((x) => `${x.label} ${formatPrice(x.price, x.currency)}`).join(', ')}. No automatic renewal; when it ends the member can buy another plan.`,
+    `- Premium (/subscription): ${PREMIUM.tagline}, up to ${PREMIUM.dailyPickCap} picks a day. Plans: ${PLANS.map((x) => `${x.label} ${formatPrice(x.price, x.currency)}`).join(', ')}. Weekly and Monthly renew automatically until the member cancels the renewal in /subscription (they keep Premium until the end of the period paid; no refunds). The 1-day pass is one-time. If a renewal payment fails, Kunfupay retries; Premium stops if it keeps failing.`,
     `- Invites (/invite): every ${referralsPerGift} friends who join with the member's link = 1 free STAKE 10.`,
     '- /stop stops all messages; /start starts again.',
     '- Bets are placed by the member at the bookmaker. We never hold the member\'s money and cannot see their bookmaker account. 18+ only.',

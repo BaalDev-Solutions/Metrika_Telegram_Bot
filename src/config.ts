@@ -41,6 +41,10 @@ export const config = {
   kunfupayApiUrl: process.env.KUNFUPAY_API_URL ?? 'https://api.kunfupay.com',
   kunfupayApiKey: process.env.KUNFUPAY_API_KEY ?? '',
   kunfupayWebhookSecret: process.env.KUNFUPAY_WEBHOOK_SECRET ?? '',
+  /** Recurring Premium: the Kunfupay subscription product and its plan ids (from `pnpm kunfupay:setup`). */
+  kunfupaySubProductId: process.env.KUNFUPAY_SUB_PRODUCT_ID ?? '',
+  kunfupaySubWeeklyPlanId: process.env.KUNFUPAY_SUB_WEEKLY_PLAN_ID ?? '',
+  kunfupaySubMonthlyPlanId: process.env.KUNFUPAY_SUB_MONTHLY_PLAN_ID ?? '',
   webhookPort: num('WEBHOOK_PORT', 8787),
   metrikaUrl: process.env.METRIKA_URL ?? 'https://www.metrika.tips/dashboard/picks-explorer',
 };

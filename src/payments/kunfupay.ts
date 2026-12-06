@@ -9,6 +9,15 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
  *   Webhook payment.completed (X-Webhook-Signature: sha256=<hex HMAC of raw body>)
  *
  * Amounts are in major units (14.99 = €14.99). Rate limit: 60 req/min per endpoint.
+ *
+ * Recurring Premium uses the "Productos por suscripción" API (same key and webhook):
+ *   POST /api/v1/external/subscriptions/products     create the product + weekly/monthly plans (once, setup script)
+ *   POST /api/v1/external/subscriptions/create       a subscription checkout for one member and plan
+ *   GET  /api/v1/external/subscriptions/:id          status + currentPeriodStart/End (id = session id)
+ *   GET  /api/v1/external/subscriptions/:id/payments payment history
+ *   POST /api/v1/external/subscriptions/:id/cancel   stops renewals at once (no refund)
+ *   Webhooks subscription.activated | payment_succeeded | payment_failed | suspended | canceled,
+ *            dispute.subscription.opened, refund.subscription.completed
  */
 
 export interface CheckoutSession {
@@ -33,6 +42,41 @@ export interface CreateSessionInput {
   idempotencyKey: string;
 }
 
+export interface BillingInterval {
+  unit: 'day' | 'week' | 'month' | 'year';
+  count: number;
+}
+
+export interface SubscriptionSession {
+  id: string;
+  checkoutUrl?: string;
+  status: string; // pending | active | payment_failed | canceled | suspended | ...
+  paymentPlanId?: string | null;
+  amount?: number | null;
+  currency?: string;
+  currentPeriodStart?: number;
+  currentPeriodEnd?: number;
+  customerId?: string;
+  metadata?: Record<string, string>;
+  expiresAt?: number;
+}
+
+export interface SubscriptionPayment {
+  id: string;
+  amount: number;
+  currency: string;
+  status: string; // succeeded | failed | ...
+  paymentDate?: number;
+  createdAt: number;
+}
+
+export interface SubscriptionProduct {
+  id: string;
+  name: string;
+  currency: string;
+  paymentPlans: Array<{ id: string; name: string; price: number; currency: string; billingInterval: BillingInterval }>;
+}
+
 export class KunfupayClient {
   constructor(
     private readonly apiKey: string,
@@ -50,6 +94,50 @@ export class KunfupayClient {
 
   async getSession(id: string): Promise<CheckoutSession> {
     return this.request<CheckoutSession>('GET', `/api/v1/external/checkout/sessions/${encodeURIComponent(id)}`);
+  }
+
+  // --- Subscription products (recurring) ---------------------------------------------
+
+  /** Creates the subscription product and its plans. `amount` in minor units (1999 = €19.99). Idempotent by key. */
+  async createSubscriptionProduct(input: {
+    name: string;
+    currency: 'EUR' | 'USD' | 'GBP';
+    plans: Array<{ name: string; amount: number; billingInterval: BillingInterval }>;
+    idempotencyKey: string;
+  }): Promise<SubscriptionProduct> {
+    return this.request<SubscriptionProduct>(
+      'POST',
+      '/api/v1/external/subscriptions/products',
+      { name: input.name, currency: input.currency, paymentPlans: input.plans },
+      { 'Idempotency-Key': input.idempotencyKey },
+    );
+  }
+
+  async createSubscriptionSession(input: {
+    productId: string;
+    paymentPlanId: string;
+    customerId: string;
+    externalReference: string;
+    metadata: Record<string, string>;
+    successUrl?: string;
+    idempotencyKey: string;
+  }): Promise<SubscriptionSession> {
+    const { idempotencyKey, ...body } = input;
+    return this.request<SubscriptionSession>('POST', '/api/v1/external/subscriptions/create', body, { 'Idempotency-Key': idempotencyKey });
+  }
+
+  async getSubscription(sessionId: string): Promise<SubscriptionSession> {
+    return this.request<SubscriptionSession>('GET', `/api/v1/external/subscriptions/${encodeURIComponent(sessionId)}`);
+  }
+
+  async getSubscriptionPayments(sessionId: string): Promise<SubscriptionPayment[]> {
+    const res = await this.request<{ payments: SubscriptionPayment[] }>('GET', `/api/v1/external/subscriptions/${encodeURIComponent(sessionId)}/payments`);
+    return res.payments ?? [];
+  }
+
+  /** Stops the renewals at once. Kunfupay does not wait for the period end and refunds nothing. */
+  async cancelSubscription(sessionId: string): Promise<void> {
+    await this.request<{ status: string }>('POST', `/api/v1/external/subscriptions/${encodeURIComponent(sessionId)}/cancel`);
   }
 
   private async request<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
@@ -82,9 +170,17 @@ export function verifyWebhookSignature(rawBody: Buffer, header: string | undefin
 
 export interface KunfupayWebhookEvent {
   eventId: string;
-  eventType: string; // payment.completed | payment.failed | ...
+  eventType: string; // payment.completed | payment.failed | subscription.* | dispute.subscription.* | refund.subscription.*
   payload: {
     checkoutSessionId?: string;
+    subscriptionSessionId?: string;
+    subscriptionId?: string;
+    paymentId?: string;
+    currentPeriodStart?: number;
+    currentPeriodEnd?: number;
+    customerId?: string;
+    refund?: { status?: string; refundType?: string };
+    dispute?: { id?: string; status?: string };
     externalReference?: string;
     amount?: number;
     currency?: string;

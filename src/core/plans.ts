@@ -8,13 +8,24 @@ export interface Plan {
   days: number;
   price: number;
   currency: 'EUR';
+  /**
+   * true = a subscription charged automatically every period by the payment provider
+   * (Kunfupay "Productos por suscripción"), until the member cancels the renewal.
+   * false = a one-time pass for `days`.
+   */
+  recurring: boolean;
 }
 
 export const PLANS: Plan[] = [
-  { id: 'premium-day', label: '1 day', days: 1, price: 9.99, currency: 'EUR' },
-  { id: 'premium-week', label: '7 days', days: 7, price: 19.99, currency: 'EUR' },
-  { id: 'premium-month', label: '30 days', days: 30, price: 29.99, currency: 'EUR' },
+  { id: 'premium-week', label: 'Weekly', days: 7, price: 19.99, currency: 'EUR', recurring: true },
+  { id: 'premium-month', label: 'Monthly', days: 30, price: 29.99, currency: 'EUR', recurring: true },
+  { id: 'premium-day', label: '1-day pass', days: 1, price: 9.99, currency: 'EUR', recurring: false },
 ];
+
+/** Days of grace after a renewal date while the provider retries a failed payment. */
+export const RENEWAL_GRACE_HOURS = 48;
+/** Reminder before the renewal / the end of a plan. */
+export const REMINDER_HOURS = 24;
 
 export const PREMIUM = {
   name: 'PREMIUM EXPERIENCE',

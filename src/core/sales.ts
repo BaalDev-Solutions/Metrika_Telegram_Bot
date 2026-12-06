@@ -7,7 +7,7 @@ import { PRICING, STAKE10_PRICING, choosePrice, type PriceDecision, type Pricing
 import type { Pick } from '../engine/types.js';
 import type { PaymentProvider } from '../payments/index.js';
 import { pickMeta, type PlansView, type Publisher, type ResolutionListener, type Sender } from './publisher.js';
-import { PLANS, PREMIUM, getPlan, type Plan } from './plans.js';
+import { PLANS, PREMIUM, RENEWAL_GRACE_HOURS, REMINDER_HOURS, getPlan, type Plan } from './plans.js';
 import { esc } from './text.js';
 import type { StreakCardData } from '../images/streakCard.js';
 import { PAID_PRODUCTS, PRODUCTS, comboCandidates, formatPrice, getProduct, productCandidates, usualPrice, type Product } from './products.js';
@@ -44,8 +44,8 @@ const FOLLOWUP_POLICY = 'followups';
 export class Sales implements ResolutionListener {
   constructor(
     private readonly repo: Repo,
-    private readonly publisher: Publisher,
-    private readonly sender: Sender,
+    readonly publisher: Publisher,
+    readonly sender: Sender,
     readonly payments: PaymentProvider,
     /** Fresh engine picks to build paid products from. */
     private readonly candidates: () => Promise<Pick[]>,
@@ -90,7 +90,9 @@ export class Sales implements ResolutionListener {
             : job.kind === 'daily10'
               ? await this.runDailyStake10(sub, now)
               : job.kind === 'premium:end'
-                ? await this.runPremiumEnd(sub, now)
+                ? await this.runPremiumEnd(sub, now, payload)
+                : job.kind === 'premium:remind'
+                ? await this.runPremiumReminder(sub, now)
                 : await this.runWarmUpStep(sub, job.kind, payload);
         if (finished) {
           this.repo.setJobStatus(job.id, 'done');
@@ -240,75 +242,125 @@ export class Sales implements ResolutionListener {
     return !!this.repo.activeSubscription(sub.id);
   }
 
-  /** Shows the plans (or the active subscription and how to extend it), one pay button per plan. */
-  async showPlans(sub: Subscriber, reason: PlansView['reason'] = 'menu', now = new Date()): Promise<void> {
+  /**
+   * /subscription. Premium active → its status only (plan, renewal or end date, days left) with
+   * "Cancel auto-renewal" or "Keep Premium"; no checkout is created just to look.
+   * Not active (or `buy`) → the plans: Weekly and Monthly renew automatically, the 1-day pass is one-time.
+   */
+  async showPlans(sub: Subscriber, reason: PlansView['reason'] = 'menu', now = new Date(), opts: { buy?: boolean } = {}): Promise<void> {
+    const access = this.repo.activeSubscription(sub.id, now);
+    const r = this.repo.renewingRecurring(sub.id);
+    const renewingPlan = r ? getPlan(r.plan_id) : undefined;
+    const renewing = r && renewingPlan && access ? { plan: renewingPlan, nextCharge: r.current_period_end ?? access.ends_at, pastDue: r.status === 'past_due' } : undefined;
     const plans: PlansView['plans'] = [];
-    for (const plan of PLANS) {
-      // One open offer per plan; a new one if this user already bought the current one (renewal).
-      let offer = this.repo.activeOffer(plan.id, 'subscription');
-      if (!offer || this.repo.hasPurchased(offer.id, sub.id)) {
-        offer = this.repo.createOffer({
-          product_id: plan.id,
-          price: plan.price,
-          currency: plan.currency,
-          cap: 1_000_000,
-          deadline: new Date(Date.now() + 24 * 3600_000).toISOString(),
-          reason: 'subscription',
-        });
+    if (!access || (opts.buy && !renewing)) {
+      for (const plan of PLANS) {
+        // One open offer per plan; a new one if this user already bought the current one (renewal).
+        let offer = this.repo.activeOffer(plan.id, 'subscription');
+        if (!offer || this.repo.hasPurchased(offer.id, sub.id)) {
+          offer = this.repo.createOffer({
+            product_id: plan.id,
+            price: plan.price,
+            currency: plan.currency,
+            cap: 1_000_000,
+            deadline: new Date(Date.now() + 24 * 3600_000).toISOString(),
+            reason: 'subscription',
+          });
+        }
+        this.repo.insertDecision(sub.id, offer.id, 'plan', plan.id);
+        const price = formatPrice(plan.price, plan.currency);
+        const checkout = plan.recurring
+          ? await this.payments.subscribeButton(offer, sub, plan, `${plan.label} – ${price}/${plan.days === 7 ? 'week' : 'month'}`)
+          : await this.payments.checkoutButton(offer, sub, `${plan.label} – ${price}`, plan.price);
+        plans.push({ plan, offerId: offer.id, checkout });
       }
-      this.repo.insertDecision(sub.id, offer.id, 'plan', plan.id);
-      const checkout = await this.payments.checkoutButton(offer, sub, `${plan.label} – ${formatPrice(plan.price, plan.currency)}`, plan.price);
-      plans.push({ plan, offerId: offer.id, checkout });
     }
-    const activeUntil = this.repo.activeSubscription(sub.id, now)?.ends_at;
-    await this.publisher.deliver(sub, null, 'offer', () => this.sender.sendPlans(sub, { reason, activeUntil, plans }), {
+    const activeUntil = access?.ends_at;
+    await this.publisher.deliver(sub, null, 'offer', () => this.sender.sendPlans(sub, { reason, activeUntil, renewing, plans }), {
       what: 'plans',
       reason,
       active: !!activeUntil,
+      renewing: !!renewing,
     });
   }
 
   /** Admin: give Premium for some days without a payment (courtesy, test, compensation). */
   async grantPremium(sub: Subscriber, days: number): Promise<void> {
-    await this.activateSubscription(sub, { id: 'premium-grant', label: `${days} days`, days, price: 0, currency: 'EUR' }, 'admin');
+    await this.activateSubscription(sub, { id: 'premium-grant', label: `${days} days`, days, price: 0, currency: 'EUR', recurring: false }, 'admin');
   }
 
-  /** Payment confirmed for a plan: start (or extend) Premium and deliver what it includes. */
-  async activateSubscription(sub: Subscriber, plan: Omit<Plan, 'id'> & { id: string }, provider = this.payments.name): Promise<void> {
-    const wasPremium = this.isPremium(sub);
-    const s = this.repo.addSubscription({
-      subscriberId: sub.id,
-      planId: plan.id,
-      days: plan.days,
-      amount: plan.price,
-      currency: plan.currency,
-      provider,
-    });
+  /**
+   * Payment confirmed for a plan: start (or extend) Premium and deliver what it includes.
+   * Recurring plans pass the period end the provider charged for (`endsAt`) and the agreement.
+   */
+  async activateSubscription(
+    sub: Subscriber,
+    plan: Omit<Plan, 'id'> & { id: string },
+    provider = this.payments.name,
+    opts: { endsAt?: Date; recurringId?: number; renewal?: boolean; now?: Date } = {},
+  ): Promise<void> {
+    const now = opts.now ?? new Date();
+    const wasPremium = !!this.repo.activeSubscription(sub.id, now);
+    const s =
+      opts.endsAt && opts.recurringId
+        ? this.repo.addSubscriptionPeriod({ subscriberId: sub.id, planId: plan.id, endsAt: opts.endsAt, amount: plan.price, currency: plan.currency, provider, recurringId: opts.recurringId }, now)
+        : this.repo.addSubscription({ subscriberId: sub.id, planId: plan.id, days: plan.days, amount: plan.price, currency: plan.currency, provider }, now);
     // Leave any pay-per-pick sale in progress: the subscriber now has it all.
     this.repo.cancelJobs(sub.id, 'warmup:');
     this.repo.setState(sub.id, 'buyer');
-    this.repo.logEvent(sub.id, 'subscription.started', { plan: plan.id, days: plan.days, amount: plan.price, endsAt: s.ends_at, renewal: wasPremium });
+    this.repo.logEvent(sub.id, 'subscription.started', {
+      plan: plan.id,
+      days: plan.days,
+      amount: plan.price,
+      endsAt: s.ends_at,
+      renewal: wasPremium,
+      recurring: !!opts.recurringId,
+    });
     const until = s.ends_at.slice(0, 16).replace('T', ' ');
-    await this.publisher.deliver(sub, null, 'text', () =>
-      this.sender.sendText(
-        sub,
-        [
-          wasPremium ? '💎 <b>PREMIUM EXTENDED</b>' : '💎 <b>WELCOME TO PREMIUM</b>',
+    const price = formatPrice(plan.price, plan.currency);
+    const lines = opts.renewal
+      ? ['🔁 <b>PREMIUM RENEWED</b>', '', `✅ <b>${price}</b> · ${esc(plan.label)}`, `📅 Next renewal: <b>${until} UTC</b>`, '', '<i>Manage it: /subscription</i>']
+      : [
+          wasPremium && !opts.recurringId ? '💎 <b>PREMIUM EXTENDED</b>' : '💎 <b>WELCOME TO PREMIUM</b>',
           '',
           `✅ Up to <b>${PREMIUM.dailyPickCap} picks</b> every day`,
           '✅ <b>1 STAKE 10</b> every day, included',
-          `📅 Active until <b>${until} UTC</b>`,
-        ].join('\n'),
-      ),
-    );
-    // The plan-end notice, the daily STAKE 10 (first one now) and today's open picks.
-    this.repo.cancelJobs(sub.id, 'premium:end');
-    this.repo.addJob('premium:end', sub.id, {}, new Date(s.ends_at));
+          ...(opts.recurringId
+            ? [`🔁 Renews automatically: <b>${until} UTC</b> · <b>${price}</b>`, '', '<i>Cancel the renewal anytime: /subscription</i>']
+            : [`📅 Active until <b>${until} UTC</b>`]),
+        ];
+    await this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, lines.join('\n')));
+    // The plan-end check, the reminder the day before, the daily STAKE 10 (first one now) and today's open picks.
+    this.scheduleEnd(sub, s.ends_at, now);
     if (!wasPremium) {
       this.repo.cancelJobs(sub.id, 'daily10');
       this.repo.addJob('daily10', sub.id, {}, new Date());
       await this.publisher.sendOwedPicks();
     }
+  }
+
+  /** (Re)schedules the end-of-access check and the reminder the day before. */
+  private scheduleEnd(sub: Subscriber, endsAt: string, now: Date, payload: Record<string, unknown> = {}): void {
+    this.repo.cancelJobs(sub.id, 'premium:end');
+    this.repo.cancelJobs(sub.id, 'premium:remind');
+    const end = new Date(endsAt);
+    this.repo.addJob('premium:end', sub.id, payload, end);
+    const remindAt = new Date(end.getTime() - REMINDER_HOURS * 3600_000);
+    if (remindAt.getTime() > now.getTime() + 3600_000) this.repo.addJob('premium:remind', sub.id, {}, remindAt);
+  }
+
+  /**
+   * Premium stops now (owner revoke, suspension, dispute, refund, unpaid renewal):
+   * access ends, the daily STAKE 10 stops, the member is told why.
+   */
+  async stopPremium(sub: Subscriber, why: string, now = new Date(), opts: { showPlans?: boolean } = {}): Promise<void> {
+    this.repo.endAccess(sub.id, now);
+    this.repo.cancelJobs(sub.id, 'daily10');
+    this.repo.cancelJobs(sub.id, 'premium:end');
+    this.repo.cancelJobs(sub.id, 'premium:remind');
+    this.repo.logEvent(sub.id, 'subscription.ended', { why });
+    await this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, why));
+    if (opts.showPlans) await this.showPlans(sub, 'ended', now);
   }
 
   /** One STAKE 10 a day while Premium is active. Returns false when no pick fits yet (checked again later). */
@@ -323,12 +375,51 @@ export class Sales implements ResolutionListener {
     return true;
   }
 
-  /** The plan ended (and was not extended): say so and show the plans again. */
-  private async runPremiumEnd(sub: Subscriber, now: Date): Promise<boolean> {
+  /**
+   * Access ended. Not renewing → say so and show the plans. Renewing but the payment has not
+   * arrived → a grace period (the provider retries); still unpaid after it → the renewal is
+   * cancelled at the provider and Premium stops.
+   */
+  private async runPremiumEnd(sub: Subscriber, now: Date, payload: Record<string, any> = {}): Promise<boolean> {
     if (this.repo.activeSubscription(sub.id, now)) return true; // extended meanwhile
+    const r = this.repo.renewingRecurring(sub.id);
+    if (r && !payload.grace) {
+      const plan = getPlan(r.plan_id);
+      const until = new Date(now.getTime() + RENEWAL_GRACE_HOURS * 3600_000);
+      this.repo.addSubscriptionPeriod({ subscriberId: sub.id, planId: 'premium-grace', endsAt: until, amount: 0, currency: plan?.currency ?? 'EUR', provider: r.provider, recurringId: r.id }, now);
+      this.repo.logEvent(sub.id, 'subscription.grace', { recurring: r.id, until: until.toISOString() });
+      this.scheduleEnd(sub, until.toISOString(), now, { grace: true });
+      return true;
+    }
+    if (r && payload.grace) {
+      try {
+        await this.payments.cancelRecurring(r);
+      } catch (e) {
+        console.error(`cancel unpaid subscription ${r.session_id} failed`, e instanceof Error ? e.message : e);
+      }
+      this.repo.updateRecurring(r.id, { status: 'canceled', renews: 0, cancel_reason: 'unpaid', canceled_at: now.toISOString() });
+      await this.stopPremium(sub, ['⛔ <b>PREMIUM STOPPED</b>', '', 'Your renewal payment did not go through.', 'Subscribe again anytime with /subscription.'].join('\n'), now);
+      return true;
+    }
     this.repo.cancelJobs(sub.id, 'daily10');
     this.repo.logEvent(sub.id, 'subscription.ended', {});
     await this.showPlans(sub, 'ended', now);
+    return true;
+  }
+
+  /** The day before: renews tomorrow (and how much), or ends tomorrow. */
+  private async runPremiumReminder(sub: Subscriber, now: Date): Promise<boolean> {
+    const access = this.repo.activeSubscription(sub.id, now);
+    if (!access) return true;
+    const r = this.repo.renewingRecurring(sub.id);
+    const plan = r ? getPlan(r.plan_id) : undefined;
+    const when = access.ends_at.slice(0, 16).replace('T', ' ');
+    const text =
+      r && plan
+        ? ['🔁 <b>Your Premium renews tomorrow</b>', `📅 ${when} UTC · <b>${formatPrice(plan.price, plan.currency)}</b> (${esc(plan.label)})`, '', '<i>Nothing to do. To stop it: /subscription</i>']
+        : ['⏳ <b>Your Premium ends tomorrow</b>', `📅 ${when} UTC`, '', 'Keep it: /subscription'];
+    this.repo.logEvent(sub.id, 'subscription.reminder', { renewing: !!r });
+    await this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, text.join('\n')));
     return true;
   }
 

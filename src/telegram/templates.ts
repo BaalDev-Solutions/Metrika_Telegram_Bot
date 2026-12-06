@@ -216,27 +216,51 @@ export function statsMessage(stats: Stats, last: Array<{ pick: Pick; status: Pub
 
 /** Premium plans message: what it includes, each plan with its price per day, one pay button per plan. */
 export function plansPost(view: PlansView): { text: string; keyboard: InlineKeyboard } {
-  const head = view.activeUntil
-    ? [`💎 <b>YOU ARE PREMIUM</b>`, `📅 Active until <b>${view.activeUntil.slice(0, 16).replace('T', ' ')} UTC</b>`, '', 'Extend it:']
-    : view.reason === 'ended'
-      ? ['⌛ <b>YOUR PREMIUM HAS ENDED</b>', '', 'Keep the full experience:']
-      : [`💎 <b>${PREMIUM.name}</b>`];
+  const kb = new InlineKeyboard();
+  const date = (iso: string) => iso.slice(0, 16).replace('T', ' ');
+  // Premium active: status only (no buy buttons, no checkout created).
+  if (view.activeUntil) {
+    const days = Math.max(0, (Date.parse(view.activeUntil) - Date.now()) / 86_400_000);
+    const left = days < 1 ? '<b>less than a day</b>' : `<b>${Math.floor(days)} day${Math.floor(days) === 1 ? '' : 's'}</b>`;
+    const r = view.renewing;
+    const lines = r
+      ? [
+          '💎 <b>YOU ARE PREMIUM</b>',
+          '',
+          `🔁 <b>${r.plan.label}</b> · renews automatically`,
+          `📅 Next renewal: <b>${date(r.nextCharge)} UTC</b> · <b>${formatPrice(r.plan.price, r.plan.currency)}</b>`,
+          `⏳ ${left} left in this period`,
+          ...(r.pastDue ? ['', '⚠️ <b>The last renewal payment failed.</b> Kunfupay will try again.'] : []),
+          '',
+          '<i>Cancel the renewal anytime: you keep Premium until the end of the period you paid.</i>',
+        ]
+      : ['💎 <b>YOU ARE PREMIUM</b>', '', `📅 Active until <b>${date(view.activeUntil)} UTC</b>`, `⏳ ${left} left`, '', 'It will not renew by itself.'];
+    if (r) kb.text('🔕 Cancel auto-renewal', 'subcancel:ask');
+    else kb.text('💎 Keep Premium', 'plans:buy');
+    return { text: lines.join('\n'), keyboard: kb };
+  }
+  const head =
+    view.reason === 'ended' ? ['⌛ <b>YOUR PREMIUM HAS ENDED</b>', '', 'Keep the full experience:'] : [`💎 <b>${PREMIUM.name}</b>`];
+  const per = (days: number) => (days === 7 ? 'week' : days === 30 ? 'month' : `${days} days`);
   const text = [
     ...head,
     '',
     `✅ <b>5–10 picks</b> every day`,
     '✅ <b>1 STAKE 10</b> every day, included',
     '',
-    ...view.plans.map(({ plan }) => `▪️ <b>${plan.label}</b> · <b>${formatPrice(plan.price, plan.currency)}</b>` + (plan.days > 1 ? `  <i>(${formatPrice(perDay(plan), plan.currency)}/day)</i>` : '')),
+    ...view.plans.map(({ plan }) =>
+      plan.recurring
+        ? `🔁 <b>${plan.label}</b> · <b>${formatPrice(plan.price, plan.currency)}</b>/${per(plan.days)}  <i>(${formatPrice(perDay(plan), plan.currency)}/day)</i>`
+        : `▪️ <b>${plan.label}</b> · <b>${formatPrice(plan.price, plan.currency)}</b>  <i>(one time)</i>`,
+    ),
     '',
+    '<i>Weekly and Monthly renew automatically. Cancel anytime with /subscription.</i>',
     '🔞 <i>Play responsibly</i>',
   ].join('\n');
-  const kb = new InlineKeyboard();
   for (const { checkout } of view.plans) {
     if (checkout.url) kb.url(checkout.text, checkout.url).row();
     else kb.text(checkout.text, checkout.data!).row();
   }
-  // Real payments: one "I've paid" check per plan would clutter; the webhook and polling confirm it.
   return { text, keyboard: kb };
 }
 

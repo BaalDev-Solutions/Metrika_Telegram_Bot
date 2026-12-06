@@ -49,6 +49,17 @@ Set `ADMIN_IDS` in `.env` (comma-separated Telegram user ids). Only those users 
 
 Money is always shown as real vs test (simulated payments).
 
+## Premium subscription
+
+- **Plans** (`src/core/plans.ts`): **Weekly €19.99** and **Monthly €29.99** renew automatically (Kunfupay "Productos por suscripción"); the **1-day pass €9.99** is a one-time payment.
+- **/subscription**: if Premium is active it only shows the status (plan, next renewal or end date, days left) with **🔕 Cancel auto-renewal** or **💎 Keep Premium**; no checkout is created just to look. Otherwise it shows the plans. `/stats` also shows a Premium line.
+- **Lifecycle** (`src/core/subscriptions.ts`): each paid period extends access to the period end Kunfupay charged for. Payment failed → the member is warned; suspended → Premium stops now; renewal cancelled by the member → Premium stays until the end of the paid period; dispute or refund → Premium stops now and owners are alerted. No refunds are ever offered.
+- **Grace**: if a renewal has not arrived at the period end, 48 h of grace; still unpaid → the renewal is cancelled at Kunfupay and Premium stops.
+- **Reminders**: the day before a renewal ("renews tomorrow, €29.99") or the end of a plan that does not renew.
+- **Owners**: `/revoke <user>` ends Premium and stops the renewal; `/grant <user> <days>` gives free days; `/admin` → Premium shows auto-renewing members, payments paid/failed, cancellations and disputes.
+- **Simulation** (`PAYMENTS=simulated`): tapping Weekly/Monthly subscribes at once; `/simsub` lets an owner play Kunfupay for their own subscription (renewal paid, payment failed, suspended, cancelled, dispute, refund).
+- **Going live with Kunfupay**: set `KUNFUPAY_API_KEY`, run `pnpm kunfupay:setup` once (creates the product with the two plans, hidden) and paste the printed `KUNFUPAY_SUB_*` ids into `.env`, then `PAYMENTS=kunfupay`. Webhooks need a public URL (`KUNFUPAY_WEBHOOK_SECRET`, route `/webhooks/kunfupay`); until then the bot polls Kunfupay every minute.
+
 ## Support
 
 - `/support`: the member picks a topic (opinion, problem, payment, other) and writes one message; a screenshot is fine. `/cancel` stops.

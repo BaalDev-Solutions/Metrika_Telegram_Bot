@@ -63,3 +63,48 @@ test('kunfupay: signed webhook confirms once, duplicates ignored', async () => {
   assert.equal(await kp.handleWebhook(event, raw.toString()), false);
   assert.equal(paid.length, 1);
 });
+
+test('kunfupay subscriptions: session per member and plan, webhooks and polling become events, cancel calls the API', async () => {
+  const repo = new Repo(openDb(':memory:'));
+  const sub = repo.upsertSubscriber('1', 'u');
+  const offer = repo.createOffer({ product_id: 'premium-month', price: 29.99, currency: 'EUR', cap: 1e6, deadline: new Date(Date.now() + 3600_000).toISOString(), reason: 'subscription' });
+  const kp = new KunfupayPayments(new KunfupayClient('kfp_test.key'), repo, {
+    productDescription: () => 'x',
+    subscription: { productId: 'prod_1', planIds: { 'premium-month': 'plan_m' } },
+  });
+  const events: string[] = [];
+  kp.setOnSubscriptionEvent(async (e) => void events.push(`${e.type}:${e.sessionId}:${e.paymentId ?? ''}:${e.source}`));
+  const periodEnd = Date.now() + 30 * 86_400_000;
+  const calls: Array<{ method: string; path: string; body?: any }> = [];
+  globalThis.fetch = (async (url: URL, init: RequestInit) => {
+    const path = new URL(String(url)).pathname;
+    calls.push({ method: init.method!, path, body: init.body ? JSON.parse(String(init.body)) : undefined });
+    if (path.endsWith('/subscriptions/create')) return new Response(JSON.stringify({ id: 'ss_1', checkoutUrl: 'https://store.kunfupay.com/subscribe/ss_1', status: 'pending' }), { status: 201 });
+    if (path.endsWith('/payments')) return new Response(JSON.stringify({ payments: [{ id: 'pay_1', amount: 29.99, currency: 'EUR', status: 'succeeded', createdAt: 1 }] }));
+    if (path.endsWith('/cancel')) return new Response(JSON.stringify({ status: 'canceled' }));
+    return new Response(JSON.stringify({ id: 'ss_1', status: 'active', currentPeriodEnd: periodEnd }));
+  }) as typeof fetch;
+
+  const plan = { id: 'premium-month' as const, label: 'Monthly', days: 30, price: 29.99, currency: 'EUR' as const, recurring: true };
+  const button = await kp.subscribeButton(offer, sub, plan, 'Monthly');
+  assert.equal(button.url, 'https://store.kunfupay.com/subscribe/ss_1');
+  assert.deepEqual(calls[0]!.body.paymentPlanId, 'plan_m');
+  assert.equal(calls[0]!.body.customerId, String(sub.id));
+  assert.equal((await kp.subscribeButton(offer, sub, plan, 'Monthly')).url, button.url, 'the open checkout is reused');
+  assert.equal(calls.length, 1);
+
+  // Polling: the checkout was paid → the payment appears as payment_succeeded.
+  assert.equal(await kp.pollRecurring(), 1);
+  assert.deepEqual(events, ['payment_succeeded:ss_1:pay_1:poll']);
+
+  // Webhooks map to the same events, once per eventId.
+  const ev = { eventId: 'swe_1', eventType: 'subscription.suspended', payload: { subscriptionSessionId: 'ss_1', status: 'suspended' }, timestamp: 1 };
+  assert.equal(await kp.handleWebhook(ev as any, '{}'), true);
+  assert.equal(await kp.handleWebhook(ev as any, '{}'), false);
+  const refundPending = { eventId: 'swe_2', eventType: 'refund.subscription.completed', payload: { subscriptionSessionId: 'ss_1', refund: { status: 'processing' } }, timestamp: 1 };
+  await kp.handleWebhook(refundPending as any, '{}');
+  assert.deepEqual(events.slice(1), ['suspended:ss_1::webhook'], 'only a completed refund counts');
+
+  await kp.cancelRecurring(repo.getRecurringBySession('ss_1')!);
+  assert.ok(calls.some((c) => c.method === 'POST' && c.path === '/api/v1/external/subscriptions/ss_1/cancel'));
+});

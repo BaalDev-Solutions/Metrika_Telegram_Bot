@@ -1,6 +1,8 @@
 import { config } from './config.js';
 import { openDb } from './db/index.js';
 import { ClaudeDrafter, supportAgentConfigured } from './core/supportAgent.js';
+import { SubscriptionManager } from './core/subscriptions.js';
+import { getPlan } from './core/plans.js';
 import { Repo } from './db/repo.js';
 import { MockEngine, createEngine } from './engine/index.js';
 import { Sales } from './core/sales.js';
@@ -43,7 +45,7 @@ const publisher = new Publisher(repo, engine, placeholder, {
   summaryWindow: config.summaryWindow,
 });
 
-const { bot, sender, setSales } = createTelegramBot({
+const { bot, sender, setSales, setSubscriptions } = createTelegramBot({
   token: config.telegramToken,
   stats: new AdminStats(db),
   runtime: { engine: engine.name, payments: config.payments, simulation: config.simulation, dbPath: config.dbPath, startedAt: Date.now() },
@@ -67,10 +69,15 @@ const webhookRoutes: Record<string, WebhookHandler> = {};
 let kunfupay: KunfupayPayments | undefined;
 if (config.payments === 'kunfupay') {
   kunfupay = new KunfupayPayments(new KunfupayClient(config.kunfupayApiKey, config.kunfupayApiUrl), repo, {
-    productDescription: (offer) => `Metrika ${getProduct(offer.product_id)?.name ?? offer.product_id}`,
+    productDescription: (offer) => `Metrika ${getProduct(offer.product_id)?.name ?? getPlan(offer.product_id)?.label ?? offer.product_id}`,
+    subscription: {
+      productId: config.kunfupaySubProductId,
+      planIds: { 'premium-week': config.kunfupaySubWeeklyPlanId, 'premium-month': config.kunfupaySubMonthlyPlanId },
+    },
   });
+  if (!config.kunfupaySubProductId) console.warn('KUNFUPAY_SUB_* not set: weekly/monthly Premium cannot be sold (run pnpm kunfupay:setup).');
 }
-const payments = kunfupay ?? new SimulatedPayments();
+const payments = kunfupay ?? new SimulatedPayments(repo);
 const sales = new Sales(repo, publisher, sender, payments, candidates, {
   triggerRun: config.saleTriggerRun,
   referralsPerGift: 5,
@@ -79,6 +86,13 @@ const sales = new Sales(repo, publisher, sender, payments, candidates, {
   warmupDelayMs: config.warmupDelaySec * 1000,
   timeUnitMs: config.fastTime ? 1000 : 60_000,
 }, { streak: streakCardPng }, async () => (engine.getCombos ? engine.getCombos() : []));
+// Recurring Premium: provider events (webhooks, polling, simulator) → access and messages.
+const alertOwners = async (html: string) => {
+  for (const id of config.adminIds) await bot.api.sendMessage(id, html, { parse_mode: 'HTML' }).catch(() => undefined);
+};
+const subscriptions = new SubscriptionManager(repo, sales, payments, alertOwners);
+payments.setOnSubscriptionEvent((ev) => subscriptions.handle(ev));
+setSubscriptions(subscriptions);
 // Nobody stays stuck after a restart; then run durable jobs and follow-ups every 2 seconds.
 const unstuck = sales.recoverStuck();
 if (unstuck) console.log(`recovered ${unstuck} stuck user(s)`);
@@ -107,6 +121,8 @@ if (kunfupay) {
   });
   // Polling fallback every 30 s (Kunfupay allows 60 requests/min per endpoint).
   setInterval(() => kp.pollPending().catch((e) => console.error('Kunfupay poll failed', e)), 30_000);
+  // Subscriptions: unpaid checkouts and agreements near their renewal, every minute (webhook fallback).
+  setInterval(() => kp.pollRecurring().catch((e) => console.error('Kunfupay subscription poll failed', e)), 60_000);
   if (config.kunfupayWebhookSecret) webhookRoutes['/webhooks/kunfupay'] = kunfupayWebhookHandler(config.kunfupayWebhookSecret, kp);
 }
 setSales(sales);
