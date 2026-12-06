@@ -30,6 +30,16 @@ Advised:
 - [ ] Copy the live data across with the bot stopped for a few minutes.
 - [ ] Remove the Render disk.
 
+## Phase 3 — sales agent (with Norman)
+
+Blueprint: https://claude.ai/artifact/5Nofx7ht8Ky9WSdxHeSEFU
+
+- [ ] A model writes a playbook per member (product, price step, timing, frequency); the current sales code executes it. One call per member per night, no tools, no loop.
+- [ ] Starts in shadow mode: playbooks are logged, the rules keep acting.
+- [ ] Goes live only against a control group (20% on today's rules), measured on revenue per member over 90 days.
+- [ ] Hard stops stay in code: no extra offers during a losing run, weekly offer cap, no selling on signs of a gambling problem.
+- [ ] Needs first: bot data in Supabase (Phase 2), privacy text with profiling and opt-out, an AI key with a daily budget.
+
 ## Waiting on Norman (Metrika)
 
 - [ ] Affiliate links for the operators (none of the 89 has one, so the operator button earns nothing).
