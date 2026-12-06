@@ -47,3 +47,52 @@ No other colours, gradients, shadows or fonts.
 1. Create `src/images/<name>Card.ts` using `frame()` and `chips()` from `brand.ts`.
 2. Take every number as a parameter from the data, never as a literal.
 3. Render a sample and check it against this page before using it in the bot.
+
+## Metrika brand (official, from the Metrika codebase)
+
+Copied on 2026-12-06 from `~/Projects/Metrika/betstatspro` (`public/images/`, `assets/brand/`,
+`app/globals.css`, `components/ui/metrika-logo.tsx`). Masters supplied by Norman: use the files
+as they are, never redraw, trace or re-type the logo.
+
+### Logo files (`assets/brand/`)
+
+| File | What | Use on |
+| --- | --- | --- |
+| `metrika-tips-logo.png` / `.svg` (1266 × 192) | Isotype + white METRIKA + green TIPS | **Dark backgrounds** (our images) |
+| `metrika-tips-logo-dark.png` / `.svg` (5450 × 832) | Isotype + near-black METRIKA + green TIPS | Light backgrounds |
+| `metrika-icon.png` (298 × 298, transparent corners), `metrika-icon.svg`, `metrika-icon-square.svg` | Isotype only (green tile, white "///." mark) | Avatars, small spots, favicons |
+| `metrika-wordmark.svg` | METRIKA wordmark only, `fill="currentColor"` | When the isotype is shown separately |
+| `saira-latin-variable.woff2` | Saira, the lockup font | Reference only |
+
+Lockup rules (Metrika `assets/brand/README.md`): METRIKA in Saira 700, TIPS in Saira 600 in
+`#27B086`, TIPS on the same baseline as METRIKA, isotype 104 px with a 28 px gap at that size.
+Only the METRIKA ink changes (white `#FFFFFF` on dark, `#0E1315` on light); the green never changes.
+
+### Colours (Metrika app, dark theme; hex converted from its oklch tokens)
+
+| Token | Value | Use |
+| --- | --- | --- |
+| Brand green (logo, TIPS) | `#27B086` | Logo only |
+| `--primary` / `--profit` | `oklch(0.74 0.2 158)` ≈ `#00CF78` | Buttons, wins, key numbers |
+| `--loss` / `--destructive` | `oklch(0.6 0.24 25)` ≈ `#EE0B2A` | Losses |
+| `--pending` | `oklch(0.85 0.15 90)` ≈ `#F4C947` | Open / pending |
+| `--void` | `oklch(0.55 0 0)` ≈ `#717171` | Void |
+| `--background` | `#000000` | Page background (pure black) |
+| `--card` | ≈ `#1B1B1B` | Surfaces |
+| `--popover` / `--secondary` | ≈ `#1F1F1F` | Raised surfaces |
+| `--muted` | ≈ `#292929` | Muted fills |
+| `--border` | ≈ `#333333` | Borders |
+| `--foreground` | ≈ `#F5F5F5` | Text |
+| `--muted-foreground` | ≈ `#8F8F8F` | Secondary text |
+| `--sidebar` | ≈ `#002208` | Deep green panels |
+| Light theme `--primary` | ≈ `#007029` | Green on light backgrounds |
+
+### Type and shape
+
+- UI font: **Inter** (`--font-sans`); numbers/code: **Geist Mono** (`--font-mono`). Logo: Saira (in the files above).
+- Corner radius: `--radius` 0.75rem (12 px); sm 8, md 10, lg 12, xl 16.
+- Official pick images (card.png, ticket.png, result.png from the feed) are 1200 × 630, black-green
+  background, green border for wins, red for losses, logo bottom-right.
+
+Our own templates (`src/images/brand.ts`) still use the older palette and a drawn "M" tile;
+moving them to these files and colours is a separate change.
