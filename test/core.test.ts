@@ -473,3 +473,35 @@ test('free picks are rationed: none while picks are open, three at most, none wi
   await d.publisher.publishLatest();
   assert.ok(d.got.length > 3, 'Premium gets them all');
 });
+
+test('random share: each member gets 2 picks of the batch, a different pair per member, never more', async () => {
+  const repo = new Repo(openDb(':memory:'));
+  const engine = new MockEngine();
+  const got = new Map<string, string[]>();
+  let id = 100;
+  const sender = {
+    sendPick: async (s: any, pick: Pick) => (got.set(s.external_id, [...(got.get(s.external_id) ?? []), pick.id]), ++id),
+    sendResult: async () => ++id, sendSummary: async () => ++id, sendShareable: async () => ++id,
+    sendOffer: async () => ++id, sendImage: async () => 0, sendPlans: async () => ++id, sendText: async () => ++id,
+  } as unknown as Sender;
+  const publisher = new Publisher(repo, engine, sender, {
+    minOdds: 1.4, picksPerBatch: 2, minLeadMinutes: 30, summaryMinRun: 99, summaryWindow: 18,
+    freeLimits: { maxOpen: 3, waitForResults: true }, randomPerMember: true,
+  });
+  for (let i = 1; i <= 40; i++) repo.setLanguage(repo.upsertSubscriber(String(i), `u${i}`).id, 'en');
+  const batch = engine.generateBatch(10);
+  const eligible = batch.picks.filter((p) => p.odds >= 1.4).length;
+  assert.ok(eligible >= 4, 'the batch has enough picks to choose from');
+  await publisher.publishLatest();
+  assert.equal(got.size, 40);
+  for (const picks of got.values()) assert.equal(picks.length, 2, 'two picks each');
+  const pairs = new Set([...got.values()].map((p) => [...p].sort().join('+')));
+  assert.ok(pairs.size >= 4, `members get different pairs (got ${pairs.size} distinct)`);
+  const used = new Set([...got.values()].flat());
+  assert.equal(used.size, eligible, 'every pick of the batch is used by somebody');
+  // Later rounds, and results coming in, never top a member up beyond 2 of the same batch.
+  await publisher.sendOwedPicks();
+  for (const pickId of got.get('1')!) await publisher.resolve({ pickId, status: 'won' });
+  await publisher.sendOwedPicks();
+  assert.equal(got.get('1')!.length, 2, 'still two from this batch');
+});

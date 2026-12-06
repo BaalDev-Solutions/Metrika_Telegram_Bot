@@ -25,7 +25,9 @@ export const config = {
   metrikaLang: process.env.METRIKA_LANG ?? 'en',
   dbPath: process.env.DB_PATH ?? 'data/publisher.db',
   minOdds: num('MIN_ODDS', 1.4),
-  picksPerBatch: num('PICKS_PER_BATCH', 3),
+  picksPerBatch: num('PICKS_PER_BATCH', 2),
+  /** Each member without Premium gets PICKS_PER_BATCH picks of the batch chosen at random (a different set per member). */
+  randomPicksPerMember: (process.env.RANDOM_PICKS_PER_MEMBER ?? 'true') === 'true',
   /** Friends who must join with a member's link for one free STAKE 10. */
   referralsPerGift: num('REFERRALS_PER_GIFT', 3),
   /** Public results channel (@name or -100… id) the bot is admin of; empty = off. */

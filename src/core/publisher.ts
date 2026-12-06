@@ -3,7 +3,7 @@ import type { CheckoutButton } from '../payments/index.js';
 import type { Product } from './products.js';
 import type { Plan } from './plans.js';
 import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
-import { selectPicks } from './selection.js';
+import { memberOrder, selectPicks } from './selection.js';
 import { computeStats, streakWindow, type Stats } from './stats.js';
 import { resultUnits } from './units.js';
 
@@ -116,6 +116,12 @@ export interface PublisherSettings {
    * Not set = no limits.
    */
   freeLimits?: { maxOpen: number; waitForResults: boolean };
+  /**
+   * Random share: every pick of a batch is treated as equally good, and each member without
+   * Premium gets `picksPerBatch` of them chosen at random, a different set per member.
+   * Not set = the same top picks (by confidence) for everybody.
+   */
+  randomPerMember?: boolean;
 }
 
 export interface PublishReport {
@@ -177,7 +183,7 @@ export class Publisher {
     const freeCount = opts.count ?? this.settings.picksPerBatch;
     const selected = ranked.slice(0, freeCount);
     ranked.forEach((pick, i) => {
-      if (!this.repo.getPublicationByPick(pick.id)) this.repo.insertPublication(pick, batch.id, 'free', i < freeCount ? 'all' : 'premium');
+      if (!this.repo.getPublicationByPick(pick.id)) this.repo.insertPublication(pick, batch.id, 'free', this.settings.randomPerMember || i < freeCount ? 'all' : 'premium');
     });
     this.repo.markBatchPublished(batch.id, this.engine.name, batch.generatedAt);
     const { deliveries, errors } = await this.sendOwedPicks();
@@ -202,7 +208,7 @@ export class Publisher {
     for (const pick of missed) {
       const batchId = pick.batchId ?? 'earlier';
       this.repo.ensureBatch(batchId, this.engine.name);
-      const free = this.repo.freePicksInBatch(batchId) < this.settings.picksPerBatch;
+      const free = this.settings.randomPerMember || this.repo.freePicksInBatch(batchId) < this.settings.picksPerBatch;
       this.repo.insertPublication(pick, batchId, 'free', free ? 'all' : 'premium');
     }
     return { published: missed, ...(await this.sendOwedPicks()) };
@@ -213,7 +219,7 @@ export class Publisher {
     let deliveries = 0;
     let errors = 0;
     if (this.repo.flag('publishing_paused')) return { deliveries, errors }; // admin switch; results are still sent
-    for (const { publication, subscriber } of this.repo.owedPicks(this.settings.premiumDailyCap ?? 10, new Date(), this.settings.freeLimits)) {
+    for (const { publication, subscriber } of this.repo.owedPicks(this.settings.premiumDailyCap ?? 10, new Date(), this.settings.freeLimits, this.settings.randomPerMember ? this.settings.picksPerBatch : undefined)) {
       const pick = JSON.parse(publication.snapshot) as Pick;
       const deadline = Date.parse(pick.expiresAt ?? pick.kickoffAt);
       if (deadline <= Date.now()) continue;
@@ -315,6 +321,8 @@ export class Publisher {
     await this.publishMissed().catch(() => undefined);
     const open = this.engine.getOpenPicks ? await this.engine.getOpenPicks() : ((await this.engine.getLatestBatch())?.picks ?? []);
     const ranked = selectPicks(open, { minOdds: this.settings.minOdds, count: open.length, minLeadMinutes: this.settings.minLeadMinutes });
+    // Random share: the newcomer's first pick is drawn in their own order, not the top one for everybody.
+    if (this.settings.randomPerMember) ranked.sort((a, b) => memberOrder(sub.id, a.id) - memberOrder(sub.id, b.id));
     // A pick that reached them just now through that broadcast is their first pick.
     const justGot = ranked.find((p) => {
       const pub = this.repo.getPublicationByPick(p.id);

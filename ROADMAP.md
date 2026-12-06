@@ -69,5 +69,6 @@ Blueprint: https://claude.ai/artifact/5Nofx7ht8Ky9WSdxHeSEFU
 - No refunds: the guarantee is another pick.
 - Premium is offered only in `/subscription`.
 - Every pick uses the image Metrika sends.
+- Random share: every pick of a batch is equally good, so each member without Premium gets 2 of them chosen at random, a different pair per member (`PICKS_PER_BATCH`, `RANDOM_PICKS_PER_MEMBER`). More spread means more members whose picks all win.
 - Code before AI: AI generation is expensive and unpredictable, so anything that repeats the same way (images, messages, stakes, prices, timing) is written as code. A model is called only where the input is open-ended, today the support answers, and always as a draft a person approves.
 - Free picks are rationed for members without Premium: none while a paid pick of theirs is pending, none while any pick is still open, three open at most (`FREE_PICKS_MAX_OPEN`, `FREE_PICKS_WAIT_FOR_RESULTS`).

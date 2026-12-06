@@ -1,5 +1,22 @@
 import type { Pick } from '../engine/types.js';
 
+/**
+ * A member's own order of the picks: a number in [0, 1) that depends only on the member and
+ * the pick. Sorting by it gives every member a different, stable shuffle of the same batch
+ * (stable matters: a retry or a restart must choose the same picks again, not new ones).
+ */
+export function memberOrder(subscriberId: number, pickId: string): number {
+  let h = 2166136261;
+  for (const ch of `${subscriberId}:${pickId}`) {
+    h ^= ch.codePointAt(0)!;
+    h = Math.imul(h, 16777619);
+  }
+  h ^= h >>> 15;
+  h = Math.imul(h, 2246822507);
+  h ^= h >>> 13;
+  return (h >>> 0) / 4294967296;
+}
+
 export interface SelectionRules {
   minOdds: number; // inclusive
   count: number;

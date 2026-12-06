@@ -1,4 +1,5 @@
 import type { DB } from './index.js';
+import { memberOrder } from '../core/selection.js';
 import type { Pick } from '../engine/types.js';
 
 export interface Subscriber {
@@ -606,10 +607,12 @@ export class Repo {
     premiumDailyCap = 10,
     now = new Date(),
     free?: { maxOpen: number; waitForResults: boolean },
+    /** Members without Premium get this many picks of each batch, chosen at random per member (see memberOrder). */
+    randomPerBatch?: number,
   ): Array<{ publication: Publication; subscriber: Subscriber }> {
     const rows = this.db
       .prepare(
-        `SELECT p.id AS pid, s.id AS sid,
+        `SELECT p.id AS pid, s.id AS sid, p.pick_id AS pick, p.batch_id AS batch, p.snapshot AS snapshot,
                 (p.audience = 'all' AND s.created_at <= p.published_at) AS basic
          FROM publications p JOIN subscribers s
            ON s.channel = p.destination AND s.status = 'active' AND s.language IS NOT NULL
@@ -622,14 +625,40 @@ export class Repo {
                 AND d.kind = 'pick' AND d.message_id IS NULL) < 3
          ORDER BY p.id, s.id`,
       )
-      .all(now.toISOString()) as Array<{ pid: number; sid: number; basic: number }>;
+      .all(now.toISOString()) as Array<{ pid: number; sid: number; pick: string; batch: string; snapshot: string; basic: number }>;
+    // Random share: every pick of a batch is equally good, so each member without Premium gets
+    // `randomPerBatch` of them, a different pair for each member. More spread = more members
+    // whose picks all win. Picks that can no longer be bet on are not chosen.
+    const premium = new Map<number, boolean>();
+    const isPremium = (sid: number) => premium.get(sid) ?? (premium.set(sid, !!this.activeSubscription(sid, now)), premium.get(sid)!);
+    const chosen = new Set<string>();
+    if (randomPerBatch !== undefined) {
+      const groups = new Map<string, typeof rows>();
+      for (const r of rows) {
+        if (!r.basic || isPremium(r.sid)) continue;
+        const p = JSON.parse(r.snapshot) as Pick;
+        if (Date.parse(p.expiresAt ?? p.kickoffAt) <= now.getTime()) continue;
+        const k = `${r.sid}|${r.batch}`;
+        groups.set(k, [...(groups.get(k) ?? []), r]);
+      }
+      for (const group of groups.values()) {
+        const { sid, batch } = group[0]!;
+        const left = randomPerBatch - this.freePicksReceivedInBatch(sid, batch);
+        group
+          .sort((a, b) => memberOrder(sid, a.pick) - memberOrder(sid, b.pick))
+          .slice(0, Math.max(0, left))
+          .forEach((r) => chosen.add(`${r.sid}|${r.pid}`));
+      }
+    }
     // Premium extras count against the subscriber's daily cap.
     const sentToday = new Map<number, number>();
     const out: Array<{ publication: Publication; subscriber: Subscriber }> = [];
     // Free members: too much free content hurts sales, so free picks are rationed (see `free`).
     const room = new Map<number, number>(); // free picks this subscriber may still get in this round
     for (const r of rows) {
-      if (!r.basic) {
+      if (randomPerBatch !== undefined && r.basic && !isPremium(r.sid) && !chosen.has(`${r.sid}|${r.pid}`)) continue;
+      // With the random share every pick is for everybody, so Premium's daily cap counts them all.
+      if (!r.basic || (randomPerBatch !== undefined && isPremium(r.sid))) {
         const n = sentToday.get(r.sid) ?? this.picksToday(r.sid);
         if (n >= premiumDailyCap) continue;
         sentToday.set(r.sid, n + 1);
@@ -649,6 +678,17 @@ export class Repo {
       out.push({ publication: this.getPublication(r.pid)!, subscriber: this.getSubscriberById(r.sid)! });
     }
     return out;
+  }
+
+  /** Free picks of one batch that already reached this subscriber. */
+  freePicksReceivedInBatch(subscriberId: number, batchId: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(DISTINCT p.id) AS n FROM deliveries d JOIN publications p ON p.id = d.publication_id
+         WHERE d.subscriber_id = ? AND p.batch_id = ? AND p.product = 'free' AND d.kind = 'pick' AND d.message_id IS NOT NULL`,
+      )
+      .get(subscriberId, batchId) as { n: number };
+    return row.n;
   }
 
   /** Picks this subscriber received that have no result yet: free ones, and paid or gifted products. */

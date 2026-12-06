@@ -114,7 +114,7 @@ export function welcomeMessage(record: EngineRecord | null, perBatch: number, l:
     tx(l, '2️⃣ You place the <b>bet</b>', '2️⃣ Haces la <b>apuesta</b>'),
     tx(l, '3️⃣ We tell you the <b>result</b>', '3️⃣ Te avisamos del <b>resultado</b>'),
     '',
-    tx(l, `🎁 <b>Free:</b> the top <b>${perBatch} picks</b> of every batch`, `🎁 <b>Gratis:</b> los <b>${perBatch} mejores picks</b> de cada tanda`),
+    tx(l, `🎁 <b>Free:</b> <b>${perBatch} picks</b> of every batch`, `🎁 <b>Gratis:</b> <b>${perBatch} picks</b> de cada tanda`),
     tx(l, '📈 Your own record: /stats', '📈 Tu propio historial: /stats'),
     ...(pickComing ? ['', tx(l, '👇 <b>Your first pick</b>', '👇 <b>Tu primer pick</b>')] : []),
   ].join('\n');

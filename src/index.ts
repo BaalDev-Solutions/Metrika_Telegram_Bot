@@ -47,6 +47,7 @@ const placeholder: Sender = {
 const publisher = new Publisher(repo, engine, placeholder, {
   minOdds: config.minOdds,
   picksPerBatch: config.picksPerBatch,
+  randomPerMember: config.randomPicksPerMember,
   minLeadMinutes: 30,
   summaryMinRun: config.summaryMinRun,
   summaryWindow: config.summaryWindow,
