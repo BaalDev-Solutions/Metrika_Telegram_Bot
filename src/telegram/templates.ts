@@ -48,8 +48,8 @@ export function botDescription(l: Lang): string {
 export function botShortDescription(l: Lang): string {
   return tx(
     l,
-    '🤖 Daily sports picks from the Metrika AI. Profitable and easy to follow.',
-    '🤖 Picks deportivos diarios de la IA de Metrika. Rentables y fáciles de seguir.',
+    '🤖 The AI that beats the bookies · 📈 Yield +20% · 🎁 Free picks every day · 💰 Start winning today',
+    '🤖 La IA que gana a las casas · 📈 Yield +20% · 🎁 Picks gratis cada día · 💰 Empieza a ganar hoy',
   );
 }
 
