@@ -64,10 +64,11 @@ const { bot, sender, channelSender, setSales, setSubscriptions, setRetention } =
   publisher,
   engine,
   metrikaUrl: config.metrikaUrl,
-  // Support agent: drafts answers to tickets for the owners to approve (needs ANTHROPIC_API_KEY).
-  supportDrafter: supportAgentConfigured() ? new ClaudeDrafter() : null,
+  // Support agent: drafts answers to tickets for the owners to approve. Off unless SUPPORT_AI_DRAFTS=true
+  // AND a key is set: a key alone never turns on a paid AI call.
+  supportDrafter: config.supportAiDrafts && supportAgentConfigured() ? new ClaudeDrafter() : null,
 });
-if (!supportAgentConfigured()) console.warn('ANTHROPIC_API_KEY is not set: support tickets work, but without drafted answers.');
+if (config.supportAiDrafts && !supportAgentConfigured()) console.warn('SUPPORT_AI_DRAFTS is on but ANTHROPIC_API_KEY is not set: tickets arrive without drafted answers.');
 publisher.setSender(sender);
 // Public results channel: on when CHANNEL_ID is set (the bot must be an admin of the channel).
 if (config.channelId) publisher.setChannel(channelSender);

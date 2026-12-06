@@ -43,6 +43,8 @@ export const config = {
   /** A loss waits up to this long for a win, a draw or a new pick to follow it (0 = no wait). */
   lossHoldHours: num('LOSS_HOLD_HOURS', 6),
   /** Adds Win | Loss buttons under each pick so results can be simulated by hand. */
+  /** AI drafts of support answers. Off by default: the only paid AI call in the bot. */
+  supportAiDrafts: process.env.SUPPORT_AI_DRAFTS === 'true',
   simulation: (process.env.SIMULATION ?? ((process.env.ENGINE ?? 'mock') === 'mock' ? 'true' : 'false')) === 'true',
   offerCap: num('OFFER_CAP', 100),
   offerMinutes: num('OFFER_MINUTES', 120),
