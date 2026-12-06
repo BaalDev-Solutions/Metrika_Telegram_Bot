@@ -3,6 +3,7 @@ import { autoRetry } from '@grammyjs/auto-retry';
 import { apiThrottler } from '@grammyjs/transformer-throttler';
 import { existsSync, readFileSync } from 'node:fs';
 import { stake10CardPng } from '../images/stake10Card.js';
+import { winStampPng } from '../images/winStamp.js';
 import { fileURLToPath } from 'node:url';
 import { MediaCache } from './media.js';
 
@@ -206,7 +207,15 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
         const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: keyboard, ...reply };
         const ticket =
           status === 'won' && !pick.legs?.length
-            ? await media.send(imgKey('ticket', pick.id, l), async () => (await engine.getTicketImage?.(pick.id, l)) ?? null, photoTo(sub.external_id, extra))
+            ? // Metrika's verified ticket with the WIN stamp; a STAKE 10 also gets its gold chip and border.
+              await media.send(
+                imgKey(product?.kind === 'single' ? 'ticketwin10' : 'ticketwin', pick.id, l),
+                async () => {
+                  const t = await engine.getTicketImage?.(pick.id, l);
+                  return t ? winStampPng(product?.kind === 'single' ? stake10CardPng(t) : t, l) : null;
+                },
+                photoTo(sub.external_id, extra),
+              )
             : null;
         if (!ticket) await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: keyboard, ...reply });
         return first.message_id;
@@ -297,7 +306,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       const reply = { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } };
       const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: channelKeyboard(null, l), ...reply };
       if (status === 'won') {
-        const ticket = await media.send(imgKey('ticket', pick.id, l), async () => (await engine.getTicketImage?.(pick.id, l)) ?? null, photoTo(config.channelId, extra));
+        const ticket = await media.send(imgKey('ticketwin', pick.id, l), async () => { const t = await engine.getTicketImage?.(pick.id, l); return t ? winStampPng(t, l) : null; }, photoTo(config.channelId, extra));
         if (ticket) return ticket;
       }
       const msg = await bot.api.sendMessage(config.channelId, text, { parse_mode: 'HTML', reply_markup: channelKeyboard(null, l), ...reply });
