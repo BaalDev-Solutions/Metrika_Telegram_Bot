@@ -1,4 +1,4 @@
-import { CANVAS, COLORS, FONT, TYPE, chips, frame } from './brand.js';
+import { CANVAS, COLORS, TYPE, fitSize, frame, hero, tiles } from './brand.js';
 import { renderPng } from './productCard.js';
 
 export interface StreakCardData {
@@ -27,28 +27,28 @@ function marker(cx: number, cy: number, r: number, status: StreakCardData['resul
 
 /** Streak image built on the design system (brand.ts). Every number comes from the record. */
 export function streakCardSvg(d: StreakCardData): string {
-  const cx = CANVAS.width / 2;
   const shown = d.results.slice(-10);
-  const r = 30;
-  const gap = 20;
-  const rowWidth = shown.length * 2 * r + (shown.length - 1) * gap;
-  const startX = cx - rowWidth / 2 + r;
-  const markers = shown.map((s, i) => marker(startX + i * (2 * r + gap), 300, r, s)).join('');
-  const headline = d.run === 1 ? '1 WIN IN A ROW' : `${d.run} WINS IN A ROW`;
-
+  const r = 26;
+  const gap = 14;
+  const startX = CANVAS.margin + r;
+  const markers = shown.map((s, i) => marker(startX + i * (2 * r + gap), 268, r, s)).join('');
+  const n = String(d.run);
+  const rest = d.run === 1 ? ' WIN IN A ROW' : ' WINS IN A ROW';
   return frame({
     accent: 'green',
     format: 'banner',
     tag: 'Winning streak',
     content: `
-  <text x="${cx}" y="222" text-anchor="middle" font-family="${FONT}" font-size="${TYPE.title}" font-weight="900" fill="url(#green)" letter-spacing="2">${headline}</text>
-  ${markers}
-  ${chips(
+  ${hero([{ text: n, shade: 'green' }, { text: rest }], 206, fitSize(n + rest, TYPE.title), 'white')}
+  <g filter="url(#softShade)">${markers}</g>
+  ${tiles(
     [
-      { text: `Record ${d.wins}/${d.total}`, width: 300 },
-      { text: `${d.rate}% hit rate`, width: 280, primary: true },
+      { label: 'Record', value: `${d.wins}/${d.total}` },
+      { label: 'Hit rate', value: `${d.rate}%`, primary: true },
     ],
-    370,
+    316,
+    'green',
+    92,
   )}`,
   });
 }

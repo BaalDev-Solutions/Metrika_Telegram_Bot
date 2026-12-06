@@ -1,39 +1,40 @@
 import { Resvg } from '@resvg/resvg-js';
 import { discountPct, formatPrice, type Product } from '../core/products.js';
-import { CANVAS, COLORS, FONT, FONT_FILES, TYPE, chips, esc, frame } from './brand.js';
+import { FONT, FONT_FILES, TYPE, fitSize, frame, hero, subtitle, tiles, type Shade, type Tile } from './brand.js';
+
+/** Headline parts: the last word takes the accent shade ("STAKE " white + "10" gold). */
+function accentLastWord(text: string, accent: Shade): Array<{ text: string; shade?: Shade }> {
+  const i = text.lastIndexOf(' ');
+  return i < 0 ? [{ text, shade: accent }] : [{ text: text.slice(0, i + 1) }, { text: text.slice(i + 1), shade: accent }];
+}
 
 /**
  * Product image for offers, built on the Metrika design system (brand.ts).
  * Numbers always come from the catalog, never from an image model.
  */
 export function productCardSvg(product: Product, priceOverride?: number, reference?: number): string {
-  const cx = CANVAS.width / 2;
-  const odds = `Odds ${product.minOdds.toFixed(2)}–${product.maxOdds.toFixed(2)}`;
-  const price = formatPrice(priceOverride ?? product.price, product.currency);
-  const pct = discountPct(reference, priceOverride ?? product.price);
-  const heroSize = heroFontSize(product.name);
-  const accent = product.type === 'paid' ? 'gold' : 'green';
+  const price = priceOverride ?? product.price;
+  const pct = discountPct(reference, price);
+  const paid = product.type === 'paid';
+  const accent = paid ? 'gold' : 'green';
+  const items: Tile[] = [
+    { label: 'Odds', value: `${product.minOdds.toFixed(2)}–${product.maxOdds.toFixed(2)}` },
+    ...(pct !== null && reference ? [{ label: `Usual · -${pct}%`, value: formatPrice(reference, product.currency), strike: true }] : []),
+    { label: 'Today', value: formatPrice(price, product.currency), primary: true },
+  ];
   return frame({
     accent,
-    tag: product.type === 'paid' ? 'Premium pick' : 'Free pick',
+    tag: paid ? 'Premium pick' : 'Free pick',
     content: `
-  <text x="${cx}" y="352" text-anchor="middle" font-family="${FONT}" font-size="${heroSize}" font-weight="900" fill="url(#${accent})" letter-spacing="4">${esc(product.name)}</text>
-  <text x="${cx}" y="420" text-anchor="middle" font-family="${FONT}" font-size="${TYPE.subtitle}" font-weight="500" fill="${COLORS.inkMuted}">${esc(product.tagline)}</text>
-  ${chips(
-    [
-      { text: odds, width: 330 },
-      ...(pct !== null ? [{ text: `-${pct}%`, width: 150 }] : []),
-      { text: price, width: 230, primary: true },
-    ],
-    480,
-  )}`,
+  ${hero(accentLastWord(product.name, accent), 330, heroFontSize(product.name), 'white')}
+  ${subtitle(product.tagline, 392)}
+  ${tiles(items, 440, accent)}`,
   });
 }
 
-/** Largest hero size (≤ TYPE.hero) that keeps the name inside the 1040 px content width. */
+/** Largest hero size (≤ TYPE.hero) that keeps the name inside the content width. */
 export function heroFontSize(name: string): number {
-  const perChar = 0.74; // bold caps + letter-spacing, in em
-  return Math.min(TYPE.hero, Math.floor(1040 / (name.length * perChar)));
+  return fitSize(name, TYPE.hero);
 }
 
 const cache = new Map<string, Buffer>();
@@ -54,29 +55,35 @@ export function productCardPng(product: Product, price = product.price, referenc
 
 /** Card for a delivered combo: product name, combined odds and number of selections. */
 export function comboCardPng(product: Product, combo: { odds: number; legs?: unknown[] }): Buffer {
-  const cx = CANVAS.width / 2;
   const svg = frame({
     accent: 'gold',
     tag: 'Premium combo',
     content: `
-  <text x="${cx}" y="330" text-anchor="middle" font-family="${FONT}" font-size="${heroFontSize(product.name)}" font-weight="900" fill="url(#gold)" letter-spacing="4">${esc(product.name)}</text>
-  <text x="${cx}" y="400" text-anchor="middle" font-family="${FONT}" font-size="${TYPE.subtitle}" font-weight="500" fill="${COLORS.inkMuted}">${combo.legs?.length ?? 0} selections · combo + stake 10 singles</text>
-  ${chips([{ text: `@${combo.odds.toFixed(2)}`, width: 260, primary: true }], 470)}`,
+  ${hero(accentLastWord(product.name, 'gold'), 330, heroFontSize(product.name), 'white')}
+  ${subtitle('Combo + stake 10 singles', 392)}
+  ${tiles(
+    [
+      { label: 'Selections', value: String(combo.legs?.length ?? 0) },
+      { label: 'Combined odds', value: `@${combo.odds.toFixed(2)}`, primary: true },
+    ],
+    440,
+    'gold',
+  )}`,
   });
   return renderPng(svg);
 }
 
 /** Premium plans card: what it includes and the three prices. */
 export function premiumCardPng(name: string, tagline: string, plans: Array<{ label: string; price: string; best?: boolean }>): Buffer {
-  const cx = CANVAS.width / 2;
+  const rest = name.replace(/^PREMIUM\s*/i, '');
   const svg = frame({
     accent: 'gold',
     tag: 'Subscription',
     content: `
-  <text x="${cx}" y="300" text-anchor="middle" font-family="${FONT}" font-size="${heroFontSize('PREMIUM')}" font-weight="900" fill="url(#gold)" letter-spacing="4">PREMIUM</text>
-  <text x="${cx}" y="364" text-anchor="middle" font-family="${FONT}" font-size="${TYPE.subtitle}" font-weight="700" fill="${COLORS.ink}">${esc(name.replace(/^PREMIUM\s*/i, ''))}</text>
-  <text x="${cx}" y="416" text-anchor="middle" font-family="${FONT}" font-size="${TYPE.subtitle}" font-weight="500" fill="${COLORS.inkMuted}">${esc(tagline)}</text>
-  ${chips(plans.map((p) => ({ text: `${p.label} ${p.price}`, width: 300, primary: p.best })), 480)}`,
+  ${hero([{ text: 'PREMIUM', shade: 'gold' }], 300, fitSize('PREMIUM', TYPE.hero), 'gold')}
+  ${subtitle(rest.toUpperCase(), 352, '#FFFFFF', 600)}
+  ${subtitle(tagline, 396)}
+  ${tiles(plans.map((p) => ({ label: p.label, value: p.price, primary: p.best })), 440, 'gold')}`,
   });
   return renderPng(svg);
 }

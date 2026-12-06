@@ -5,28 +5,35 @@ inside these rules: it chooses, it does not invent. This keeps all images consis
 
 ## Fixed (never changes)
 
+Style: bold and high-contrast, like sports-betting channel posts. Heavy letters, shaded
+fills, hard shadows, one accent per image on a near-black panel.
+
 | Element | Rule |
 | --- | --- |
 | Canvas | `card` 1200 × 675 (16:9) for products and picks · `banner` 1200 × 504 (~2.4:1) for streaks and announcements |
-| Background | Black with a soft green glow in the centre (`bgCenter` → `bgEdge` #000000), like Metrika's pick cards |
-| Frame | 4 px border, 36 px corners, 24 px from the edge |
-| Logo | Top-left: the official lockup `assets/brand/metrika-tips-logo.png`, 48 px high |
-| Tag | Top-right, uppercase, letter-spaced (e.g. PREMIUM PICK) |
-| Font | Inter (`assets/fonts`: Regular, Medium, SemiBold; heavier weights render as SemiBold) |
-| Type scale | hero 190 · title 96 · subtitle 34 · chip 34 · label 24 |
-| Chips | 76 px pills, centred row; one filled green chip at most (the price or the key number) |
+| Panel | Near-black (`#050706`) with 28 px corners, a hairline border and an accent light along the top edge |
+| Glows | Brand green glow top-left, accent glow bottom-right (blurred) |
+| Watermark | The isotype's "///." mark, large and faint on the right, in the accent colour |
+| Logo | Top-left: official lockup `assets/brand/metrika-tips-logo.png`, 44 px high |
+| Tag | Top-right: solid accent pill, black heavy uppercase text |
+| Headline | Left-aligned, heavy display face, shaded fill (light → dark), hard black shadow (6, 7). One word or number in the accent shade (`STAKE` white + `10` gold) |
+| Subtitle | Inter, 30 px, grey `#A3A3A3` |
+| Tiles | Row of stat tiles (small grey label on top, heavy value below). One filled accent tile at most: the price or the key number. A struck usual price only when it was really charged |
+| Footer | `METRIKA.TIPS` left · `18+ · PLAY RESPONSIBLY` right |
+| Fonts | Display: Arial Black (macOS, not bundled; swap for an open heavy font before deploying). Text: Inter (`assets/fonts`) |
+| Type scale | hero 132 · title 76 · tile value 38 · subtitle 30 · label 17 |
 
 ## Colours and meaning
 
 | Token | Use |
 | --- | --- |
-| `gold` | Paid / premium products (border, hero text, tag): Metrika amber `#F4C947` → `#FBBF24` |
-| `green` | Free picks, call to action, wins: `#00CF78` → brand green `#27B086` |
-| `loss` (red `#EE0B2A`) | ✖️ results only |
-| `draw` (grey `#717171`, Metrika's void) | Draw / void results only |
-| `ink` / `inkMuted` | Text `#F5F5F5` / secondary text `#A3A3A3` |
+| `gold` (shade `#FFF1A8` → `#FBBF24` → `#D97706`) | Paid / premium products, invites |
+| `green` (shade `#5BFFB4` → `#00CF78` → `#008F55`) | Free picks, streaks, wins |
+| `white` (shade `#FFFFFF` → `#C9CFCC`) | Headline words that are not the accent |
+| `loss` red `#EE0B2A` | ✖️ results and struck prices only |
+| `draw` grey `#717171` | Draw / void results only |
 
-No other colours, gradients, shadows or fonts.
+No other colours or fonts.
 
 ## What the design agent may choose
 
@@ -94,4 +101,4 @@ Only the METRIKA ink changes (white `#FFFFFF` on dark, `#0E1315` on light); the 
 - Official pick images (card.png, ticket.png, result.png from the feed) are 1200 × 630, black-green
   background, green border for wins, red for losses, logo bottom-right.
 
-Our templates (`src/images/brand.ts`) use these files and colours since 2026-12-06.
+Our templates (`src/images/brand.ts`) use these files and colours since 2026-12-06 (bold style).
