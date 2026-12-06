@@ -49,6 +49,22 @@ Set `ADMIN_IDS` in `.env` (comma-separated Telegram user ids). Only those users 
 
 Money is always shown as real vs test (simulated payments).
 
+## Growth and retention
+
+- **Welcome**: right after choosing a language a newcomer gets Metrika's real record, what the free service gives and the best open pick (no wait for the next batch). Members back after `/stop` get a "welcome back" and a pick too.
+- **Languages** (`src/core/i18n.ts`): English and Spanish. Members who choose Español get messages, buttons, the command menu, our images and Metrika's Spanish analysis and card. Texts are written side by side as `tx(lang, english, spanish)`. Other languages on the keyboard are served in English for now.
+- **Public results channel**: set `CHANNEL_ID` (and add the bot as an admin of the channel) and every free pick is posted there with a "Get the picks free" button to the bot (`?start=channel`, counted as the source), then its result as a reply. Premium extras and paid picks never go to the channel. `CHANNEL_LANG` is `en` or `es`.
+- **Invites**: `REFERRALS_PER_GIFT` friends (3) who join with a member's link = 1 free STAKE 10.
+- **Weekly recap** (`src/core/retention.ts`): Mondays from 09:00 UTC, members with a good week (3+ settled picks, more wins than losses) get their week as an image with share buttons. `/recap` shows it on demand. A bad week is never pushed.
+- **Win-back**: after 7 days without any action, one message with what the picks we kept sending did meanwhile; once per member, and only when that record is a winning one.
+- **Engagement** (`src/core/engagement.ts`): a 0–100 score per member from what they do (votes, "🙌 I won too!", commands, shares, purchases), halving every 7 days, with levels 🔥 hot / 🙂 warm / 🧊 cold / 💤 dormant / 🌱 new. Shown in `/user` and `/admin` → Engagement. It does not change what the bot sends yet.
+
+## Owners
+
+- `/admin` dashboard; **daily report** at 08:00 UTC and an **alert** when a paid pick waits more than 10 minutes to be delivered (`src/core/ops.ts`).
+- `/sendpick <user>`, `/grant`, `/revoke`, `/revokeall`, `/block` (survives `/start`), `/unblock`, `/broadcast`, `/tickets`.
+- The owners' own accounts (`ADMIN_IDS`) are ignored by the sales tests when they learn.
+
 ## Premium subscription
 
 - **Plans** (`src/core/plans.ts`): **Weekly €19.99** and **Monthly €29.99** renew automatically (Kunfupay "Productos por suscripción"); the **1-day pass €9.99** is a one-time payment.

@@ -49,6 +49,9 @@ No other colours or fonts.
 
 Template: `src/images/superoddsCard.ts` (offers and delivered combos).
 
+4. **Languages.** Every template takes `lang` (`en` or `es`): tag, tile labels, taglines and the footer are translated; product names and numbers never change.
+5. **Weekly recap** (`src/images/recapCard.ts`, banner): the number of wins is the headline, then record, hit rate, best odds and, from 3 in a row, the best run. Only made for a good week.
+
 ## What the design agent may choose
 
 1. **Template**: `product` (offer), and next: `streak`, `winner`, `summary`, `get-ready`.
