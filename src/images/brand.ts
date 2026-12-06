@@ -2,7 +2,18 @@
  * Metrika design system for generated images. Every template builds on these tokens
  * and on `frame()`, so all images share the same canvas, border, logo and type.
  * The design agent may only choose among the options exposed here (see DESIGN.md).
+ * Logo, colours and font are Metrika's own (assets/brand, Metrika app tokens).
  */
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const asset = (path: string) => fileURLToPath(new URL(`../../assets/${path}`, import.meta.url));
+
+/** Official METRIKA TIPS lockup for dark backgrounds (white METRIKA, green TIPS), 1266 × 192. */
+const LOGO = { href: `data:image/png;base64,${readFileSync(asset('brand/metrika-tips-logo.png')).toString('base64')}`, ratio: 1266 / 192 };
+
+/** Inter, Metrika's UI font, at the weights the renderer can use (it ignores variable fonts). */
+export const FONT_FILES = ['Inter-Regular.ttf', 'Inter-Medium.ttf', 'Inter-SemiBold.ttf'].map((f) => asset(`fonts/${f}`));
 
 export const CANVAS = { width: 1200, height: 675, margin: 72 } as const;
 
@@ -13,24 +24,25 @@ export const FORMATS = {
 } as const;
 export type Format = keyof typeof FORMATS;
 
+/** Metrika app tokens (dark theme), as hex. See DESIGN.md. */
 export const COLORS = {
-  bgCenter: '#16351f',
-  bgMid: '#0d1410',
-  bgEdge: '#070908',
-  gold: '#d4a43a',
-  goldLight: '#f6d27a',
-  green: '#34d399',
-  greenDark: '#10b981',
-  ink: '#ffffff',
-  inkMuted: '#d1d5db',
-  inkOnGreen: '#06110b',
-  chip: '#111a14',
-  win: '#34d399',
-  loss: '#f87171',
-  draw: '#60a5fa',
+  bgCenter: '#0A2A1B', // green glow, like Metrika's pick cards
+  bgMid: '#04120B',
+  bgEdge: '#000000', // --background
+  gold: '#FBBF24', // Metrika amber (advisor accent)
+  goldLight: '#F4C947', // --pending
+  green: '#00CF78', // --primary / --profit
+  greenDark: '#27B086', // brand green (logo, TIPS)
+  ink: '#F5F5F5', // --foreground
+  inkMuted: '#A3A3A3', // between --muted-foreground and --foreground, readable on phones
+  inkOnGreen: '#05070B', // --primary-foreground
+  chip: '#1B1B1B', // --card
+  win: '#00CF78', // --profit
+  loss: '#EE0B2A', // --loss
+  draw: '#717171', // --void
 } as const;
 
-export const FONT = 'Helvetica Neue, Helvetica, Arial, sans-serif';
+export const FONT = 'Inter';
 
 /** Type scale (px). Templates pick from this list only. */
 export const TYPE = {
@@ -75,11 +87,7 @@ export function frame(opts: { accent: Accent; tag: string; content: string; form
   ${defs()}
   <rect width="${W}" height="${H}" fill="url(#glow)"/>
   <rect x="24" y="24" width="${W - 48}" height="${H - 48}" rx="36" fill="none" stroke="url(#${opts.accent})" stroke-width="4"/>
-  <g transform="translate(${M} 104)">
-    <rect x="0" y="-40" width="52" height="52" rx="12" fill="url(#green)"/>
-    <text x="26" y="-4" text-anchor="middle" font-family="${FONT}" font-size="30" font-weight="800" fill="${COLORS.inkOnGreen}">M</text>
-    <text x="70" y="0" font-family="${FONT}" font-size="${TYPE.brand}" font-weight="800" fill="${COLORS.ink}" letter-spacing="2">METRIKA<tspan fill="${COLORS.green}" font-size="24" font-weight="700">TIPS</tspan></text>
-  </g>
+  <image href="${LOGO.href}" x="${M}" y="64" height="48" width="${Math.round(48 * LOGO.ratio)}"/>
   <text x="${W - M}" y="100" text-anchor="end" font-family="${FONT}" font-size="${TYPE.label}" font-weight="700" fill="${tagColor}" letter-spacing="6">${esc(opts.tag.toUpperCase())}</text>
   ${opts.content}
 </svg>`;

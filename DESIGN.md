@@ -8,11 +8,11 @@ inside these rules: it chooses, it does not invent. This keeps all images consis
 | Element | Rule |
 | --- | --- |
 | Canvas | `card` 1200 × 675 (16:9) for products and picks · `banner` 1200 × 504 (~2.4:1) for streaks and announcements |
-| Background | Dark radial green glow (`bgCenter` → `bgEdge`) |
+| Background | Black with a soft green glow in the centre (`bgCenter` → `bgEdge` #000000), like Metrika's pick cards |
 | Frame | 4 px border, 36 px corners, 24 px from the edge |
-| Logo | Top-left: green "M" tile + METRIKA**TIPS** |
+| Logo | Top-left: the official lockup `assets/brand/metrika-tips-logo.png`, 48 px high |
 | Tag | Top-right, uppercase, letter-spaced (e.g. PREMIUM PICK) |
-| Font | Helvetica Neue / Arial, weights 500, 700, 800, 900 |
+| Font | Inter (`assets/fonts`: Regular, Medium, SemiBold; heavier weights render as SemiBold) |
 | Type scale | hero 190 · title 96 · subtitle 34 · chip 34 · label 24 |
 | Chips | 76 px pills, centred row; one filled green chip at most (the price or the key number) |
 
@@ -20,11 +20,11 @@ inside these rules: it chooses, it does not invent. This keeps all images consis
 
 | Token | Use |
 | --- | --- |
-| `gold` | Paid / premium products (border, hero text, tag) |
-| `green` | Free picks, brand, call to action, wins |
-| `loss` (red) | ✖️ results only |
-| `draw` (blue) | 🔵 results only |
-| `ink` / `inkMuted` | Text / secondary text |
+| `gold` | Paid / premium products (border, hero text, tag): Metrika amber `#F4C947` → `#FBBF24` |
+| `green` | Free picks, call to action, wins: `#00CF78` → brand green `#27B086` |
+| `loss` (red `#EE0B2A`) | ✖️ results only |
+| `draw` (grey `#717171`, Metrika's void) | Draw / void results only |
+| `ink` / `inkMuted` | Text `#F5F5F5` / secondary text `#A3A3A3` |
 
 No other colours, gradients, shadows or fonts.
 
@@ -94,5 +94,4 @@ Only the METRIKA ink changes (white `#FFFFFF` on dark, `#0E1315` on light); the 
 - Official pick images (card.png, ticket.png, result.png from the feed) are 1200 × 630, black-green
   background, green border for wins, red for losses, logo bottom-right.
 
-Our own templates (`src/images/brand.ts`) still use the older palette and a drawn "M" tile;
-moving them to these files and colours is a separate change.
+Our templates (`src/images/brand.ts`) use these files and colours since 2026-12-06.

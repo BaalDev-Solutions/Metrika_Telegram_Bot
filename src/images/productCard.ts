@@ -1,6 +1,6 @@
 import { Resvg } from '@resvg/resvg-js';
 import { discountPct, formatPrice, type Product } from '../core/products.js';
-import { CANVAS, COLORS, FONT, TYPE, chips, esc, frame } from './brand.js';
+import { CANVAS, COLORS, FONT, FONT_FILES, TYPE, chips, esc, frame } from './brand.js';
 
 /**
  * Product image for offers, built on the Metrika design system (brand.ts).
@@ -39,7 +39,7 @@ export function heroFontSize(name: string): number {
 const cache = new Map<string, Buffer>();
 
 export function renderPng(svg: string): Buffer {
-  return new Resvg(svg, { font: { loadSystemFonts: true } }).render().asPng();
+  return new Resvg(svg, { font: { loadSystemFonts: false, fontFiles: FONT_FILES, defaultFontFamily: FONT } }).render().asPng();
 }
 
 export function productCardPng(product: Product, price = product.price, reference?: number): Buffer {
