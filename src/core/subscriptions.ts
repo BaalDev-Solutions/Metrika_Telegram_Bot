@@ -59,6 +59,18 @@ export class SubscriptionManager {
     if (!plan) return;
     if (r.cancel_reason === 'dispute' || r.cancel_reason === 'refund') return; // a reversed agreement never grants access again
     const payment = this.recordPayment(r, ev, plan.price, plan.currency);
+    // A checkout link an owner had already cancelled was paid anyway (Kunfupay cannot cancel an
+    // unpaid link): the member gets the period they paid for, the renewal is stopped at once,
+    // and owners are told.
+    if (r.status === 'canceled' && r.cancel_reason === 'owner' && !r.current_period_end && payment !== 'duplicate') {
+      try {
+        await this.payments.cancelRecurring(r);
+      } catch (e) {
+        console.error(`cancel late-paid subscription ${r.session_id} failed`, e instanceof Error ? e.message : e);
+      }
+      const who = sub.username ? `@${sub.username}` : (sub.first_name ?? sub.external_id);
+      await this.alertOwners(`⚠️ <b>A cancelled Premium link was paid</b>\n${esc(who)} (user ${sub.id}) · ${esc(plan.label)}\nThey get the period they paid for; the renewal was stopped.`);
+    }
     const first = r.status === 'pending';
     const knownEnd = r.current_period_end ? Date.parse(r.current_period_end) : 0;
     // The provider's period end when it gives one; otherwise one plan period after the last.

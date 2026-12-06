@@ -177,3 +177,15 @@ test('subscriptions: owner revoke ends Premium and stops the renewal; reminder t
   assert.equal(repo.renewingRecurring(me().id), undefined);
   assert.equal(repo.latestRecurring(me().id)!.cancel_reason, 'owner');
 });
+
+test('subscriptions: a checkout an owner cancelled but that gets paid → paid period only, renewal stopped, owners alerted', async () => {
+  const { repo, sales, subs, me, views, alerts, payments } = setup();
+  await sales.showPlans(me());
+  const id = Number(views.at(-1).plans.find((p: any) => p.plan.id === 'premium-week').checkout.data.split(':')[1]);
+  repo.updateRecurring(id, { status: 'canceled', renews: 0, cancel_reason: 'owner', canceled_at: new Date().toISOString() });
+  const r = repo.getRecurring(id)!;
+  await payments.emit({ type: 'payment_succeeded', sessionId: r.session_id, paymentId: 'late-pay', amount: 19.99, periodEnd: Date.now() + 7 * DAY, source: 'webhook' });
+  assert.ok(repo.activeSubscription(me().id), 'they get the week they paid for');
+  assert.equal(repo.renewingRecurring(me().id), undefined, 'but it never renews');
+  assert.ok(alerts[0]!.includes('cancelled Premium link was paid'));
+});

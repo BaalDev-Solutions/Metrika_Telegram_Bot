@@ -169,7 +169,7 @@ export class KunfupayPayments implements PaymentProvider {
       try {
         const s = await this.client.getSubscription(r.session_id);
         const status = s.status;
-        if (status === 'active' || status === 'payment_failed') {
+        if ((status === 'active' || status === 'payment_failed') && (r.status !== 'canceled' || r.current_period_end === null)) {
           // Every succeeded payment we have not recorded yet is a payment_succeeded event.
           const known = new Set(this.repo.recurringPayments(r).map((p) => p.payment_ref));
           for (const p of await this.client.getSubscriptionPayments(r.session_id)) {

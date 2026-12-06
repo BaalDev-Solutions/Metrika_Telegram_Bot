@@ -676,6 +676,7 @@ export class Repo {
     return this.db
       .prepare(
         `SELECT * FROM recurring WHERE (status = 'pending' AND created_at > datetime('now', '-1 day'))
+           OR (status = 'canceled' AND cancel_reason = 'owner' AND current_period_end IS NULL AND created_at > datetime('now', '-1 day'))
            OR (status IN ('active', 'past_due') AND (current_period_end IS NULL OR current_period_end < ?))`,
       )
       .all(new Date(now.getTime() + withinMs).toISOString()) as unknown as Recurring[];
