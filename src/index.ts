@@ -4,7 +4,7 @@ import { ClaudeDrafter, supportAgentConfigured } from './core/supportAgent.js';
 import { SubscriptionManager } from './core/subscriptions.js';
 import { Retention } from './core/retention.js';
 import { Ops } from './core/ops.js';
-import { commandMenu } from './telegram/templates.js';
+import { botDescription, botShortDescription, commandMenu } from './telegram/templates.js';
 import { recapCardPng } from './images/recapCard.js';
 import { getPlan } from './core/plans.js';
 import { Repo } from './db/repo.js';
@@ -188,6 +188,11 @@ setSales(sales);
 // of language overrides both for their chat (set when they choose it).
 await bot.api.setMyCommands(commandMenu('en', config.simulation));
 await bot.api.setMyCommands(commandMenu('es', config.simulation), { language_code: 'es' });
+// What visitors see before pressing Start, and on the bot's profile. Not fatal if Telegram refuses.
+for (const [l, opts] of [['en', undefined], ['es', { language_code: 'es' }]] as const) {
+  await bot.api.setMyDescription(botDescription(l), opts).catch((e) => console.warn('description not set', e instanceof Error ? e.message : e));
+  await bot.api.setMyShortDescription(botShortDescription(l), opts).catch((e) => console.warn('short description not set', e instanceof Error ? e.message : e));
+}
 // Members who already chose a language have their own menu: refresh it too, so a change in the menu reaches them.
 for (const u of repo.allSubscribers()) {
   if (!u.language || u.status !== 'active') continue;

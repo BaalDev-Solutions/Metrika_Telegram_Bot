@@ -1,11 +1,21 @@
 import { Bot, GrammyError, InlineKeyboard, InputFile } from 'grammy';
 import { autoRetry } from '@grammyjs/auto-retry';
 import { apiThrottler } from '@grammyjs/transformer-throttler';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { MediaCache } from './media.js';
 
 const SAMPLE_CARD = fileURLToPath(new URL('../../assets/sample-card.png', import.meta.url));
+// Intro video of the welcome: drop assets/intro-es.mp4 and assets/intro-en.mp4 (or one assets/intro.mp4 for both).
+// No file, no video. Telegram's id of the upload is kept so the file is sent only once per restart.
+const introFileIds = new Map<string, string>();
+const introVideoPath = (l: string): string | null => {
+  for (const name of [`intro-${l}.mp4`, 'intro.mp4']) {
+    const p = fileURLToPath(new URL(`../../assets/${name}`, import.meta.url));
+    if (existsSync(p)) return p;
+  }
+  return null;
+};
 import type { Publication, Repo } from '../db/repo.js';
 import type { ChannelSender, Publisher, Sender } from '../core/publisher.js';
 import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
@@ -394,6 +404,13 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     if (repo.hasEventType(subId, 'user.welcomed')) return;
     const fresh = repo.getSubscriberById(subId)!;
     const record = await engine.getRecord?.().catch(() => null) ?? null;
+    const intro = introVideoPath(l);
+    if (intro) {
+      await bot.api
+        .sendVideo(chatId, introFileIds.get(intro) ?? new InputFile(intro), { supports_streaming: true })
+        .then((m) => introFileIds.set(intro, m.video.file_id))
+        .catch((e) => console.error('intro video failed', e instanceof Error ? e.message : e));
+    }
     // "Your first pick" is only promised when one can really be sent now.
     await bot.api.sendMessage(chatId, welcomeMessage(record, config.picksPerBatch, l, await publisher.hasOpenPick()), { parse_mode: 'HTML' });
     const first = await publisher.sendFirstPick(fresh).catch((e) => (console.error('first pick failed', e instanceof Error ? e.message : e), null));

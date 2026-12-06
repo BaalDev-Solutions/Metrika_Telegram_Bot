@@ -16,6 +16,43 @@ import { fmtDateTime, fmtShort, tx, type Lang } from '../core/i18n.js';
  */
 
 /** The bot's command menu, as the member reads it. */
+// What a visitor reads in the empty chat BEFORE pressing Start (Telegram limit: 512 characters),
+// and the one-liner on the bot's profile and in shared links (limit: 120 characters).
+// Every figure here is a public claim: keep it only while Metrika can prove it.
+export function botDescription(l: Lang): string {
+  return tx(
+    l,
+    [
+      '🤖 Metrika is a frontier AI trained on the most up-to-date sports data in the world.',
+      '',
+      '📈 Proven yield above 20% across dozens of markets.',
+      '🎓 Built by physics researchers from top universities.',
+      '',
+      'Here you get profitable, easy-to-follow bets every day.',
+      '',
+      '👇 Press START and get your first pick.',
+    ].join('\n'),
+    [
+      '🤖 Metrika es una IA de vanguardia entrenada con los datos deportivos más actualizados del mundo.',
+      '',
+      '📈 Yield demostrado superior al 20% en decenas de mercados.',
+      '🎓 Creada por investigadores de física de universidades de primer nivel.',
+      '',
+      'Aquí recibes apuestas rentables y fáciles de seguir, cada día.',
+      '',
+      '👇 Pulsa INICIAR y recibe tu primer pick.',
+    ].join('\n'),
+  );
+}
+
+export function botShortDescription(l: Lang): string {
+  return tx(
+    l,
+    '🤖 Daily sports picks from the Metrika AI. Profitable and easy to follow.',
+    '🤖 Picks deportivos diarios de la IA de Metrika. Rentables y fáciles de seguir.',
+  );
+}
+
 export function commandMenu(l: Lang, simulation = false): Array<{ command: string; description: string }> {
   return [
     { command: 'start', description: tx(l, '🚀 Choose language and get picks', '🚀 Elegir idioma y recibir picks') },
