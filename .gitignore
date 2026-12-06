@@ -2,3 +2,6 @@ node_modules
 .env
 data/*.db
 data/*.db-*
+.env.render
+.env.*
+!.env.example
