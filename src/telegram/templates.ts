@@ -84,7 +84,13 @@ const RESPONSIBLE = (l: Lang) => tx(l, '🔞 <i>Play responsibly</i>', '🔞 <i>
 /** First message after joining: real record, what the free service gives, and that a pick is coming now. */
 export function welcomeMessage(record: EngineRecord | null, perBatch: number, l: Lang = 'en', pickComing = true): string {
   return [
-    tx(l, '✅ <b>YOU’RE IN!</b>', '✅ <b>¡YA ESTÁS DENTRO!</b>'),
+    tx(l, '🤖 <b>WELCOME TO METRIKA</b>', '🤖 <b>BIENVENIDO A METRIKA</b>'),
+    '',
+    tx(
+      l,
+      'The AI that beats the bookies, trained on the most up-to-date sports data in the world.',
+      'La IA que gana a las casas de apuestas, entrenada con los datos deportivos más actualizados del mundo.',
+    ),
     '',
     ...(record
       ? [
@@ -98,9 +104,12 @@ export function welcomeMessage(record: EngineRecord | null, perBatch: number, l:
           '',
         ]
       : []),
-    tx(l, '<b>Free for you:</b>', '<b>Gratis para ti:</b>'),
-    tx(l, `🚨 The top <b>${perBatch} picks</b> of every batch, with analysis`, `🚨 Los <b>${perBatch} mejores picks</b> de cada tanda, con análisis`),
-    tx(l, '✅ The <b>result</b> under each pick', '✅ El <b>resultado</b> debajo de cada pick'),
+    tx(l, '<b>How it works:</b>', '<b>Cómo funciona:</b>'),
+    tx(l, '1️⃣ We send you the <b>pick</b>', '1️⃣ Te enviamos el <b>pick</b>'),
+    tx(l, '2️⃣ You place the <b>bet</b>', '2️⃣ Haces la <b>apuesta</b>'),
+    tx(l, '3️⃣ We tell you the <b>result</b>', '3️⃣ Te avisamos del <b>resultado</b>'),
+    '',
+    tx(l, `🎁 <b>Free:</b> the top <b>${perBatch} picks</b> of every batch`, `🎁 <b>Gratis:</b> los <b>${perBatch} mejores picks</b> de cada tanda`),
     tx(l, '📈 Your own record: /stats', '📈 Tu propio historial: /stats'),
     ...(pickComing ? ['', tx(l, '👇 <b>Your first pick</b>', '👇 <b>Tu primer pick</b>')] : []),
   ].join('\n');
