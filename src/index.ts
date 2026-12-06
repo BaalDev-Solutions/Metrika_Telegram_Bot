@@ -112,6 +112,7 @@ await bot.api.setMyCommands([
   { command: 'stats', description: 'Latest stats' },
   { command: 'subscription', description: 'Premium: 5–10 picks + STAKE 10 daily' },
   { command: 'invite', description: 'Invite friends, earn free picks' },
+  { command: 'support', description: 'Write to us: opinions, problems, ideas' },
   { command: 'stop', description: 'Stop receiving picks' },
   ...(config.simulation ? [{ command: 'sim', description: 'Simulation: next pick' }] : []),
   { command: 'help', description: 'All commands' },

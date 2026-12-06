@@ -75,6 +75,18 @@ export interface Job {
   attempts: number;
 }
 
+export interface SupportTicket {
+  id: number;
+  subscriber_id: number;
+  category: string;
+  text: string;
+  has_media: number;
+  status: 'open' | 'answered' | 'closed';
+  answer: string | null;
+  answered_at: string | null;
+  created_at: string;
+}
+
 export interface Testimonial {
   id: number;
   subscriber_id: number;
@@ -864,6 +876,36 @@ export class Repo {
 
   setAwaiting(id: number, awaiting: string | null): void {
     this.db.prepare(`UPDATE subscribers SET awaiting = ? WHERE id = ?`).run(awaiting, id);
+  }
+
+  // Support ------------------------------------------------------------------------
+
+  createTicket(t: { subscriberId: number; category: string; text: string; hasMedia: boolean }): number {
+    const res = this.db
+      .prepare(`INSERT INTO support_tickets (subscriber_id, category, text, has_media) VALUES (?, ?, ?, ?)`)
+      .run(t.subscriberId, t.category, t.text, t.hasMedia ? 1 : 0);
+    return Number(res.lastInsertRowid);
+  }
+
+  getTicket(id: number): SupportTicket | undefined {
+    return this.db.prepare(`SELECT * FROM support_tickets WHERE id = ?`).get(id) as SupportTicket | undefined;
+  }
+
+  /** Tickets still waiting for an answer, oldest first. */
+  openTickets(limit = 20): SupportTicket[] {
+    return this.db.prepare(`SELECT * FROM support_tickets WHERE status = 'open' ORDER BY id LIMIT ?`).all(limit) as unknown as SupportTicket[];
+  }
+
+  countOpenTickets(): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM support_tickets WHERE status = 'open'`).get() as { n: number }).n;
+  }
+
+  answerTicket(id: number, answer: string): void {
+    this.db.prepare(`UPDATE support_tickets SET status = 'answered', answer = ?, answered_at = datetime('now') WHERE id = ?`).run(answer, id);
+  }
+
+  closeTicket(id: number): void {
+    this.db.prepare(`UPDATE support_tickets SET status = 'closed' WHERE id = ? AND status = 'open'`).run(id);
   }
 
   insertTestimonial(t: { subscriberId: number; publicationId: number | null; author: string; text: string }): number {

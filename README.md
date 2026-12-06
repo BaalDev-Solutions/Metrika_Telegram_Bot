@@ -49,6 +49,13 @@ Set `ADMIN_IDS` in `.env` (comma-separated Telegram user ids). Only those users 
 
 Money is always shown as real vs test (simulated payments).
 
+## Support
+
+- `/support`: the member picks a topic (opinion, problem, payment, other) and writes one message; a screenshot is fine. `/cancel` stops.
+- Each ticket is stored (`support_tickets`) and sent to every owner in `ADMIN_IDS` with **Reply** and **Close** buttons. A screenshot is forwarded too.
+- An owner taps Reply and writes the answer: the member receives it in the bot, with a button to write again.
+- `/tickets` lists tickets waiting for an answer; `/admin` → Overview shows how many.
+
 ## METRIKA picks feed (ENGINE=metrika)
 
 1. In `https://www.metrika.tips/admin?tab=api-integrations` → **Metrika Telegram Bot** → **Credentials** → **Generate token**.

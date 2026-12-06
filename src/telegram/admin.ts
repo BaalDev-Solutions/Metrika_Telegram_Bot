@@ -93,6 +93,8 @@ export function adminViews(deps: Pick<AdminDeps, 'repo' | 'stats' | 'runtime'>):
         `Sent today: <b>${o.picks.sentToday}</b> · waiting for result: ${o.picks.open}`,
         `Last 7 days: <b>${o.picks.won7d}W-${o.picks.lost7d}L</b> (${pctOf(o.picks.won7d, settled)})`,
         '',
+        `<b>Support</b>: ${repo.countOpenTickets() ? `🆘 <b>${repo.countOpenTickets()}</b> waiting · /tickets` : 'nothing waiting'}`,
+        '',
         (repo.flag('sales_paused') ? '⏸ Sales paused · ' : '') + (repo.flag('publishing_paused') ? '⏸ Picks paused · ' : '') + stamp(),
       ].join('\n');
     },

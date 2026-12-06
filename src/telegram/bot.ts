@@ -14,6 +14,7 @@ import { isAdmin } from '../config.js';
 import type { Sales } from '../core/sales.js';
 import type { AdminStats } from '../core/adminStats.js';
 import { registerAdminPanel, type AdminDeps } from './admin.js';
+import { registerSupport } from './support.js';
 import { buildProfile } from '../core/profile.js';
 import { fmtUnits } from '../core/units.js';
 import { premiumCardPng, productCardPng } from '../images/productCard.js';
@@ -383,7 +384,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
   const admin = (id?: number) => id !== undefined && isAdmin(id);
 
   bot.command('help', async (ctx) => {
-    const lines = ['/start – choose language and subscribe', '/stats – latest stats', '/subscription – plan info', '/stop – unsubscribe'];
+    const lines = ['/start – choose language and subscribe', '/stats – latest stats', '/subscription – plan info', '/support – write to us: opinions, problems, ideas', '/stop – unsubscribe'];
     if (admin(ctx.from?.id)) {
       lines.push(
         '',
@@ -398,6 +399,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
         '/testimonials – approve shared comments',
         '/sales – what the sales agent has learned',
         '/admin – dashboard and controls (owners only)',
+        '/tickets – support tickets waiting for an answer (owners only)',
         '/users – every account with its key numbers',
         '/user &lt;id or @username&gt; – everything about one account',
         '/poll – poll the engine for results',
@@ -617,6 +619,9 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     if (!admin(ctx.from?.id)) return;
     await ctx.reply(`Polled: ${await publisher.pollResults()} resolved.`);
   });
+
+  // Support tickets and owner answers (runs before the testimonial handler below).
+  registerSupport(bot, repo);
 
   // Free text: only used when we asked the member for a testimonial.
   bot.on('message:text', async (ctx) => {

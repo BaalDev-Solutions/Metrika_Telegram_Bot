@@ -202,6 +202,18 @@ CREATE TABLE IF NOT EXISTS testimonials (
   created_at     TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS support_tickets (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  subscriber_id  INTEGER NOT NULL,
+  category       TEXT NOT NULL,              -- opinion | problem | payment | other
+  text           TEXT NOT NULL,
+  has_media      INTEGER NOT NULL DEFAULT 0, -- a screenshot or file came with it
+  status         TEXT NOT NULL DEFAULT 'open', -- open | answered | closed
+  answer         TEXT,
+  answered_at    TEXT,
+  created_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS summaries (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
   destination      TEXT NOT NULL,
