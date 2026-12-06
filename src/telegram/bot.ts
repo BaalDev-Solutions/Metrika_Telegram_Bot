@@ -20,6 +20,7 @@ import type { SubscriptionManager } from '../core/subscriptions.js';
 import type { Retention } from '../core/retention.js';
 import { SUPPORTED, fmtShort, langOf, tx, type Lang } from '../core/i18n.js';
 import { buildProfile } from '../core/profile.js';
+import { LEVEL_ICON, engagementOf } from '../core/engagement.js';
 import { fmtUnits } from '../core/units.js';
 import { premiumCardPng, productCardPng } from '../images/productCard.js';
 import { superoddsCardPng } from '../images/superoddsCard.js';
@@ -174,7 +175,13 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       const l = langOf(sub.language);
       const { lead, text, keyboard } = resultReply(pick, status, stats, metrikaUrl, product, l);
       // Every win can bring new users: "Share your win" opens the share options with the user's invite link.
-      if (status === 'won' && keyboard) keyboard.row().text(tx(l, '📣 Share your win', '📣 Comparte tu victoria'), `share:win:${pick.odds.toFixed(2)}`);
+      // "I won too!" tells us who really plays the picks (the strongest engagement signal).
+      if (status === 'won' && keyboard) {
+        keyboard
+          .row()
+          .text(tx(l, '🙌 I won too!', '🙌 ¡Yo también gané!'), `won:${pick.id}`)
+          .text(tx(l, '📣 Share your win', '📣 Comparte tu victoria'), `share:win:${pick.odds.toFixed(2)}`);
+      }
       const reply = { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } };
       if (lead) {
         // Big emoji, then the result (on the verified ticket.png when Metrika has it). Both reply
@@ -454,6 +461,17 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       parse_mode: 'HTML',
       reply_markup: shareKeyboard(sub, tx(l, `✅ I just won @${ctx.match[1]} with METRIKA picks 🔥 Join free:`, `✅ Acabo de ganar @${ctx.match[1]} con los picks de METRIKA 🔥 Entra gratis:`)),
     });
+  });
+
+  // "I won too!" under a win: counted once per member and pick.
+  bot.callbackQuery(/^won:(.+)$/, async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat!.id));
+    const pickId = ctx.match[1]!;
+    const l = L(ctx);
+    if (!sub) return ctx.answerCallbackQuery();
+    if (repo.hasEvent(sub.id, 'pick.won_too', 'pickId', pickId)) return ctx.answerCallbackQuery(tx(l, '🙌 Already counted. Well played!', '🙌 Ya está contado. ¡Bien jugado!'));
+    repo.logEvent(sub.id, 'pick.won_too', { pickId });
+    await ctx.answerCallbackQuery(tx(l, '🙌 Congratulations! Keep it going.', '🙌 ¡Enhorabuena! A por la siguiente.'));
   });
 
   bot.callbackQuery(/^guar:(\d+):(yes|no)$/, async (ctx) => {
@@ -776,7 +794,14 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     const q = ctx.match.trim();
     const u = q ? repo.findSubscriber(q) : repo.getSubscriber(String(ctx.chat.id));
     if (!u) return ctx.reply('User not found. Usage: /user <id or @username>');
-    await ctx.reply(profileMessage(buildProfile(repo, u)), { parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+    const e = engagementOf(repo, u);
+    const engagement = [
+      '',
+      `${LEVEL_ICON[e.level]} <b>Engagement ${e.score}/100</b> · ${e.level}` + (e.trend ? ` · ${e.trend > 0 ? '▲' : '▼'}${Math.abs(e.trend)} in 7 days` : ''),
+      `Attention ${e.parts.attention} · Betting ${e.parts.betting} · Buying ${e.parts.buying} · Recommending ${e.parts.recommending}`,
+      `“I won too!” taps: ${e.wonToo}` + (e.idleDays !== null ? ` · last action ${e.idleDays === 0 ? 'today' : `${e.idleDays} d ago`}` : ''),
+    ].join('\n');
+    await ctx.reply(profileMessage(buildProfile(repo, u)) + engagement, { parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
   });
 
   bot.command('sales', async (ctx) => {

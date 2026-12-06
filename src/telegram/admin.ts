@@ -3,6 +3,7 @@ import { statSync } from 'node:fs';
 import type { AdminStats, Money } from '../core/adminStats.js';
 import type { Publisher, Sender } from '../core/publisher.js';
 import type { SubscriptionManager } from '../core/subscriptions.js';
+import { LEVEL_ICON, engagementBoard, type Level } from '../core/engagement.js';
 import type { Sales } from '../core/sales.js';
 import type { Repo, Subscriber } from '../db/repo.js';
 import { getPlan } from '../core/plans.js';
@@ -36,7 +37,7 @@ const who = (u: { id: number; username: string | null; first_name: string | null
   `#${u.id} ${u.username ? '@' + esc(u.username) : esc(u.first_name ?? '')}`.trim();
 const productName = (id: string) => getProduct(id)?.name ?? getPlan(id)?.label.replace(/^/, 'Premium ') ?? id;
 
-type Section = 'overview' | 'premium' | 'sales' | 'picks' | 'funnel' | 'health' | 'controls';
+type Section = 'overview' | 'premium' | 'sales' | 'picks' | 'funnel' | 'engagement' | 'health' | 'controls';
 
 export type AdminSection = Section;
 
@@ -54,9 +55,11 @@ export function adminViews(deps: Pick<AdminDeps, 'repo' | 'stats' | 'runtime'>):
       .text(...b('🎯 Picks', 'picks'))
       .row()
       .text(...b('🔻 Funnel', 'funnel'))
-      .text(...b('🩺 Health', 'health'))
+      .text(...b('🔥 Engagement', 'engagement'))
       .row()
+      .text(...b('🩺 Health', 'health'))
       .text(...b('⚙️ Controls', 'controls'))
+      .row()
       .text('🔄 Refresh', `adm:${current}`);
     if (current === 'controls') {
       kb.row()
@@ -179,6 +182,29 @@ export function adminViews(deps: Pick<AdminDeps, 'repo' | 'stats' | 'runtime'>):
         `Follow buttons, 7 days: 👍 ${p.votes7d.likes} · 👎 ${p.votes7d.skips}` + (votes ? ` (${pctOf(p.votes7d.likes, votes)} in)` : ''),
         '',
         'Open picks with result buttons: /open',
+        stamp(),
+      ].join('\n');
+    },
+
+    engagement() {
+      const board = engagementBoard(repo);
+      const count = (l: Level) => board.filter((x) => x.e.level === l).length;
+      const line = (x: (typeof board)[number]) =>
+        `${LEVEL_ICON[x.e.level]} ${who(x.sub)} · <b>${x.e.score}</b>` + (x.e.trend ? ` ${x.e.trend > 0 ? '▲' : '▼'}${Math.abs(x.e.trend)}` : '') + (x.e.wonToo ? ` · 🙌 ${x.e.wonToo}` : '');
+      const cooling = board.filter((x) => x.e.trend <= -10).slice(0, 8);
+      return [
+        '🔥 <b>ADMIN · ENGAGEMENT</b>',
+        '<i>Score 0–100 from what each member does; actions lose half their weight every 7 days.</i>',
+        '',
+        `🔥 Hot (70+): <b>${count('hot')}</b> · 🙂 Warm (40–69): <b>${count('warm')}</b>`,
+        `🧊 Cold (15–39): <b>${count('cold')}</b> · 💤 Dormant: <b>${count('dormant')}</b> · 🌱 New (first 3 days): <b>${count('new')}</b>`,
+        '',
+        '<b>Most engaged</b>',
+        ...(board.length ? board.slice(0, 10).map(line) : ['Nobody yet']),
+        ...(cooling.length ? ['', '<b>Cooling down this week</b>', ...cooling.map(line)] : []),
+        '',
+        'Details per member: /user &lt;id or @username&gt;',
+        '',
         stamp(),
       ].join('\n');
     },

@@ -190,6 +190,13 @@ export class Repo {
     this.db.prepare(`UPDATE subscribers SET source = ? WHERE id = ? AND source IS NULL`).run(source.slice(0, 64), id);
   }
 
+  /** True when the member already has an event of this type whose data field equals `value`. */
+  hasEvent(subscriberId: number, type: string, field: string, value: string): boolean {
+    return !!this.db
+      .prepare(`SELECT 1 FROM events WHERE subscriber_id = ? AND type = ? AND json_extract(data, '$.' || ?) = ? LIMIT 1`)
+      .get(subscriberId, type, field, value);
+  }
+
   userEvents(subscriberId: number, limit = 5000): EventRow[] {
     return this.db
       .prepare(`SELECT * FROM events WHERE subscriber_id = ? ORDER BY id DESC LIMIT ?`)
