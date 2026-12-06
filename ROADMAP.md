@@ -30,9 +30,12 @@ Advised:
 - [ ] Copy the live data across with the bot stopped for a few minutes.
 - [ ] Remove the Render disk.
 
-## Phase 3 — sales agent (with Norman)
+## Phase 3 — agent team (with Norman)
 
-Blueprint: https://claude.ai/artifact/5Nofx7ht8Ky9WSdxHeSEFU
+Blueprint: https://claude.ai/artifact/5Nofx7ht8Ky9WSdxHeSEFU (tab "Sales agent" for the per-member seller, tab "Agent team" for the whole team, harness, tools, rules and costs)
+
+- [ ] Team of five narrow agents on one affordable model: Sales, Retention, Creative, Analyst, Support. Models propose, code checks, only code reaches members.
+- [ ] One harness for all of them: a runner, an agent definition, a versioned brief, a fixed answer form, a validator, a run log and a daily spend cap.
 
 - [ ] A model writes a playbook per member (product, price step, timing, frequency); the current sales code executes it. One call per member per night, no tools, no loop.
 - [ ] Starts in shadow mode: playbooks are logged, the rules keep acting.
