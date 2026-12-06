@@ -2,6 +2,7 @@ import { Bot, GrammyError, InlineKeyboard, InputFile } from 'grammy';
 import { autoRetry } from '@grammyjs/auto-retry';
 import { apiThrottler } from '@grammyjs/transformer-throttler';
 import { existsSync, readFileSync } from 'node:fs';
+import { stake10CardPng } from '../images/stake10Card.js';
 import { fileURLToPath } from 'node:url';
 import { MediaCache } from './media.js';
 
@@ -175,7 +176,10 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       // is fetched and uploaded once per pick, however many subscribers receive it.
       const id = pick.legs?.length
         ? await media.send(`combo:${l}:${product?.id ?? 'combo'}:${pick.id}`, () => superoddsCardPng(product ?? PRODUCTS.superodds, { odds: pick.odds, legs: pick.legs?.length, lang: l }, tx(l, 'Premium combo', 'Combinada premium')), photoTo(sub.external_id, extra))
-        : await media.send(imgKey('card', pick.id, l), async () => (await engine.getCardImage?.(pick.id, l)) ?? null, photoTo(sub.external_id, extra));
+        : product?.kind === 'single'
+          ? // Sent as STAKE 10: Metrika's card with its stake chip replaced by "STAKE 10" (own cache key).
+            await media.send(imgKey('card10', pick.id, l), async () => { const c = await engine.getCardImage?.(pick.id, l); return c ? stake10CardPng(c) : null; }, photoTo(sub.external_id, extra))
+          : await media.send(imgKey('card', pick.id, l), async () => (await engine.getCardImage?.(pick.id, l)) ?? null, photoTo(sub.external_id, extra));
       if (id) return id;
       // Every pick goes out with Metrika's own card. If it can't be fetched right now, the send
       // fails and is retried (reconcile), never replaced by another image. The mock engine has

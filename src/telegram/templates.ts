@@ -79,6 +79,11 @@ export function esc(s: string): string {
 }
 
 const pct = (n: number) => `${Number.isInteger(n) ? n.toFixed(1) : n}%`;
+/**
+ * The stake shown on a pick. A pick sent as STAKE 10 (sold, guarantee, gift or Premium's daily one)
+ * says 10, whatever stake Metrika's feed gives it: the product is the stake.
+ */
+const stakeLabel = (pick: Pick, stake10: boolean) => (stake10 ? '10' : pct(pick.stakePct));
 const RESPONSIBLE = (l: Lang) => tx(l, '🔞 <i>Play responsibly</i>', '🔞 <i>Juega con responsabilidad</i>');
 
 /** First message after joining: real record, what the free service gives, and that a pick is coming now. */
@@ -163,7 +168,7 @@ export function pickPost(
   const op = pick.operator;
   const lines = [
     ...(product ? [`⭐ <b>${esc(product.name)}</b>`, ''] : []),
-    tx(l, `🚨 <b>Stake ${pct(pick.stakePct)} | Odds ${pick.odds.toFixed(2)}</b>`, `🚨 <b>Stake ${pct(pick.stakePct)} | Cuota ${pick.odds.toFixed(2)}</b>`),
+    tx(l, `🚨 <b>Stake ${stakeLabel(pick, product?.kind === 'single')} | Odds ${pick.odds.toFixed(2)}</b>`, `🚨 <b>Stake ${stakeLabel(pick, product?.kind === 'single')} | Cuota ${pick.odds.toFixed(2)}</b>`),
     tx(l, `📚 <b>Confidence ${pick.confidence}%</b>`, `📚 <b>Confianza ${pick.confidence}%</b>`),
     '',
     `👉 ${esc(pick.homeTeam)} vs ${esc(pick.awayTeam)} — ${esc(pick.market)}: ${esc(pick.selection)}`,
@@ -311,8 +316,8 @@ export function summaryPost(window: SummaryRow[], stats: Stats, botUsername: str
     tx(l, '• Our work speaks for itself, and the results prove it.', '• Nuestro trabajo habla por sí solo, y los resultados lo demuestran.'),
     '',
     ...window.map(
-      ({ publicationId, pick, status }) =>
-        `${ICON[status]} <a href="https://t.me/${botUsername}?start=p${publicationId}">Stake ${pct(pick.stakePct)} ${tx(l, 'Odds', 'Cuota')} ${pick.odds.toFixed(2)}</a>`,
+      ({ publicationId, pick, status, stake10 }) =>
+        `${ICON[status]} <a href="https://t.me/${botUsername}?start=p${publicationId}">Stake ${stakeLabel(pick, !!stake10)} ${tx(l, 'Odds', 'Cuota')} ${pick.odds.toFixed(2)}</a>`,
     ),
     '',
     tx(l, `📊 <b>SUMMARY ${stats.wins}/${stats.total} ✅  HIT RATE ${stats.rate}% 📈</b>`, `📊 <b>RESUMEN ${stats.wins}/${stats.total} ✅  ACIERTO ${stats.rate}% 📈</b>`),

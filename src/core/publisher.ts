@@ -15,6 +15,8 @@ export interface SummaryRow {
   publicationId: number;
   pick: Pick;
   status: Publication['status'];
+  /** Sent as a STAKE 10 product: the row shows stake 10, not Metrika's own stake. */
+  stake10?: boolean;
 }
 
 export interface OfferContext {
@@ -538,7 +540,7 @@ export class Publisher {
     const window = resolved
       .slice()
       .reverse()
-      .map((p) => ({ publicationId: p.id, pick: JSON.parse(p.snapshot) as Pick, status: p.status }));
+      .map((p) => ({ publicationId: p.id, pick: JSON.parse(p.snapshot) as Pick, status: p.status, stake10: p.product !== 'free' && this.productOf(p.product)?.kind === 'single' }));
     await this.deliver(sub, null, 'summary', () => this.sender.sendSummary(sub, window, stats), { record: `${stats.wins}/${stats.total}`, run: stats.run });
     this.repo.insertSummary(resolved[0]!.id, stats.wins, stats.total, dest);
     return true;

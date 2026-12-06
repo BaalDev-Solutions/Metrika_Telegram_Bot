@@ -253,6 +253,11 @@ test('spanish: a member who chose Español gets every core message in Spanish', 
   assert.ok(plans.text.includes('<b>Semanal</b>') && plans.text.includes('/semana'));
   // English is untouched, and unknown languages fall back to it.
   assert.ok(T.pickPost(pick, 'https://m').text.includes('Odds 1.82'));
+  // A pick sold as STAKE 10 says stake 10, whatever stake Metrika's feed gave it; a free pick keeps Metrika's.
+  const { PRODUCTS } = await import('../src/core/products.js');
+  assert.ok(T.pickPost({ ...pick, stakePct: 2 }, 'https://m', false, PRODUCTS.stake10, 'es').text.includes('Stake 10 | Cuota'));
+  assert.ok(T.pickPost({ ...pick, stakePct: 2 }, 'https://m', false, PRODUCTS.recovery).text.includes('Stake 10 | Odds'));
+  assert.ok(T.pickPost({ ...pick, stakePct: 2 }, 'https://m').text.includes('Stake 2.0% | Odds'));
   const { langOf } = await import('../src/core/i18n.js');
   assert.deepEqual([langOf('es'), langOf('it'), langOf(null)], ['es', 'en', 'en']);
 });
