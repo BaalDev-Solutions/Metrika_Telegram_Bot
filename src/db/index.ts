@@ -223,6 +223,15 @@ CREATE TABLE IF NOT EXISTS recurring (
 );
 CREATE INDEX IF NOT EXISTS recurring_sub ON recurring (subscriber_id, status);
 
+-- Public results channel: the post of each free pick and of its result.
+CREATE TABLE IF NOT EXISTS channel_posts (
+  publication_id    INTEGER PRIMARY KEY,
+  message_id        INTEGER NOT NULL,
+  result_message_id INTEGER,
+  attempts          INTEGER NOT NULL DEFAULT 0,
+  posted_at         TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS support_tickets (
   id             INTEGER PRIMARY KEY AUTOINCREMENT,
   subscriber_id  INTEGER NOT NULL,

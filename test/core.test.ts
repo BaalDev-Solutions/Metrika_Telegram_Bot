@@ -249,3 +249,26 @@ test('spanish: a member who chose Español gets every core message in Spanish', 
   const { langOf } = await import('../src/core/i18n.js');
   assert.deepEqual([langOf('es'), langOf('it'), langOf(null)], ['es', 'en', 'en']);
 });
+
+test('channel: each free pick is posted once, then its result as a reply; Premium extras stay private', async () => {
+  const repo = new Repo(openDb(':memory:'));
+  const engine = new MockEngine();
+  let id = 0;
+  const sender = { sendPick: async () => ++id, sendResult: async () => ++id, sendSummary: async () => ++id } as unknown as Sender;
+  const posts: string[] = [];
+  const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 1, minLeadMinutes: 30, summaryMinRun: 99, summaryWindow: 18 });
+  publisher.setChannel({
+    postPick: async (p) => (posts.push(`pick ${p.id}`), 500 + posts.length),
+    postResult: async (replyTo, p, status) => (posts.push(`result ${p.id} ${status} reply→${replyTo}`), 900),
+  });
+  repo.setLanguage(repo.upsertSubscriber('1', null).id, 'en');
+  engine.generateBatch(10);
+  const [free] = (await publisher.publishLatest()).selected;
+  assert.deepEqual(await publisher.syncChannel(), { picks: 1, results: 0 });
+  assert.deepEqual(posts, [`pick ${free!.id}`], 'only the free pick, not the Premium extras');
+  assert.deepEqual(await publisher.syncChannel(), { picks: 0, results: 0 }, 'never twice');
+  await publisher.resolve({ pickId: free!.id, status: 'won' });
+  await publisher.syncChannel();
+  assert.equal(posts[1], `result ${free!.id} won reply→501`);
+  assert.deepEqual(await publisher.syncChannel(), { picks: 0, results: 0 });
+});

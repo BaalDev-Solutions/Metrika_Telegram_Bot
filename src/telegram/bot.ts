@@ -7,7 +7,7 @@ import { MediaCache } from './media.js';
 
 const SAMPLE_CARD = fileURLToPath(new URL('../../assets/sample-card.png', import.meta.url));
 import type { Publication, Repo } from '../db/repo.js';
-import type { Publisher, Sender } from '../core/publisher.js';
+import type { ChannelSender, Publisher, Sender } from '../core/publisher.js';
 import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
 import { MockEngine } from '../engine/mockEngine.js';
 import { config, isAdmin } from '../config.js';
@@ -239,6 +239,41 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       });
       return msg.message_id;
     },
+  };
+
+  /**
+   * Public results channel (CHANNEL_ID): each free pick with Metrika's card and a button to the
+   * bot, then its result as a reply (the verified ticket for wins). No vote or test buttons there.
+   */
+  const channelSender: ChannelSender = {
+    async postPick(stored) {
+      const l = langOf(config.channelLang);
+      const pick = await inLang(stored, l);
+      const { text } = pickPost(pick, metrikaUrl, false, undefined, l);
+      const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: channelKeyboard(pick, l) };
+      const id = await media.send(imgKey('card', pick.id, l), async () => (await engine.getCardImage?.(pick.id, l)) ?? null, photoTo(config.channelId, extra));
+      if (id) return id;
+      if (engine.name !== 'mock') throw new Error(`Metrika card.png not available for pick ${pick.id}; will retry`);
+      return (await media.send('sample-card', () => readFileSync(SAMPLE_CARD), photoTo(config.channelId, extra)))!;
+    },
+    async postResult(replyTo, pick, status, stats) {
+      const l = langOf(config.channelLang);
+      const { text } = resultReply(pick, status, stats, metrikaUrl, undefined, l);
+      const reply = { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } };
+      const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: channelKeyboard(null, l), ...reply };
+      if (status === 'won') {
+        const ticket = await media.send(imgKey('ticket', pick.id, l), async () => (await engine.getTicketImage?.(pick.id, l)) ?? null, photoTo(config.channelId, extra));
+        if (ticket) return ticket;
+      }
+      const msg = await bot.api.sendMessage(config.channelId, text, { parse_mode: 'HTML', reply_markup: channelKeyboard(null, l), ...reply });
+      return msg.message_id;
+    },
+  };
+  /** Channel buttons: the bookmaker (when it has a real link) and the way into the bot. */
+  const channelKeyboard = (pick: Pick | null, l: Lang) => {
+    const kb = new InlineKeyboard();
+    if (pick && /^https?:\/\//.test(pick.operator.affiliateUrl)) kb.url(tx(l, `🎯 Place your bet at ${pick.operator.name}`, `🎯 Apuesta en ${pick.operator.name}`), pick.operator.affiliateUrl).row();
+    return kb.url(tx(l, '🚀 Get the picks free', '🚀 Recibe los picks gratis'), `https://t.me/${bot.botInfo.username}?start=channel`);
   };
 
   // Admin panel (/admin). Registered before the catch-all text handler.
@@ -781,7 +816,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     console.error('Bot error:', e instanceof GrammyError ? e.description : e);
   });
 
-  return { bot, sender, setSales: (s: Sales) => (sales = s), setSubscriptions: (m: SubscriptionManager) => (subscriptions = m) };
+  return { bot, sender, channelSender, setSales: (s: Sales) => (sales = s), setSubscriptions: (m: SubscriptionManager) => (subscriptions = m) };
 }
 
 export type ResolvedRow = { pick: Pick; status: Publication['status'] };

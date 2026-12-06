@@ -998,6 +998,38 @@ export class Repo {
     this.db.prepare(`UPDATE subscribers SET awaiting = ? WHERE id = ?`).run(awaiting, id);
   }
 
+  // Public channel -------------------------------------------------------------------
+
+  /** Free broadcast picks (audience 'all') still open and not yet posted to the channel. */
+  channelOwedPicks(): Publication[] {
+    return this.db
+      .prepare(
+        `SELECT p.* FROM publications p WHERE p.audience = 'all' AND p.product = 'free' AND p.status = 'open'
+           AND p.published_at > datetime('now', '-1 day')
+           AND NOT EXISTS (SELECT 1 FROM channel_posts c WHERE c.publication_id = p.id) ORDER BY p.id`,
+      )
+      .all() as unknown as Publication[];
+  }
+
+  /** Posted picks that now have a result the channel has not seen (up to 3 attempts each). */
+  channelOwedResults(): Array<{ publication: Publication; messageId: number }> {
+    const rows = this.db
+      .prepare(
+        `SELECT p.id AS pid, c.message_id AS mid FROM publications p JOIN channel_posts c ON c.publication_id = p.id
+         WHERE p.status != 'open' AND c.result_message_id IS NULL AND c.attempts < 3 ORDER BY p.id`,
+      )
+      .all() as Array<{ pid: number; mid: number }>;
+    return rows.map((r) => ({ publication: this.getPublication(r.pid)!, messageId: r.mid }));
+  }
+
+  setChannelPost(publicationId: number, messageId: number): void {
+    this.db.prepare(`INSERT OR IGNORE INTO channel_posts (publication_id, message_id) VALUES (?, ?)`).run(publicationId, messageId);
+  }
+
+  setChannelResult(publicationId: number, messageId: number | null): void {
+    this.db.prepare(`UPDATE channel_posts SET result_message_id = ?, attempts = attempts + 1 WHERE publication_id = ?`).run(messageId, publicationId);
+  }
+
   // Support ------------------------------------------------------------------------
 
   createTicket(t: { subscriberId: number; category: string; text: string; hasMedia: boolean }): number {

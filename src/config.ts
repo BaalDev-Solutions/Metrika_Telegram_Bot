@@ -30,6 +30,8 @@ export const config = {
   referralsPerGift: num('REFERRALS_PER_GIFT', 3),
   /** Public results channel (@name or -100… id) the bot is admin of; empty = off. */
   channelId: process.env.CHANNEL_ID ?? '',
+  /** Language of the channel posts (en or es). */
+  channelLang: process.env.CHANNEL_LANG ?? 'en',
   summaryMinRun: num('SUMMARY_MIN_RUN', 4),
   /** The user's own win run that starts a sale. */
   saleTriggerRun: num('SALE_TRIGGER_RUN', 3),

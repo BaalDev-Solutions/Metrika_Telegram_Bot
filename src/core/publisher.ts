@@ -62,6 +62,15 @@ export interface PlansView {
   plans: Array<{ plan: Plan; offerId: number; checkout: CheckoutButton }>;
 }
 
+/**
+ * Public results channel: the showcase. Every free pick is posted there with a button to
+ * the bot, and its result is posted as a reply. Optional: the bot works without one.
+ */
+export interface ChannelSender {
+  postPick(pick: Pick): Promise<number>;
+  postResult(replyTo: number, pick: Pick, status: Resolution['status'], stats: Stats): Promise<number>;
+}
+
 /** Notified after a pick is resolved and its replies are sent (used by Sales). */
 export interface ResolutionListener {
   onResolved(e: { publication: Publication; status: Resolution['status']; subscriberIds: number[]; stats: Stats }): Promise<void>;
@@ -108,6 +117,11 @@ export class Publisher {
   ) {}
 
   private listener?: ResolutionListener;
+  private channel?: ChannelSender;
+
+  setChannel(channel: ChannelSender | undefined): void {
+    this.channel = channel;
+  }
 
   setSender(sender: Sender): void {
     this.sender = sender;
@@ -193,6 +207,38 @@ export class Publisher {
   async reconcile(): Promise<{ picks: number; results: number }> {
     const picks = (await this.sendOwedPicks()).deliveries;
     const results = (await this.sendOwedResults()).replies;
+    await this.syncChannel().catch((e) => console.error('channel sync failed', e instanceof Error ? e.message : e));
+    return { picks, results };
+  }
+
+  /**
+   * Public channel: posts the free picks it has not shown yet and the results of the ones it
+   * has. Safe to call any time; each pick and each result is posted once.
+   */
+  async syncChannel(): Promise<{ picks: number; results: number }> {
+    let picks = 0;
+    let results = 0;
+    if (!this.channel) return { picks, results };
+    if (!this.repo.flag('publishing_paused')) {
+      for (const pub of this.repo.channelOwedPicks()) {
+        const pick = JSON.parse(pub.snapshot) as Pick;
+        if (Date.parse(pick.expiresAt ?? pick.kickoffAt) <= Date.now()) continue;
+        this.repo.setChannelPost(pub.id, await this.channel.postPick(pick));
+        this.repo.logEvent(null, 'channel.pick', { publicationId: pub.id, pickId: pick.id });
+        picks++;
+      }
+    }
+    for (const { publication: pub, messageId } of this.repo.channelOwedResults()) {
+      try {
+        const id = await this.channel.postResult(messageId, this.resolvedPick(pub), pub.status as Resolution['status'], this.stats());
+        this.repo.setChannelResult(pub.id, id);
+        this.repo.logEvent(null, 'channel.result', { publicationId: pub.id, status: pub.status });
+        results++;
+      } catch (e) {
+        this.repo.setChannelResult(pub.id, null); // counted as an attempt; retried up to 3 times
+        console.error(`channel result for #${pub.id} failed`, e instanceof Error ? e.message : e);
+      }
+    }
     return { picks, results };
   }
 

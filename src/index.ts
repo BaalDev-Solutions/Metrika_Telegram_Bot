@@ -45,7 +45,7 @@ const publisher = new Publisher(repo, engine, placeholder, {
   summaryWindow: config.summaryWindow,
 });
 
-const { bot, sender, setSales, setSubscriptions } = createTelegramBot({
+const { bot, sender, channelSender, setSales, setSubscriptions } = createTelegramBot({
   token: config.telegramToken,
   stats: new AdminStats(db),
   runtime: { engine: engine.name, payments: config.payments, simulation: config.simulation, dbPath: config.dbPath, startedAt: Date.now() },
@@ -59,6 +59,9 @@ const { bot, sender, setSales, setSubscriptions } = createTelegramBot({
 });
 if (!supportAgentConfigured()) console.warn('ANTHROPIC_API_KEY is not set: support tickets work, but without drafted answers.');
 publisher.setSender(sender);
+// Public results channel: on when CHANNEL_ID is set (the bot must be an admin of the channel).
+if (config.channelId) publisher.setChannel(channelSender);
+else console.warn('CHANNEL_ID is not set: no public results channel.');
 publisher.productOf = (id) => getProduct(id);
 
 // Paid products are built from fresh picks: the mock makes new ones, Metrika uses its latest batch.
