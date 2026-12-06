@@ -247,7 +247,7 @@ test('spanish: a member who chose Español gets every core message in Spanish', 
   assert.ok(JSON.stringify(post.keyboard).includes('La juego'));
   assert.ok(T.resultReply(pick, 'won', stats, 'https://m', undefined, 'es').text.includes('GANADA'));
   assert.ok(T.resultReply(pick, 'lost', stats, 'https://m', undefined, 'es').text.includes('PERDIDA'));
-  assert.ok(T.statsMessage(stats, [], 'es').includes('Historial: 7/9'));
+  assert.ok(T.statsMessage(stats, [], 'es').includes('Racha: 7/9'));
   assert.ok(T.welcomeMessage({ settled: 18, wins: 13, losses: 5, hitRate: 72 }, 3, 'es').includes('13 ganados'));
   const plans = T.plansPost({ reason: 'menu', plans: [{ plan: { id: 'premium-week', label: 'Weekly', days: 7, price: 19.99, currency: 'EUR', recurring: true }, offerId: 1, checkout: { text: 'x', data: 'y' } }] }, 'es');
   assert.ok(plans.text.includes('<b>Semanal</b>') && plans.text.includes('/semana'));
@@ -384,4 +384,20 @@ test('results: losses go before winners, and a loss is never left as the last me
   assert.equal(log[3], `pick ${next[0]!.id}`);
   assert.equal(channel[2], 'result lost');
   assert.ok(String(channel[3]).startsWith('pick '));
+});
+
+test('streak: best run, 20 results at most, restarts under 66% after two losses', async () => {
+  const { streakWindow, computeStats } = await import('../src/core/stats.js');
+  // Letters are oldest → newest; the function takes newest first.
+  const run = (s: string) => {
+    const st = computeStats(streakWindow([...s].reverse().map((ch) => ({ status: ch === 'W' ? 'won' : ch === 'L' ? 'lost' : 'void' }) as const)));
+    return `${st.wins}/${st.total}`;
+  };
+  assert.equal(run('WWLWWWWLWW'), '8/10', 'a good streak is shown whole');
+  assert.equal(run('LLWLWWWW'), '4/4', 'the best start is chosen');
+  assert.equal(run('W'.repeat(30)), '20/20', 'never more than 20 results');
+  assert.equal(run('WWWWWWWWWWLL'), '10/12', 'two losses do not restart a streak still above 66%');
+  assert.equal(run('WLWLL'), '0/0', 'under 66% and two losses in a row: it restarts');
+  assert.equal(run('WLWLLWW'), '2/2', 'after a restart only the new results count');
+  assert.equal(run('WLWLLWLW'), '1/1', 'results before the restart never come back');
 });

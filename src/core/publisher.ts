@@ -4,7 +4,7 @@ import type { Product } from './products.js';
 import type { Plan } from './plans.js';
 import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
 import { selectPicks } from './selection.js';
-import { computeStats, type Stats } from './stats.js';
+import { computeStats, streakWindow, type Stats } from './stats.js';
 import { resultUnits } from './units.js';
 
 /**
@@ -492,21 +492,26 @@ export class Publisher {
 
   /** Record of all free picks published (for a public channel later). Users see userStats(). */
   stats(): Stats {
-    const window = computeStats(this.repo.resolved(this.settings.summaryWindow));
-    const all = computeStats(this.repo.resolved(500));
-    return { ...window, run: all.run, best: all.best };
+    const results = this.repo.resolved(500);
+    const all = computeStats(results);
+    return { ...computeStats(streakWindow(results)), run: all.run, best: all.best };
   }
 
-  /** A user's own record: the free picks they received. */
+  /** A user's own streak (see streakWindow), over everything they received. */
   userStats(subscriberId: number): Stats {
-    const window = computeStats(this.repo.userResolved(subscriberId, this.settings.summaryWindow));
-    const all = computeStats(this.repo.userResolved(subscriberId, 500));
-    return { ...window, run: all.run, best: all.best };
+    const results = this.repo.userResolved(subscriberId, 500);
+    const all = computeStats(results);
+    return { ...computeStats(streakWindow(results)), run: all.run, best: all.best };
+  }
+
+  /** Everything the user received, with no streak rule: the full record for /stats. */
+  userRecord(subscriberId: number): Stats {
+    return computeStats(this.repo.userResolved(subscriberId, 500));
   }
 
   /** Post a user's own summary when their win run reaches the threshold, once per window. */
   async maybeSendUserSummary(sub: Subscriber, force = false): Promise<boolean> {
-    const resolved = this.repo.userResolved(sub.id, this.settings.summaryWindow);
+    const resolved = streakWindow(this.repo.userResolved(sub.id, 500)); // the list is the streak: 20 rows at most
     if (resolved.length === 0) return false;
     const stats = this.userStats(sub.id);
     const dest = `user:${sub.id}`;

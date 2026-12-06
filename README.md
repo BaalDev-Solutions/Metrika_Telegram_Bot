@@ -36,7 +36,8 @@ Admin commands are open to everyone while `ADMIN_IDS` is empty.
 
 - `MIN_ODDS=1.40` inclusive, `PICKS_PER_BATCH=3`, picks starting within 30 minutes are skipped.
 - Record = wins/(wins+losses); draws excluded; a draw does not break the win run, a loss resets it.
-- Summary when the win run ≥ `SUMMARY_MIN_RUN` (4), over the last `SUMMARY_WINDOW` (18) results, once per window.
+- Streak shown to members: the best run ending at the newest result, 20 results at most; under 66% with two losses in a row it restarts (`streakWindow` in `src/core/stats.ts`). `/stats` also shows the record of all picks.
+- Summary when the win run ≥ `SUMMARY_MIN_RUN` (4), listing the streak, once per window.
 
 ## Admin
 

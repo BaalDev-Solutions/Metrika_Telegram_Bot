@@ -1,5 +1,5 @@
 import type { Followup, Offer, Repo, Subscriber } from '../db/repo.js';
-import { computeStats } from './stats.js';
+import { computeStats, streakWindow } from './stats.js';
 import { PLAYBOOKS, scheduleTimes } from './playbooks.js';
 import { EXPERIMENTS, getExperiment, type Experiment, type Variant } from './experiments.js';
 import { chooseArm, probabilityBest } from './policy.js';
@@ -816,7 +816,7 @@ export class Sales implements ResolutionListener {
       const own = this.repo.productResults(product.id, 12);
       const ownStats = computeStats(own);
       const useOwn = ownStats.total >= 3;
-      const st = useOwn ? ownStats : computeStats(this.repo.userResolved(sub.id, 12));
+      const st = useOwn ? ownStats : computeStats(streakWindow(this.repo.userResolved(sub.id, 500)));
       if (st.total === 0) return false;
       const what = useOwn ? `${esc(product.name)} ` : '';
       return text(tx(l, `🏆 We won <b>${st.wins}/${st.total}</b> of our last ${what}picks`, `🏆 Hemos ganado <b>${st.wins}/${st.total}</b> de nuestros últimos picks${what ? ` de ${what.trim()}` : ''}`));

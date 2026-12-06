@@ -38,3 +38,49 @@ export function computeStats(resolved: Pick<Publication, 'status'>[]): Stats {
   const total = wins + losses;
   return { wins, losses, draws, total, rate: total ? Math.floor((wins / total) * 100) : 0, run, best };
 }
+
+/** Most results a streak ever shows. */
+export const STREAK_MAX = 20;
+/** Below this hit rate, a streak that ends in two losses starts again from zero. */
+export const STREAK_MIN_RATE = 66;
+
+/**
+ * The streak we show: the best run of recent results, newest first (like the input).
+ * - It always ends at the newest result and never has more than STREAK_MAX results.
+ * - "Best" = the start that leaves us furthest above 2 wins per loss (66%); ties take the longer one.
+ * - When even the best one is under STREAK_MIN_RATE and its last two results are losses,
+ *   the streak restarts: nothing before that point is counted again.
+ */
+export function streakWindow<T extends Pick<Publication, 'status'>>(resolved: T[], max = STREAK_MAX): T[] {
+  const c = [...resolved].reverse(); // oldest first
+  const best = (start: number, end: number): { from: number; wins: number; losses: number } => {
+    let out = { from: end + 1, wins: 0, losses: 0 };
+    let score = -Infinity;
+    let wins = 0;
+    let losses = 0;
+    for (let i = end; i >= start && end - i < max; i--) {
+      if (c[i]!.status === 'won') wins++;
+      else if (c[i]!.status === 'lost') losses++;
+      if (wins - 2 * losses >= score) {
+        score = wins - 2 * losses;
+        out = { from: i, wins, losses };
+      }
+    }
+    return out;
+  };
+  let start = 0;
+  let lastLost = false; // the previous win/loss of the current streak was a loss
+  for (let i = 0; i < c.length; i++) {
+    const st = c[i]!.status;
+    if (st === 'won') lastLost = false;
+    else if (st === 'lost') {
+      const b = best(start, i);
+      if (lastLost && b.wins * 100 < STREAK_MIN_RATE * (b.wins + b.losses)) {
+        start = i + 1;
+        lastLost = false;
+      } else lastLost = true;
+    }
+  }
+  if (start >= c.length) return [];
+  return c.slice(best(start, c.length - 1).from).reverse();
+}

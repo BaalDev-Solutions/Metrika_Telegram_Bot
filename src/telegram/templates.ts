@@ -273,12 +273,13 @@ export function summaryPost(window: SummaryRow[], stats: Stats, botUsername: str
   ].join('\n');
 }
 
-export function statsMessage(stats: Stats, last: Array<{ pick: Pick; status: Publication['status'] }>, l: Lang = 'en'): string {
+export function statsMessage(stats: Stats, last: Array<{ pick: Pick; status: Publication['status'] }>, l: Lang = 'en', all?: Stats): string {
   if (stats.total + stats.draws === 0) return tx(l, '📊 No results yet. Your first picks are on the way.', '📊 Aún no hay resultados. Tus primeros picks están en camino.');
   return [
     tx(l, '📊 <b>Latest stats</b>', '📊 <b>Tus estadísticas</b>'),
     '',
-    tx(l, `Record: ${stats.wins}/${stats.total} ✅  (hit rate ${stats.rate}%)`, `Historial: ${stats.wins}/${stats.total} ✅  (acierto ${stats.rate}%)`),
+    stats.total ? tx(l, `Streak: ${stats.wins}/${stats.total} ✅  (hit rate ${stats.rate}%)`, `Racha: ${stats.wins}/${stats.total} ✅  (acierto ${stats.rate}%)`) : '',
+    all && all.total ? tx(l, `All picks: ${all.wins}/${all.total}  (hit rate ${all.rate}%)`, `Todos los picks: ${all.wins}/${all.total}  (acierto ${all.rate}%)`) : '',
     tx(l, `Current run: ${stats.run} win${stats.run === 1 ? '' : 's'} in a row`, `Racha actual: ${stats.run} ${stats.run === 1 ? 'victoria' : 'victorias seguidas'}`),
     stats.draws ? tx(l, `Draws: ${stats.draws} 🔵`, `Nulas: ${stats.draws} 🔵`) : '',
     '',

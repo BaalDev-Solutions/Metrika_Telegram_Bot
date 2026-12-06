@@ -512,7 +512,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     const premium = access
       ? `\n\n💎 <b>Premium</b> ${renewing ? tx(l, 'renews', 'se renueva el') : tx(l, 'active until', 'activo hasta el')} <b>${fmtShort(access.ends_at).slice(0, 5)}</b> · /subscription`
       : '';
-    await ctx.reply(statsMessage(stats, last, l) + premium, { parse_mode: 'HTML', reply_markup: metrikaButton(metrikaUrl, l, 'stats') });
+    await ctx.reply(statsMessage(stats, last, l, publisher.userRecord(sub.id)) + premium, { parse_mode: 'HTML', reply_markup: metrikaButton(metrikaUrl, l, 'stats') });
   });
 
   // The member's own week, as an image to share (also sent by itself on Mondays after a good week).
