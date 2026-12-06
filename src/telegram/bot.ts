@@ -397,8 +397,8 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       chatId,
       tx(
         l,
-        '🌍 <b>Which country are you in?</b>\nWrite it here. It helps us give you a better experience, like the bookmakers available where you live.',
-        '🌍 <b>¿En qué país estás?</b>\nEscríbelo aquí. Nos ayuda a darte una mejor experiencia, como las casas de apuestas disponibles donde vives.',
+        '🌍 <b>Where are you from?</b>\nWrite your country here, so we can give you the best bets.',
+        '🌍 <b>¿De dónde eres?</b>\nEscribe aquí tu país, para darte las mejores apuestas.',
       ),
       { parse_mode: 'HTML', reply_markup: new InlineKeyboard().text(tx(l, 'Skip', 'Ahora no'), 'country:skip') },
     );
