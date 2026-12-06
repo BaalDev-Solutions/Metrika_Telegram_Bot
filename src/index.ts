@@ -29,6 +29,8 @@ const db = openDb(config.dbPath);
 const repo = new Repo(db);
 // Everything logged while test buttons or simulated payments are on is flagged as test data.
 repo.testMode = config.simulation || config.payments === 'simulated';
+// The owners' own accounts never teach the sales tests.
+repo.learningExcluded = config.adminIds.map(String);
 const engine = createEngine();
 
 const placeholder: Sender = {

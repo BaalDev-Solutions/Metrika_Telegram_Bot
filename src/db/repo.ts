@@ -956,6 +956,12 @@ export class Repo {
   }
 
   /** Per arm: shown, bought, failed (no + expired), pending. */
+  /**
+   * Telegram ids whose decisions the sales tests ignore when learning (the owners' own
+   * accounts: they tap everything while testing and would teach the agent the wrong thing).
+   */
+  learningExcluded: string[] = [];
+
   armStats(policy: string): Array<{ arm: string; shown: number; bought: number; failed: number; pending: number }> {
     return this.db
       .prepare(
@@ -963,9 +969,11 @@ export class Repo {
                 SUM(outcome = 'bought') AS bought,
                 SUM(outcome IN ('no', 'expired')) AS failed,
                 SUM(outcome = 'pending') AS pending
-         FROM sale_decisions WHERE policy = ? GROUP BY arm`,
+         FROM sale_decisions WHERE policy = ?
+           AND subscriber_id NOT IN (SELECT id FROM subscribers WHERE external_id IN (SELECT value FROM json_each(?)))
+         GROUP BY arm`,
       )
-      .all(policy) as unknown as Array<{ arm: string; shown: number; bought: number; failed: number; pending: number }>;
+      .all(policy, JSON.stringify(this.learningExcluded)) as unknown as Array<{ arm: string; shown: number; bought: number; failed: number; pending: number }>;
   }
 
   dueFollowups(now = new Date()): Followup[] {

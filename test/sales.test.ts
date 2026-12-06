@@ -458,3 +458,14 @@ test('admin: paused sales send no offers; paused picks send no picks; grant give
   assert.deepEqual([s.provider, s.amount, s.plan_id], ['admin', 0, 'premium-grant']);
   assert.equal(repo.purchasesBy(sub.id), 0, 'a grant is not a purchase');
 });
+
+test('learning: decisions of the owners\' own accounts are ignored by the sales tests', () => {
+  const { repo, sub } = setup();
+  const owner = repo.upsertSubscriber('999', 'owner');
+  const offer = repo.createOffer({ product_id: 'stake10', price: 4.99, currency: 'EUR', cap: 100, deadline: new Date(Date.now() + 3600_000).toISOString(), reason: 'streak' });
+  repo.insertDecision(sub.id, offer.id, 'product', 'stake10');
+  repo.insertDecision(owner.id, offer.id, 'product', 'stake10');
+  assert.equal(repo.armStats('product')[0]!.shown, 2);
+  repo.learningExcluded = ['999'];
+  assert.equal(repo.armStats('product')[0]!.shown, 1);
+});
