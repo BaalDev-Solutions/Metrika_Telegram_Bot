@@ -26,6 +26,10 @@ export const config = {
   dbPath: process.env.DB_PATH ?? 'data/publisher.db',
   minOdds: num('MIN_ODDS', 1.4),
   picksPerBatch: num('PICKS_PER_BATCH', 3),
+  /** Friends who must join with a member's link for one free STAKE 10. */
+  referralsPerGift: num('REFERRALS_PER_GIFT', 3),
+  /** Public results channel (@name or -100… id) the bot is admin of; empty = off. */
+  channelId: process.env.CHANNEL_ID ?? '',
   summaryMinRun: num('SUMMARY_MIN_RUN', 4),
   /** The user's own win run that starts a sale. */
   saleTriggerRun: num('SALE_TRIGGER_RUN', 3),

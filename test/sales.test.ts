@@ -260,9 +260,9 @@ test('combos: legs settle the combo; buyers get a units breakdown', async () => 
   void sales; void PRODUCTS;
 });
 
-test('referrals: every 5 friends who join → 1 free STAKE 10', async () => {
+test('referrals: every 3 friends who join → 1 free STAKE 10', async () => {
   const { sales, repo, sub, log } = setup();
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 5; i++) {
     const f = repo.upsertSubscriber(`f${i}`, null);
     repo.setReferredBy(f.id, sub.id);
     repo.setLanguage(f.id, 'en');
@@ -270,7 +270,7 @@ test('referrals: every 5 friends who join → 1 free STAKE 10', async () => {
   }
   assert.equal(log.filter((l) => l === 'pick gift').length, 1);
   assert.equal(repo.referralGifts(sub.id), 1);
-  assert.equal(repo.qualifiedReferrals(sub.id), 6);
+  assert.equal(repo.qualifiedReferrals(sub.id), 5);
   assert.ok(!repo.setReferredBy(sub.id, sub.id), 'cannot invite yourself');
 });
 

@@ -125,9 +125,9 @@ test('support agent: Edit sends the owner\'s version; a failed draft falls back 
 });
 
 test('support agent facts: no refunds, guarantee is another pick, real prices', () => {
-  const f = supportFacts(5);
+  const f = supportFacts(3);
   assert.ok(f.includes('There are no refunds'));
   assert.ok(f.includes('free STAKE 10'));
   assert.ok(f.includes('€4.99'));
-  assert.ok(f.includes('every 5 friends'));
+  assert.ok(f.includes('every 3 friends'));
 });

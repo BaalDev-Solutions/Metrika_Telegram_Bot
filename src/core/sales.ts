@@ -453,7 +453,7 @@ export class Sales implements ResolutionListener {
   async onReferralQualified(referrerId: number): Promise<void> {
     const referrer = this.repo.getSubscriberById(referrerId);
     if (!referrer || referrer.status !== 'active') return;
-    const per = this.settings.referralsPerGift ?? 5;
+    const per = this.settings.referralsPerGift ?? 3;
     const joined = this.repo.qualifiedReferrals(referrerId);
     const earned = Math.floor(joined / per);
     this.repo.logEvent(referrerId, 'referral.joined', { joined });

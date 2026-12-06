@@ -337,7 +337,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     if (!repo.getSubscriber(String(ctx.chat.id))?.language) return ctx.reply('Send /start first.');
     // upsert also gives older accounts their invite code.
     const sub = repo.upsertSubscriber(String(ctx.chat.id), ctx.from?.username ?? null);
-    const per = 5;
+    const per = config.referralsPerGift;
     const joined = repo.qualifiedReferrals(sub.id);
     const caption = [
       '🎁 <b>INVITE YOUR FRIENDS</b>',
@@ -363,7 +363,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     if (!repo.getSubscriber(String(ctx.chat!.id))) return;
     const sub = repo.upsertSubscriber(String(ctx.chat!.id), ctx.from.username ?? null);
     repo.logEvent(sub.id, 'share.opened', { from: 'win', odds: ctx.match[1] });
-    await ctx.reply('📣 <b>Share your win</b>\nEvery 5 friends who join = <b>1 free STAKE 10</b>', {
+    await ctx.reply(`📣 <b>Share your win</b>\nEvery ${config.referralsPerGift} friends who join = <b>1 free STAKE 10</b>`, {
       parse_mode: 'HTML',
       reply_markup: shareKeyboard(sub, `✅ I just won @${ctx.match[1]} with METRIKA picks 🔥 Join free:`),
     });
@@ -697,7 +697,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
   });
 
   // Support tickets and owner answers (runs before the testimonial handler below).
-  registerSupport(bot, repo, { drafter: supportDrafter, referralsPerGift: 5 });
+  registerSupport(bot, repo, { drafter: supportDrafter, referralsPerGift: config.referralsPerGift });
 
   // Free text: only used when we asked the member for a testimonial.
   bot.on('message:text', async (ctx) => {

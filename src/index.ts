@@ -82,7 +82,7 @@ if (config.payments === 'kunfupay') {
 const payments = kunfupay ?? new SimulatedPayments(repo);
 const sales = new Sales(repo, publisher, sender, payments, candidates, {
   triggerRun: config.saleTriggerRun,
-  referralsPerGift: 5,
+  referralsPerGift: config.referralsPerGift,
   offerCap: config.offerCap,
   offerMinutes: config.offerMinutes,
   warmupDelayMs: config.warmupDelaySec * 1000,

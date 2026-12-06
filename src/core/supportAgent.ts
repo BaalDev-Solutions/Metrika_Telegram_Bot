@@ -100,7 +100,7 @@ export function supportAgentConfigured(): boolean {
 }
 
 /** Fixed facts about the bot, built from the catalogue so prices never drift. */
-export function supportFacts(referralsPerGift = 5): string {
+export function supportFacts(referralsPerGift = 3): string {
   const p = (id: keyof typeof PRODUCTS) => PRODUCTS[id];
   const prices = (id: keyof typeof PRODUCTS) => (p(id).prices ?? [p(id).price]).map((x) => formatPrice(x, p(id).currency)).join(' / ');
   return [
