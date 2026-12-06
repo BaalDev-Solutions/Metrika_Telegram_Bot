@@ -126,6 +126,14 @@ if (kunfupay) {
   // Subscriptions: unpaid checkouts and agreements near their renewal, every minute (webhook fallback).
   setInterval(() => kp.pollRecurring().catch((e) => console.error('Kunfupay subscription poll failed', e)), 60_000);
   if (config.kunfupayWebhookSecret) webhookRoutes['/webhooks/kunfupay'] = kunfupayWebhookHandler(config.kunfupayWebhookSecret, kp);
+  else {
+    // No signing secret yet (the webhook is being set up): answer 200 so Kunfupay can save and
+    // test the URL, but act on nothing; unsigned events can't be trusted. Polling covers payments.
+    webhookRoutes['/webhooks/kunfupay'] = async (_raw, headers) => {
+      console.log(`Kunfupay webhook received but ignored: set KUNFUPAY_WEBHOOK_SECRET (signed: ${!!headers['x-webhook-signature']})`);
+      return { status: 200, body: { received: true, processed: false } };
+    };
+  }
 }
 setSales(sales);
 
