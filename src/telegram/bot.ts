@@ -488,6 +488,14 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     if (!sub) return ctx.answerCallbackQuery();
     if (repo.hasEvent(sub.id, 'pick.won_too', 'pickId', pickId)) return ctx.answerCallbackQuery(tx(l, '🙌 Already counted. Well played!', '🙌 Ya está contado. ¡Bien jugado!'));
     repo.logEvent(sub.id, 'pick.won_too', { pickId });
+    // The tap stays on the result: the button gets a ✔️ at the end; the other buttons are kept.
+    const rows = ctx.callbackQuery.message?.reply_markup?.inline_keyboard;
+    if (rows) {
+      const marked = rows.map((row) =>
+        row.map((b) => ('callback_data' in b && b.callback_data?.startsWith('won:') ? { ...b, text: tx(l, '🙌 I won too!', '🙌 ¡Yo también gané!') + ' ✔️' } : b)),
+      );
+      await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: marked } }).catch(() => {});
+    }
     await ctx.answerCallbackQuery(tx(l, '🙌 Congratulations! Keep it going.', '🙌 ¡Enhorabuena! A por la siguiente.'));
   });
 

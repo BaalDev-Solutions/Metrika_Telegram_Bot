@@ -102,7 +102,7 @@ export function pickKeyboard(pick: Pick, metrikaUrl: string, simulation: boolean
   kb.url(METRIKA_CTA(l), utm(metrikaUrl, 'pick'));
   // Which picks does this user actually play? (recorded per user)
   kb.row().text(tx(l, '👍 I’m in', '👍 La juego'), `pick:like:${pick.id}`).text(tx(l, '👎 Skip', '👎 Paso'), `pick:dislike:${pick.id}`);
-  if (simulation) kb.row().text('✖️ Loss', `sim:${pick.id}:lost`).text('✅ Win', `sim:${pick.id}:won`);
+  void simulation; // the test Loss / Win buttons were removed from picks: owners settle a pick with /resolve
   return kb;
 }
 
