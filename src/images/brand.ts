@@ -35,6 +35,7 @@ export type Format = keyof typeof FORMATS;
 export const COLORS = {
   bg: '#050706', // near --background, a hint of green
   gold: '#FBBF24', // Metrika amber (advisor accent)
+  fire: '#FF6A1F', // MEGACUOTA: the boldest product
   goldLight: '#F4C947', // --pending
   green: '#00CF78', // --primary / --profit
   greenDark: '#27B086', // brand green (logo, TIPS)
@@ -60,12 +61,14 @@ export const TYPE = {
   label: 17, // tile labels, tag, footer
 } as const;
 
-/** Accent: `gold` = premium/paid, `green` = free content and results. */
-export type Accent = 'gold' | 'green';
+/** Accent: `gold` = premium/paid, `fire` = MEGACUOTA (highest odds), `green` = free content and results. */
+export type Accent = 'gold' | 'green' | 'fire';
 
 export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-const accentColor = (a: Accent) => (a === 'gold' ? COLORS.goldLight : COLORS.green);
+const accentColor = (a: Accent) => (a === 'gold' ? COLORS.goldLight : a === 'fire' ? COLORS.fire : COLORS.green);
+/** The shaded fill of an accent (tag pill, primary tile, accent words). */
+export const accentShade = (a: Accent) => (a === 'gold' ? 'url(#shadeGold)' : a === 'fire' ? 'url(#shadeFire)' : 'url(#shadeGreen)');
 
 function defs(W: number, H: number, accent: Accent): string {
   const a = accentColor(accent);
@@ -95,6 +98,9 @@ function defs(W: number, H: number, accent: Accent): string {
     </linearGradient>
     <linearGradient id="shadeGold" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#FFF1A8"/><stop offset="50%" stop-color="${COLORS.gold}"/><stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+    <linearGradient id="shadeFire" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFE08A"/><stop offset="45%" stop-color="${COLORS.fire}"/><stop offset="100%" stop-color="#B91C1C"/>
     </linearGradient>
     <linearGradient id="shadeRed" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#FF5A6E"/><stop offset="100%" stop-color="#B80020"/>
@@ -139,7 +145,7 @@ export function frame(opts: { accent: Accent; tag: string; content: string; form
   <rect x="${W * 0.12}" y="22.5" width="${W * 0.76}" height="4" fill="url(#topline)"/>
   <image href="${LOGO.href}" x="${M}" y="62" height="44" width="${Math.round(44 * LOGO.ratio)}"/>
   <g font-family="${FONT_DISPLAY}" font-weight="900">
-    <rect x="${W - M - tagW}" y="62" width="${tagW}" height="44" rx="10" fill="url(#${opts.accent === 'gold' ? 'shadeGold' : 'shadeGreen'})" filter="url(#softShade)"/>
+    <rect x="${W - M - tagW}" y="62" width="${tagW}" height="44" rx="10" fill="${accentShade(opts.accent)}" filter="url(#softShade)"/>
     <text x="${W - M - tagW / 2}" y="91" text-anchor="middle" font-size="${TYPE.label + 1}" fill="${COLORS.inkOnGreen}" letter-spacing="2">${tag}</text>
   </g>
   ${opts.content}
@@ -151,8 +157,8 @@ export function frame(opts: { accent: Accent; tag: string; content: string; form
 }
 
 /** Shaded fills for headlines: vertical light-to-dark gradients. */
-export type Shade = 'white' | 'green' | 'gold' | 'red';
-const SHADE: Record<Shade, string> = { white: 'url(#shadeWhite)', green: 'url(#shadeGreen)', gold: 'url(#shadeGold)', red: 'url(#shadeRed)' };
+export type Shade = 'white' | 'green' | 'gold' | 'red' | 'fire';
+const SHADE: Record<Shade, string> = { white: 'url(#shadeWhite)', green: 'url(#shadeGreen)', gold: 'url(#shadeGold)', red: 'url(#shadeRed)', fire: 'url(#shadeFire)' };
 
 /**
  * Big left-aligned headline in the heavy display face, shaded and with a hard black drop
@@ -182,6 +188,8 @@ export interface Tile {
   primary?: boolean;
   /** Value struck through (a real usual price only). */
   strike?: boolean;
+  /** Filled green: a good win streak (3 in a row or more). Allowed next to the primary tile. */
+  streak?: boolean;
 }
 
 /** Estimated width of a tile from its text (Inter metrics, rounded up). */
@@ -196,16 +204,18 @@ export function tileWidth(t: Tile): number {
 export function tiles(items: Tile[], y: number, accent: Accent, height = 104): string {
   const gap = 16;
   let x = CANVAS.margin;
-  const a = accent === 'gold' ? 'url(#shadeGold)' : 'url(#shadeGreen)';
+  const a = accentShade(accent);
   const parts = items.map((t) => {
     const w = tileWidth(t);
-    const bg = t.primary
-      ? `<rect x="${x}" y="${y}" width="${w}" height="${height}" rx="16" fill="${a}" filter="url(#softShade)"/>`
+    const filled = t.primary || t.streak;
+    const fill = t.streak ? 'url(#shadeGreen)' : a;
+    const bg = filled
+      ? `<rect x="${x}" y="${y}" width="${w}" height="${height}" rx="16" fill="${fill}" filter="url(#softShade)"/>`
       : `<rect x="${x}" y="${y}" width="${w}" height="${height}" rx="16" fill="#141816" stroke="${COLORS.line}" stroke-opacity="0.22" stroke-width="2" filter="url(#softShade)"/>`;
-    const ink = t.primary ? COLORS.inkOnGreen : COLORS.ink;
+    const ink = filled ? COLORS.inkOnGreen : COLORS.ink;
     const labelY = y + height * 0.36;
     const valueY = y + height * 0.78;
-    const label = `<text x="${x + 28}" y="${labelY}" font-size="${TYPE.label - 1}" font-weight="600" letter-spacing="2.5" fill="${t.primary ? COLORS.inkOnGreen : COLORS.inkMuted}" fill-opacity="${t.primary ? 0.75 : 1}">${esc(t.label.toUpperCase())}</text>`;
+    const label = `<text x="${x + 28}" y="${labelY}" font-size="${TYPE.label - 1}" font-weight="600" letter-spacing="2.5" fill="${filled ? COLORS.inkOnGreen : COLORS.inkMuted}" fill-opacity="${filled ? 0.75 : 1}">${esc(t.label.toUpperCase())}</text>`;
     const value = `<text x="${x + 28}" y="${valueY}" font-family="${FONT_DISPLAY}" font-size="${TYPE.value}" font-weight="900" fill="${ink}">${esc(t.value)}</text>`;
     const strike = t.strike
       ? `<rect x="${x + 24}" y="${valueY - 15}" width="${t.value.length * 24.5}" height="5" fill="${COLORS.loss}"/>`

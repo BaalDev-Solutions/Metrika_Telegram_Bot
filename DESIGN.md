@@ -30,10 +30,24 @@ fills, hard shadows, one accent per image on a near-black panel.
 | `gold` (shade `#FFF1A8` → `#FBBF24` → `#D97706`) | Paid / premium products, invites |
 | `green` (shade `#5BFFB4` → `#00CF78` → `#008F55`) | Free picks, streaks, wins |
 | `white` (shade `#FFFFFF` → `#C9CFCC`) | Headline words that are not the accent |
+| `fire` (shade `#FFE08A` → `#FF6A1F` → `#B91C1C`) | MEGACUOTA only |
 | `loss` red `#EE0B2A` | ✖️ results and struck prices only |
 | `draw` grey `#717171` | Draw / void results only |
 
 No other colours or fonts.
+
+## Rules from the owner for sales images
+
+1. **The odds come first.** On every SUPERODDS image the odds are the biggest element on the
+   canvas (combined odds when the combo is known, the product's range otherwise), in the
+   product's accent shade with a hard shadow. Nothing else may compete with them.
+2. **Show a good streak.** When the user's own current run is **3 wins in a row or more**, the
+   image shows it in a filled green tile (`STREAK · 4 IN A ROW` with the record, e.g. `7/9`).
+   Below 3 the tile is left out: never show a weak streak.
+3. **One accent per product.** SAFE SUPERODDS = `gold`, MEGACUOTA = `fire` (orange-red), so the
+   two products never look alike. The price stays the one filled accent tile.
+
+Template: `src/images/superoddsCard.ts` (offers and delivered combos).
 
 ## What the design agent may choose
 

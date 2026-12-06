@@ -16,7 +16,8 @@ import type { AdminStats } from '../core/adminStats.js';
 import { registerAdminPanel, type AdminDeps } from './admin.js';
 import { buildProfile } from '../core/profile.js';
 import { fmtUnits } from '../core/units.js';
-import { comboCardPng, premiumCardPng, productCardPng } from '../images/productCard.js';
+import { premiumCardPng, productCardPng } from '../images/productCard.js';
+import { superoddsCardPng } from '../images/superoddsCard.js';
 import { PREMIUM } from '../core/plans.js';
 import { inviteCardPng } from '../images/inviteCard.js';
 import { PRODUCTS, formatPrice } from '../core/products.js';
@@ -126,7 +127,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       // Combos get our own combo card; single picks the official Metrika card.png. Each image
       // is fetched and uploaded once per pick, however many subscribers receive it.
       const id = pick.legs?.length
-        ? await media.send(`combo:${product?.id ?? 'combo'}:${pick.id}`, () => comboCardPng(product ?? PRODUCTS.superodds, pick), photoTo(sub.external_id, extra))
+        ? await media.send(`combo:${product?.id ?? 'combo'}:${pick.id}`, () => superoddsCardPng(product ?? PRODUCTS.superodds, { odds: pick.odds, legs: pick.legs?.length }), photoTo(sub.external_id, extra))
         : await media.send(`card:${pick.id}`, async () => (await engine.getCardImage?.(pick.id, 'en')) ?? null, photoTo(sub.external_id, extra));
       // No card available: the sample card (also uploaded once).
       return id ?? (await media.send('sample-card', () => readFileSync(SAMPLE_CARD), photoTo(sub.external_id, extra)))!;
@@ -154,8 +155,19 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     async sendOffer(sub, offer, product, offerCtx) {
       const { text, keyboard } = offerPost(offer, product, offerCtx);
       // Product image (template with real catalog data), uploaded once per product and price.
-      const key = `offer:${product.id}:${offerCtx.price}:${offerCtx.referencePrice ?? ''}`;
       const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: keyboard };
+      if (product.kind === 'combo') {
+        // SUPERODDS: the odds are the hero, plus the user's streak when it is 3+ (per user image).
+        const r = offerCtx.record;
+        const streak = r && r.run >= 3 ? `${r.wins}/${r.total}/${r.run}` : '';
+        const key = `offer:${product.id}:${offerCtx.price}:${offerCtx.referencePrice ?? ''}:${offerCtx.odds ?? ''}:${offerCtx.legs ?? ''}:${streak}`;
+        return (await media.send(
+          key,
+          () => superoddsCardPng(product, { odds: offerCtx.odds, legs: offerCtx.legs, price: offerCtx.price, reference: offerCtx.referencePrice, record: r }, 'Premium pick'),
+          photoTo(sub.external_id, extra),
+        ))!;
+      }
+      const key = `offer:${product.id}:${offerCtx.price}:${offerCtx.referencePrice ?? ''}`;
       return (await media.send(key, () => productCardPng(product, offerCtx.price, offerCtx.referencePrice), photoTo(sub.external_id, extra)))!;
     },
     async sendPlans(sub, view) {

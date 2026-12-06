@@ -53,26 +53,6 @@ export function productCardPng(product: Product, price = product.price, referenc
   return png;
 }
 
-/** Card for a delivered combo: product name, combined odds and number of selections. */
-export function comboCardPng(product: Product, combo: { odds: number; legs?: unknown[] }): Buffer {
-  const svg = frame({
-    accent: 'gold',
-    tag: 'Premium combo',
-    content: `
-  ${hero(accentLastWord(product.name, 'gold'), 330, heroFontSize(product.name), 'white')}
-  ${subtitle('Combo + stake 10 singles', 392)}
-  ${tiles(
-    [
-      { label: 'Selections', value: String(combo.legs?.length ?? 0) },
-      { label: 'Combined odds', value: `@${combo.odds.toFixed(2)}`, primary: true },
-    ],
-    440,
-    'gold',
-  )}`,
-  });
-  return renderPng(svg);
-}
-
 /** Premium plans card: what it includes and the three prices. */
 export function premiumCardPng(name: string, tagline: string, plans: Array<{ label: string; price: string; best?: boolean }>): Buffer {
   const rest = name.replace(/^PREMIUM\s*/i, '');

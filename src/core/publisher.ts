@@ -29,6 +29,12 @@ export interface OfferContext {
   headline?: string;
   /** Usual price shown struck through (only when it is a price really charged). */
   referencePrice?: number;
+  /** Odds of the pick (or combo) reserved for this user: the image's hero. */
+  odds?: number;
+  /** Number of selections, for combos. */
+  legs?: number;
+  /** The user's own record when the offer is made (wins / total, current run). */
+  record?: { wins: number; total: number; run: number };
 }
 
 export interface Sender {

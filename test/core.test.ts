@@ -7,6 +7,8 @@ import { openDb } from '../src/db/index.js';
 import { Repo } from '../src/db/repo.js';
 import { MockEngine } from '../src/engine/mockEngine.js';
 import type { Pick } from '../src/engine/types.js';
+import { superoddsCardSvg } from '../src/images/superoddsCard.js';
+import { PRODUCTS } from '../src/core/products.js';
 
 const future = new Date(Date.now() + 3 * 3600_000).toISOString();
 const mk = (id: string, odds: number, confidence: number, extra: Partial<Pick> = {}): Pick => ({
@@ -195,4 +197,12 @@ test('media: an image is loaded and uploaded once, then reused by file id', asyn
   assert.equal(sent.filter((s) => s === 'upload').length, 1, 'uploaded to Telegram once');
   assert.equal(sent.filter((s) => s === 'id:F1').length, 999);
   assert.equal(await cache.send('card:missing', async () => null, sendPhoto), null);
+});
+
+test('superodds image: odds are the hero, streak shown only from 3 in a row', () => {
+  const svg = (run: number) => superoddsCardSvg(PRODUCTS.superodds, { odds: 3.12, legs: 2, price: 19.99, record: { wins: 7, total: 9, run } }, 'Premium pick');
+  assert.ok(svg(4).includes('@3.12'));
+  assert.ok(svg(3).includes('STREAK · 3 IN A ROW'));
+  assert.ok(!svg(2).includes('STREAK'), 'a run under 3 is never shown');
+  assert.ok(superoddsCardSvg(PRODUCTS.megacuota, {}, 'x').includes('6.00–15.00'), 'range when the odds are unknown');
 });

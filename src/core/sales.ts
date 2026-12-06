@@ -448,7 +448,11 @@ export class Sales implements ResolutionListener {
       sub,
       null,
       'offer',
-      () => this.sender.sendOffer(sub, offer, product, { run, taken, checkout, price, headline, referencePrice }),
+      () => {
+        const s = this.publisher.userStats(sub.id);
+        const record = { wins: s.wins, total: s.total, run: s.run };
+        return this.sender.sendOffer(sub, offer, product, { run, taken, checkout, price, headline, referencePrice, odds: pick.odds, legs: pick.legs?.length, record });
+      },
       { offerId: offer.id, product: product.id, price, referencePrice, reason, run, headline: copy?.id, pickOdds: pick.odds, purchasesBefore: this.repo.purchasesBy(sub.id) },
     );
     if (ok) {

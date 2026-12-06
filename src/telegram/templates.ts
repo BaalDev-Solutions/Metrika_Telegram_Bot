@@ -148,7 +148,9 @@ export function offerPost(offer: Offer, product: Product, ctx: OfferContext): { 
     head,
     '',
     `⭐ <b>${esc(product.name)}</b>`,
-    `🎯 Odds <b>${product.minOdds.toFixed(2)}–${product.maxOdds.toFixed(2)}</b>` + (product.kind === 'combo' ? ' · combo + stake 10 singles' : ''),
+    (product.kind === 'combo' && ctx.odds
+      ? `🎯 Odds <b>@${ctx.odds.toFixed(2)}</b>`
+      : `🎯 Odds <b>${product.minOdds.toFixed(2)}–${product.maxOdds.toFixed(2)}</b>`) + (product.kind === 'combo' ? ' · combo + stake 10 singles' : ''),
     '',
     ...priceLines(ctx.price, offer.currency, ctx.referencePrice),
     ...(product.guarantee ? [`🔐 <b>GUARANTEE:</b> ${esc(product.guarantee)}`] : []),
