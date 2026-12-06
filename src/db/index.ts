@@ -286,6 +286,8 @@ export function openDb(path: string): DB {
   addColumn(db, 'subscribers', 'ref_code', 'TEXT');
   addColumn(db, 'subscribers', 'referred_by', 'INTEGER');
   addColumn(db, 'subscribers', 'referral_gifts', 'INTEGER NOT NULL DEFAULT 0');
+  // Blocked by an owner (/block): unlike /stop, the member cannot come back with /start.
+  addColumn(db, 'subscribers', 'banned', 'INTEGER NOT NULL DEFAULT 0');
   // Access periods paid by a recurring agreement point to it.
   addColumn(db, 'subscriptions', 'recurring_id', 'INTEGER');
   // Support agent: the drafted answer waiting for an owner's approval.

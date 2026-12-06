@@ -351,6 +351,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     if (!ctx.from) return;
     const isNew = !repo.getSubscriber(String(ctx.chat.id));
     const sub = repo.upsertSubscriber(String(ctx.chat.id), ctx.from.username ?? null);
+    if (sub.banned) return; // blocked by an owner: no way back in
     const payload = ctx.match.trim();
     if (isNew) {
       repo.touchSubscriber(sub.id, {
@@ -389,7 +390,9 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
   bot.callbackQuery(/^lang:(\w+)$/, async (ctx) => {
     const code = ctx.match[1]!;
     const sub = repo.upsertSubscriber(String(ctx.chat!.id), ctx.from.username ?? null);
+    if (sub.banned) return ctx.answerCallbackQuery();
     const firstTime = !sub.language;
+    const returning = !firstTime && sub.status !== 'active'; // had sent /stop and is back
     repo.setLanguage(sub.id, code);
     repo.logEvent(sub.id, 'user.language', { language: code, firstTime });
     // A friend who followed an invite link counts once they choose a language.
@@ -399,6 +402,14 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     // Spoken today: English and Spanish. Other choices are served in English for now.
     const langSet = tx(l, `✅ Language set: ${label}`, `✅ Idioma: ${label}`) + (SUPPORTED.includes(code as Lang) ? '' : '\n\n(For now the bot speaks English.)');
     await ctx.answerCallbackQuery();
+    if (returning) {
+      // Back after /stop: say so and send a pick right away, like a newcomer.
+      await ctx.editMessageText(langSet);
+      repo.logEvent(sub.id, 'user.returned', {});
+      await ctx.reply(tx(l, '👋 <b>Welcome back!</b> Your picks are on again.', '👋 <b>¡Bienvenido de nuevo!</b> Tus picks vuelven a estar activos.'), { parse_mode: 'HTML' });
+      await publisher.sendFirstPick(repo.getSubscriberById(sub.id)!).catch(() => null);
+      return;
+    }
     if (!firstTime) {
       await ctx.editMessageText(langSet);
       return;

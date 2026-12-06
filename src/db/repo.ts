@@ -7,6 +7,8 @@ export interface Subscriber {
   external_id: string;
   username: string | null;
   language: string | null;
+  /** 1 = blocked by an owner; /start does not bring them back. */
+  banned: number;
   status: 'active' | 'blocked';
   state: string;
   awaiting: string | null;
@@ -276,7 +278,8 @@ export class Repo {
   }
 
   setLanguage(id: number, language: string): void {
-    this.db.prepare(`UPDATE subscribers SET language = ?, status = 'active', state = 'free' WHERE id = ?`).run(language, id);
+    // A member blocked by an owner keeps that status whatever they tap.
+    this.db.prepare(`UPDATE subscribers SET language = ?, status = CASE WHEN banned = 1 THEN status ELSE 'active' END, state = CASE WHEN banned = 1 THEN state ELSE 'free' END WHERE id = ?`).run(language, id);
   }
 
   setState(id: number, state: string): void {
@@ -560,9 +563,15 @@ export class Repo {
   }
 
   /** Brings a blocked user back (admin action or the user unblocked the bot). */
+  /** Owner block: stops everything and survives /start (see setUnblocked). */
+  setBanned(id: number): void {
+    this.setBlocked(id);
+    this.db.prepare(`UPDATE subscribers SET banned = 1 WHERE id = ?`).run(id);
+  }
+
   setUnblocked(id: number): void {
     this.db
-      .prepare(`UPDATE subscribers SET status = 'active', state = CASE WHEN language IS NULL THEN 'new' ELSE 'free' END, blocked_at = NULL WHERE id = ?`)
+      .prepare(`UPDATE subscribers SET banned = 0, status = 'active', state = CASE WHEN language IS NULL THEN 'new' ELSE 'free' END, blocked_at = NULL WHERE id = ?`)
       .run(id);
   }
 

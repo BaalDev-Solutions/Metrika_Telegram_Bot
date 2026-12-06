@@ -273,3 +273,17 @@ test('channel: each free pick is posted once, then its result as a reply; Premiu
   assert.equal(posts[1], `result ${free!.id} won reply→501`);
   assert.deepEqual(await publisher.syncChannel(), { picks: 0, results: 0 });
 });
+
+test('block: a member blocked by an owner cannot come back with /start; /stop can', () => {
+  const repo = new Repo(openDb(':memory:'));
+  const a = repo.upsertSubscriber('1', 'ana');
+  repo.setLanguage(a.id, 'en');
+  repo.setBlocked(a.id); // /stop
+  repo.setLanguage(a.id, 'en'); // /start again
+  assert.equal(repo.getSubscriberById(a.id)!.status, 'active');
+  repo.setBanned(a.id); // owner /block
+  repo.setLanguage(a.id, 'es');
+  assert.deepEqual([repo.getSubscriberById(a.id)!.status, repo.getSubscriberById(a.id)!.banned], ['blocked', 1]);
+  repo.setUnblocked(a.id);
+  assert.deepEqual([repo.getSubscriberById(a.id)!.status, repo.getSubscriberById(a.id)!.banned], ['active', 0]);
+});

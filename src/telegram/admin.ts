@@ -420,7 +420,7 @@ export function registerAdminPanel(bot: Bot, deps: AdminDeps): void {
     if (!isOwner(ctx.from?.id)) return;
     const user = find(ctx.match.trim());
     if (!user) return ctx.reply('Usage: /block <id or @username>');
-    repo.setBlocked(user.id);
+    repo.setBanned(user.id);
     audit(ctx, 'block', { userId: user.id });
     await ctx.reply(`⛔ ${who(user)} will not receive anything more. Undo with /unblock ${user.id}`, { parse_mode: 'HTML' });
   });
