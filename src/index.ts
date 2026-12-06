@@ -187,6 +187,13 @@ setSales(sales);
 // of language overrides both for their chat (set when they choose it).
 await bot.api.setMyCommands(commandMenu('en', config.simulation));
 await bot.api.setMyCommands(commandMenu('es', config.simulation), { language_code: 'es' });
+// Members who already chose a language have their own menu: refresh it too, so a change in the menu reaches them.
+for (const u of repo.allSubscribers()) {
+  if (!u.language || u.status !== 'active') continue;
+  await bot.api
+    .setMyCommands(commandMenu(u.language === 'es' ? 'es' : 'en', config.simulation), { scope: { type: 'chat', chat_id: Number(u.external_id) } })
+    .catch(() => undefined);
+}
 if (config.adminIds.length === 0) console.warn('ADMIN_IDS is empty: /admin is disabled and the test commands are open to everybody.');
 
 // Metrika webhooks (batch.published, pick.resolved) when a signing secret is set.

@@ -18,15 +18,15 @@ import { fmtDateTime, fmtShort, tx, type Lang } from '../core/i18n.js';
 /** The bot's command menu, as the member reads it. */
 export function commandMenu(l: Lang, simulation = false): Array<{ command: string; description: string }> {
   return [
-    { command: 'start', description: tx(l, 'Choose language and get picks', 'Elegir idioma y recibir picks') },
-    { command: 'stats', description: tx(l, 'Your stats', 'Tus estadísticas') },
-    { command: 'subscription', description: tx(l, 'Premium: 5–10 picks + STAKE 10 daily', 'Premium: 5–10 picks + STAKE 10 al día') },
-    { command: 'invite', description: tx(l, 'Invite friends, earn free picks', 'Invita a amigos y gana picks gratis') },
-    { command: 'recap', description: tx(l, 'Your week, ready to share', 'Tu semana, lista para compartir') },
-    { command: 'support', description: tx(l, 'Write to us: opinions, problems, ideas', 'Escríbenos: opiniones, problemas, ideas') },
-    { command: 'stop', description: tx(l, 'Stop receiving picks', 'Dejar de recibir picks') },
+    { command: 'start', description: tx(l, '🚀 Choose language and get picks', '🚀 Elegir idioma y recibir picks') },
+    { command: 'stats', description: tx(l, '📊 Your stats', '📊 Tus estadísticas') },
+    { command: 'subscription', description: tx(l, '⭐️ Premium: 5–10 picks + STAKE 10 daily', '⭐️ Premium: 5–10 picks + STAKE 10 al día') },
+    { command: 'invite', description: tx(l, '🫂 Invite friends, earn free picks', '🫂 Invita a amigos y gana picks gratis') },
+    { command: 'recap', description: tx(l, '🗓 Your week, ready to share', '🗓 Tu semana, lista para compartir') },
+    { command: 'support', description: tx(l, '🆘 Write to us: opinions, problems, ideas', '🆘 Escríbenos: opiniones, problemas, ideas') },
+    { command: 'stop', description: tx(l, '🔕 Stop receiving picks', '🔕 Dejar de recibir picks') },
     ...(simulation ? [{ command: 'sim', description: 'Simulation: next pick' }] : []),
-    { command: 'help', description: tx(l, 'All commands', 'Todos los comandos') },
+    { command: 'help', description: tx(l, '❓ All commands', '❓ Todos los comandos') },
   ];
 }
 
