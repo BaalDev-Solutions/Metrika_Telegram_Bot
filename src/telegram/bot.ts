@@ -787,6 +787,21 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     const sub = repo.getSubscriber(String(ctx.chat!.id));
     const [, vote, pickId] = ctx.match;
     if (sub) repo.logEvent(sub.id, 'pick.vote', { pickId, vote });
+    // The choice stays on the pick: the tapped button gets a ✅, the other goes back to normal.
+    // Every other button (operator, Metrika) is kept as it is.
+    const l = L(ctx);
+    const rows = ctx.callbackQuery.message?.reply_markup?.inline_keyboard;
+    if (rows) {
+      const marked = rows.map((row) =>
+        row.map((b) => {
+          const data = 'callback_data' in b ? b.callback_data : undefined;
+          if (data?.startsWith('pick:like:')) return { ...b, text: vote === 'like' ? tx(l, '✅ I’m in', '✅ La juego') : tx(l, '👍 I’m in', '👍 La juego') };
+          if (data?.startsWith('pick:dislike:')) return { ...b, text: vote === 'dislike' ? tx(l, '✅ Skip', '✅ Paso') : tx(l, '👎 Skip', '👎 Paso') };
+          return b;
+        }),
+      );
+      await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: marked } }).catch(() => {}); // same choice twice: nothing to change
+    }
     // A pop-up in the middle of the screen: the small toast was too easy to miss.
     await ctx.answerCallbackQuery({
       text:
