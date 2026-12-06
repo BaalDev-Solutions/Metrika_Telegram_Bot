@@ -466,6 +466,8 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     }
     if (!firstTime) {
       await ctx.editMessageText(langSet);
+      // Members from before the country question are asked the first time they pass through here.
+      if (!sub.country) await askCountry(ctx.chat!.id, sub.id, l).catch(() => undefined);
       return;
     }
     await ctx.editMessageText(langSet);
