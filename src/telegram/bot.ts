@@ -787,7 +787,14 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     const sub = repo.getSubscriber(String(ctx.chat!.id));
     const [, vote, pickId] = ctx.match;
     if (sub) repo.logEvent(sub.id, 'pick.vote', { pickId, vote });
-    await ctx.answerCallbackQuery(vote === 'like' ? tx(L(ctx), '👍 Good luck!', '👍 ¡Suerte!') : tx(L(ctx), '👎 Noted', '👎 Anotado'));
+    // A pop-up in the middle of the screen: the small toast was too easy to miss.
+    await ctx.answerCallbackQuery({
+      text:
+        vote === 'like'
+          ? tx(L(ctx), "👍 Good luck! We'll tell you the result.", '👍 ¡Suerte! Te avisamos con el resultado.')
+          : tx(L(ctx), '👎 Noted. The next pick is coming soon.', '👎 Anotado. El siguiente pick llega pronto.'),
+      show_alert: true,
+    });
   });
 
   bot.command('users', async (ctx) => {
