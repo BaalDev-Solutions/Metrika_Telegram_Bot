@@ -214,6 +214,7 @@ const E: Proto = {
     const x = -((time * 110) % (SLOT * TICK.length));
     const items = Array.from({ length: 7 }, (_, k) => {
       const cx = x + k * SLOT + SLOT / 2;
+      if (cx < -SLOT / 2 || cx > W + SLOT / 2) return ''; // fully off-canvas text crashes the renderer
       return `<text x="${cx}" y="${H - 28}" text-anchor="middle" font-family="${FONT_DISPLAY}" font-size="20" letter-spacing="1" fill="${COLORS.inkOnGreen}">${TICK[k % TICK.length]}</text><text x="${cx + SLOT / 2}" y="${H - 28}" text-anchor="middle" font-family="${FONT_DISPLAY}" font-size="20" fill="${COLORS.inkOnGreen}" opacity="0.5">///</text>`;
     }).join('');
     const ticker = `<rect x="0" y="${H - 62}" width="${W}" height="50" fill="${GREEN}"/>${items}`;
