@@ -1,7 +1,7 @@
 import type { Repo } from '../db/repo.js';
 import type { Publisher } from '../core/publisher.js';
 import type { WebhookHandler } from '../webhooks.js';
-import { verifyMetrikaWebhookSignature, type MetrikaWebhookEvent } from './metrikaEngine.js';
+import { scoreText, verifyMetrikaWebhookSignature, type MetrikaWebhookEvent } from './metrikaEngine.js';
 
 /**
  * POST /webhooks/metrika: METRIKA picks feed events.
@@ -43,7 +43,7 @@ export async function handleMetrikaEvent(event: MetrikaWebhookEvent, publisher: 
   } else if (event.event === 'pick.resolved') {
     const { pickId, status, score } = event.data;
     if (pickId && (status === 'won' || status === 'lost' || status === 'void')) {
-      await publisher.resolve({ pickId, status, score: score ?? undefined });
+      await publisher.resolve({ pickId, status, score: scoreText(score) });
     }
   }
 }

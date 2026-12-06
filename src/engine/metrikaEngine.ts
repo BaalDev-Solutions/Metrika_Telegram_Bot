@@ -194,8 +194,22 @@ export function toPick(raw: unknown, lang: string, operators: Map<string, Operat
     operator,
     analysis: String(analysis),
     status: (r.status ?? 'open') as PickStatus,
-    score: r.score ?? undefined,
+    score: scoreText(r.score),
   };
+}
+
+/**
+ * The final score as text. The feed sends an object ({ home, away, decidedOnPenalties }),
+ * older payloads a plain string; anything else is ignored.
+ */
+export function scoreText(score: unknown): string | undefined {
+  if (typeof score === 'string') return score || undefined;
+  if (score && typeof score === 'object') {
+    const s = score as { home?: unknown; away?: unknown; decidedOnPenalties?: unknown };
+    if (s.home == null || s.away == null) return undefined;
+    return `${s.home}-${s.away}${s.decidedOnPenalties ? ' (pens)' : ''}`;
+  }
+  return undefined;
 }
 
 /**
@@ -230,7 +244,8 @@ export interface MetrikaWebhookEvent {
     batchId?: string;
     pickId?: string;
     status?: string;
-    score?: string | null;
+    /** A string or { home, away, decidedOnPenalties }; read it with scoreText(). */
+    score?: unknown;
     [k: string]: unknown;
   };
 }

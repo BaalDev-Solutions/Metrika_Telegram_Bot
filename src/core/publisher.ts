@@ -230,7 +230,8 @@ export class Publisher {
   ): Promise<{ replies: number; summarySent: boolean }> {
     // The result is stored first; the replies are then sent from the database, so a crash
     // in the middle is finished later by reconcile().
-    this.repo.resolvePublication(pub.id, status, score ?? null);
+    // Only text is stored: a result must never fail to save because of the score's shape.
+    this.repo.resolvePublication(pub.id, status, typeof score === 'string' ? score : null);
     return this.sendOwedResults(pub.id);
   }
 

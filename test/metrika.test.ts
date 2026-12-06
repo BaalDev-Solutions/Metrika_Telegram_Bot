@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { MetrikaApiError, MetrikaEngine, verifyMetrikaWebhookSignature } from '../src/engine/metrikaEngine.js';
+import { MetrikaApiError, MetrikaEngine, scoreText, verifyMetrikaWebhookSignature } from '../src/engine/metrikaEngine.js';
 import { metrikaWebhookHandler } from '../src/engine/metrikaWebhook.js';
 import { openDb } from '../src/db/index.js';
 import { Repo } from '../src/db/repo.js';
@@ -45,6 +45,22 @@ test('metrika: latest batch with picks, operator from catalog, ETag → 304 reus
 
   const again = await engine.getLatestBatch();
   assert.equal(again, batch, '304 returns the cached batch');
+});
+
+test('metrika: a settled pick carries the score as text (the feed sends an object)', async () => {
+  fakeMetrika({
+    '/api/v1/external/picks/p-1': () =>
+      json({ ...PICK, status: 'lost', score: { home: 3, away: 1, decidedOnPenalties: false } }),
+    '/api/v1/external/picks/operators': () => json([]),
+  });
+  const pick = await new MetrikaEngine('https://www.metrika.tips', 'mka_test').getPick('p-1');
+  assert.equal(pick!.status, 'lost');
+  assert.equal(pick!.score, '3-1');
+
+  assert.equal(scoreText({ home: 0, away: 0, decidedOnPenalties: true }), '0-0 (pens)');
+  assert.equal(scoreText('2-0'), '2-0');
+  assert.equal(scoreText(null), undefined);
+  assert.equal(scoreText({ home: 1 }), undefined);
 });
 
 test('metrika: ticket 409 (not won) → null; 429 pauses calls with Retry-After', async () => {
