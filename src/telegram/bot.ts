@@ -29,6 +29,7 @@ import { inviteCardPng } from '../images/inviteCard.js';
 import { PRODUCTS, formatPrice } from '../core/products.js';
 import {
   LANGUAGES,
+  commandMenu,
   utm,
   planLabel,
   welcomeMessage,
@@ -403,6 +404,8 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     // Spoken today: English and Spanish. Other choices are served in English for now.
     const langSet = tx(l, `✅ Language set: ${label}`, `✅ Idioma: ${label}`) + (SUPPORTED.includes(code as Lang) ? '' : '\n\n(For now the bot speaks English.)');
     await ctx.answerCallbackQuery();
+    // The command menu in the language they chose (Telegram would otherwise use the app's language).
+    await bot.api.setMyCommands(commandMenu(l, simulation), { scope: { type: 'chat', chat_id: ctx.chat!.id } }).catch(() => undefined);
     if (returning) {
       // Back after /stop: say so and send a pick right away, like a newcomer.
       await ctx.editMessageText(langSet);
@@ -419,7 +422,8 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     // Welcome: the real record, what they get, and a first pick right now (no wait for the next batch).
     const fresh = repo.getSubscriberById(sub.id)!;
     const record = await engine.getRecord?.().catch(() => null) ?? null;
-    await ctx.reply(welcomeMessage(record, config.picksPerBatch, l), { parse_mode: 'HTML' });
+    // "Your first pick" is only promised when one can really be sent now.
+    await ctx.reply(welcomeMessage(record, config.picksPerBatch, l, await publisher.hasOpenPick()), { parse_mode: 'HTML' });
     const first = await publisher.sendFirstPick(fresh).catch((e) => (console.error('first pick failed', e instanceof Error ? e.message : e), null));
     repo.logEvent(sub.id, 'user.welcomed', { firstPick: first?.id ?? null });
     if (!first) {

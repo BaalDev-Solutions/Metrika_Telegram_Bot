@@ -53,10 +53,15 @@ export function registerSupport(bot: Bot, repo: Repo, opts: { drafter?: SupportD
     if (!ticket || !member) return false;
     try {
       const l = langOf(member.language);
-      await bot.api.sendMessage(member.external_id, [`💬 <b>${tx(l, 'METRIKA SUPPORT', 'SOPORTE METRIKA')}</b> · ticket #${ticket.id}`, '', text].join('\n'), {
-        parse_mode: 'HTML',
-        reply_markup: new InlineKeyboard().text(tx(l, '✍️ Write again', '✍️ Escribir de nuevo'), 'sup:new'),
-      });
+      const head = `💬 <b>${tx(l, 'METRIKA SUPPORT', 'SOPORTE METRIKA')}</b> · ticket #${ticket.id}`;
+      const reply_markup = new InlineKeyboard().text(tx(l, '✍️ Write again', '✍️ Escribir de nuevo'), 'sup:new');
+      try {
+        await bot.api.sendMessage(member.external_id, [head, '', text].join('\n'), { parse_mode: 'HTML', reply_markup });
+      } catch (e) {
+        // A draft can carry a tag Telegram does not accept: send the same answer as plain text.
+        if (!/can't parse entities/i.test(e instanceof Error ? e.message : '')) throw e;
+        await bot.api.sendMessage(member.external_id, [head, '', text].join('\n').replace(/<[^>]+>/g, ''), { reply_markup });
+      }
     } catch {
       return false;
     }
@@ -229,7 +234,7 @@ export function registerSupport(bot: Bot, repo: Repo, opts: { drafter?: SupportD
     const id = repo.createTicket({ subscriberId: sub.id, category: topic, text: text.slice(0, 3000) || '(screenshot only)', hasMedia });
     repo.setAwaiting(sub.id, null);
     repo.logEvent(sub.id, 'support.ticket', { ticket: id, topic, chars: text.length, media: hasMedia });
-    await ctx.reply(tx(langOf(sub.language), `✅ <b>Thanks!</b> We got it: ticket <b>#${id}</b>.\nWe’ll answer you here.`, `✅ <b>¡Gracias!</b> Lo tenemos: ticket <b>#${id}</b>.\nTe responderemos aquí.`), { parse_mode: 'HTML' });
+    await ctx.reply(tx(langOf(sub.language), `✅ <b>Thanks!</b> We got it: ticket <b>#${id}</b>.\nWe’ll answer you here.`, `✅ <b>¡Gracias!</b> Lo hemos recibido: ticket <b>#${id}</b>.\nTe responderemos aquí.`), { parse_mode: 'HTML' });
 
     // Every owner gets the ticket (and the screenshot) with Reply / Close.
     const who = sub.username ? `@${sub.username}` : (sub.first_name ?? sub.external_id);

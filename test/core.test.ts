@@ -219,12 +219,18 @@ test('welcome: a newcomer gets the best open pick at once; the message shows the
   const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 3, minLeadMinutes: 30, summaryMinRun: 99, summaryWindow: 18 });
   const ana = repo.upsertSubscriber('1', null);
   repo.setLanguage(ana.id, 'en');
+  // New open picks are published for everybody first; the newcomer's first pick is the best of them.
   assert.equal((await publisher.sendFirstPick(ana))!.id, 'best');
-  assert.equal((await publisher.sendFirstPick(ana))!.id, 'a', 'never the same pick twice');
-  assert.equal(await publisher.sendFirstPick(ana), null, 'nothing else passes the rules');
+  assert.deepEqual(got, ['1:best', '1:a'], 'both picks that pass the rules, each once');
+  assert.equal(repo.getPublicationByPick('best')!.audience, 'all', 'a normal publication, not a private one');
+  assert.equal(await publisher.sendFirstPick(ana), null, 'nothing else passes the rules, nothing is repeated');
+  assert.deepEqual(got, ['1:best', '1:a']);
+  // A later newcomer gets the best pick still open, from the same publication.
+  (repo as any).db.prepare(`UPDATE publications SET published_at = datetime('now', '-1 hour')`).run();
   const bea = repo.upsertSubscriber('2', null);
-  await publisher.sendFirstPick(bea);
-  assert.deepEqual(got, ['1:best', '1:a', '2:best'], 'the same publication is reused for the next newcomer');
+  repo.setLanguage(bea.id, 'en');
+  assert.equal((await publisher.sendFirstPick(bea))!.id, 'best');
+  assert.deepEqual(got.slice(2), ['2:best']);
 
   const text = welcomeMessage({ settled: 18, wins: 13, losses: 5, hitRate: 72, roiPct: 22.9 }, 3);
   assert.ok(text.includes('<b>13 won</b> · 5 lost') && text.includes('+22.9%'));
@@ -272,6 +278,34 @@ test('channel: each free pick is posted once, then its result as a reply; Premiu
   await publisher.syncChannel();
   assert.equal(posts[1], `result ${free!.id} won reply→501`);
   assert.deepEqual(await publisher.syncChannel(), { picks: 0, results: 0 });
+  assert.ok(repo.channelOwedPicks().length === 0 && (repo as any).db.prepare(`SELECT COUNT(*) AS n FROM publications WHERE audience = 'premium'`).get().n > 0, 'Premium extras exist and were never posted');
+});
+
+test('channel: a pick that cannot be posted does not block the results of the others', async () => {
+  const repo = new Repo(openDb(':memory:'));
+  const engine = new MockEngine();
+  let id = 0;
+  const sender = { sendPick: async () => ++id, sendResult: async () => ++id, sendSummary: async () => ++id } as unknown as Sender;
+  const posts: string[] = [];
+  let broken = false;
+  const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 1, minLeadMinutes: 30, summaryMinRun: 99, summaryWindow: 18 });
+  publisher.setChannel({
+    postPick: async (p) => {
+      if (broken) throw new Error('card not available');
+      return posts.push(`pick ${p.id}`) + 500;
+    },
+    postResult: async (_r, p, status) => posts.push(`result ${p.id} ${status}`) + 900,
+  });
+  repo.setLanguage(repo.upsertSubscriber('1', null).id, 'en');
+  engine.generateBatch(10);
+  const [first] = (await publisher.publishLatest()).selected;
+  await publisher.syncChannel();
+  broken = true;
+  engine.generateBatch(10);
+  await publisher.publishLatest();
+  await publisher.resolve({ pickId: first!.id, status: 'lost' });
+  assert.deepEqual(await publisher.syncChannel(), { picks: 0, results: 1 }, 'the result still goes out');
+  assert.equal(posts.at(-1), `result ${first!.id} lost`);
 });
 
 test('block: a member blocked by an owner cannot come back with /start; /stop can', () => {

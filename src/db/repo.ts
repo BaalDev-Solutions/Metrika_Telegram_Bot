@@ -199,6 +199,13 @@ export class Repo {
       .get(subscriberId, type, field, value);
   }
 
+  /** True when the member has an event of this type since `since`. */
+  hasEventSince(subscriberId: number, type: string, since: Date): boolean {
+    return !!this.db
+      .prepare(`SELECT 1 FROM events WHERE subscriber_id = ? AND type = ? AND created_at >= ? LIMIT 1`)
+      .get(subscriberId, type, since.toISOString().slice(0, 19).replace('T', ' '));
+  }
+
   userEvents(subscriberId: number, limit = 5000): EventRow[] {
     return this.db
       .prepare(`SELECT * FROM events WHERE subscriber_id = ? ORDER BY id DESC LIMIT ?`)
@@ -410,7 +417,8 @@ export class Repo {
         `SELECT s.* FROM subscribers s
          WHERE s.channel = ? AND s.status = 'active' AND s.language IS NOT NULL
            AND COALESCE(s.last_seen_at, s.created_at) < ?
-           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.subscriber_id = s.id AND e.type = 'winback.sent')`,
+           AND NOT EXISTS (SELECT 1 FROM events e WHERE e.subscriber_id = s.id AND e.type = 'winback.sent')
+           AND (SELECT COUNT(*) FROM events e WHERE e.subscriber_id = s.id AND e.type = 'winback.failed') < 3`,
       )
       .all(DEST, cutoff) as unknown as Subscriber[];
   }

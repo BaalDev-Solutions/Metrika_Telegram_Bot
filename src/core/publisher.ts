@@ -120,6 +120,8 @@ export class Publisher {
 
   private listener?: ResolutionListener;
   private channel?: ChannelSender;
+  /** After a failed channel post, nothing is tried again before this time. */
+  private channelRetryAt = 0;
 
   setChannel(channel: ChannelSender | undefined): void {
     this.channel = channel;
@@ -221,11 +223,18 @@ export class Publisher {
     let picks = 0;
     let results = 0;
     if (!this.channel) return { picks, results };
-    if (!this.repo.flag('publishing_paused')) {
+    if (!this.repo.flag('publishing_paused') && Date.now() >= this.channelRetryAt) {
       for (const pub of this.repo.channelOwedPicks()) {
         const pick = JSON.parse(pub.snapshot) as Pick;
         if (Date.parse(pick.expiresAt ?? pick.kickoffAt) <= Date.now()) continue;
-        this.repo.setChannelPost(pub.id, await this.channel.postPick(pick));
+        try {
+          this.repo.setChannelPost(pub.id, await this.channel.postPick(pick));
+        } catch (e) {
+          // Usually the bot is not an admin of the channel, or the id is wrong: wait before trying again.
+          this.channelRetryAt = Date.now() + 10 * 60_000;
+          console.error(`channel post failed (next try in 10 min): ${e instanceof Error ? e.message : e}`);
+          break; // results of picks already posted still go out below
+        }
         this.repo.logEvent(null, 'channel.pick', { publicationId: pub.id, pickId: pick.id });
         picks++;
       }
@@ -273,8 +282,19 @@ export class Publisher {
    */
   async sendFirstPick(sub: Subscriber): Promise<Pick | null> {
     if (this.repo.flag('publishing_paused')) return null;
+    // Publish anything new first, so the newcomer's pick is the same publication everybody
+    // else gets (a pick first sent here alone would never be broadcast to the others).
+    const had = new Set(this.repo.userPublications(sub.id).map((p) => p.pick_id));
+    await this.publishLatest().catch(() => undefined);
+    await this.publishMissed().catch(() => undefined);
     const open = this.engine.getOpenPicks ? await this.engine.getOpenPicks() : ((await this.engine.getLatestBatch())?.picks ?? []);
     const ranked = selectPicks(open, { minOdds: this.settings.minOdds, count: open.length, minLeadMinutes: this.settings.minLeadMinutes });
+    // A pick that reached them just now through that broadcast is their first pick.
+    const justGot = ranked.find((p) => {
+      const pub = this.repo.getPublicationByPick(p.id);
+      return !had.has(p.id) && !!pub && !!this.repo.pickMessageId(pub.id, sub.id);
+    });
+    if (justGot) return justGot;
     for (const pick of ranked) {
       const pub = this.repo.getPublicationByPick(pick.id);
       if (pub && (pub.status !== 'open' || this.repo.pickMessageId(pub.id, sub.id))) continue;
@@ -283,6 +303,17 @@ export class Publisher {
       if (ok) return pick;
     }
     return null;
+  }
+
+  /** True when a newcomer joining now would get a pick (something open passes the rules). */
+  async hasOpenPick(): Promise<boolean> {
+    if (this.repo.flag('publishing_paused')) return false;
+    try {
+      const open = this.engine.getOpenPicks ? await this.engine.getOpenPicks() : ((await this.engine.getLatestBatch())?.picks ?? []);
+      return selectPicks(open, { minOdds: this.settings.minOdds, count: 1, minLeadMinutes: this.settings.minLeadMinutes }).length > 0;
+    } catch {
+      return false;
+    }
   }
 
   /** When the engine expects its next batch (ISO), if it says so. */

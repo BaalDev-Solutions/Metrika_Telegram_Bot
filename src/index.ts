@@ -4,6 +4,7 @@ import { ClaudeDrafter, supportAgentConfigured } from './core/supportAgent.js';
 import { SubscriptionManager } from './core/subscriptions.js';
 import { Retention } from './core/retention.js';
 import { Ops } from './core/ops.js';
+import { commandMenu } from './telegram/templates.js';
 import { recapCardPng } from './images/recapCard.js';
 import { getPlan } from './core/plans.js';
 import { Repo } from './db/repo.js';
@@ -105,10 +106,17 @@ const alertOwners = async (html: string) => {
 // Retention: weekly recap (Mondays 09:00 UTC) and one win-back after 7 silent days. Checked every 10 minutes.
 const retention = new Retention(repo, publisher, sender, { recap: recapCardPng });
 setRetention(retention);
+let retaining = false;
 const retentionTick = async () => {
-  const recaps = await retention.runWeeklyRecaps();
-  const back = await retention.runWinBack();
-  if (recaps || back) console.log(`retention: ${recaps} weekly recap(s), ${back} win-back(s)`);
+  if (retaining) return; // one run at a time: a long Monday run never overlaps the next tick
+  retaining = true;
+  try {
+    const recaps = await retention.runWeeklyRecaps();
+    const back = await retention.runWinBack();
+    if (recaps || back) console.log(`retention: ${recaps} weekly recap(s), ${back} win-back(s)`);
+  } finally {
+    retaining = false;
+  }
 };
 setInterval(() => retentionTick().catch((e) => console.error('retention failed', e)), 10 * 60_000);
 // Owners: daily report at 08:00 UTC and alerts for paid picks that wait too long. Checked every 10 minutes.
@@ -136,8 +144,21 @@ setInterval(async () => {
   }
 }, 2_000);
 // Catch-up for sends cut short by a crash or restart (picks and result replies), every minute.
-setInterval(() => publisher.reconcile().then((r) => (r.picks || r.results) && console.log('reconciled', r)).catch((e) => console.error('reconcile failed', e)), 60_000);
-setTimeout(() => publisher.reconcile().catch((e) => console.error('reconcile failed', e)), 5_000);
+let reconciling = false;
+const reconcile = async () => {
+  if (reconciling) return; // one run at a time: two overlapping runs could post the same pick twice
+  reconciling = true;
+  try {
+    const r = await publisher.reconcile();
+    if (r.picks || r.results) console.log('reconciled', r);
+  } catch (e) {
+    console.error('reconcile failed', e);
+  } finally {
+    reconciling = false;
+  }
+};
+setInterval(reconcile, 60_000);
+setTimeout(reconcile, 5_000);
 publisher.setListener(sales);
 if (kunfupay) {
   const kp = kunfupay;
@@ -161,31 +182,10 @@ if (kunfupay) {
 }
 setSales(sales);
 
-await bot.api.setMyCommands([
-  { command: 'start', description: 'Choose language and get picks' },
-  { command: 'stats', description: 'Latest stats' },
-  { command: 'subscription', description: 'Premium: 5–10 picks + STAKE 10 daily' },
-  { command: 'invite', description: 'Invite friends, earn free picks' },
-  { command: 'recap', description: 'Your week, ready to share' },
-  { command: 'support', description: 'Write to us: opinions, problems, ideas' },
-  { command: 'stop', description: 'Stop receiving picks' },
-  ...(config.simulation ? [{ command: 'sim', description: 'Simulation: next pick' }] : []),
-  { command: 'help', description: 'All commands' },
-]);
-// The same menu in Spanish for members whose Telegram is in Spanish.
-await bot.api.setMyCommands(
-  [
-    { command: 'start', description: 'Elegir idioma y recibir picks' },
-    { command: 'stats', description: 'Tus estadísticas' },
-    { command: 'subscription', description: 'Premium: 5–10 picks + STAKE 10 al día' },
-    { command: 'invite', description: 'Invita a amigos y gana picks gratis' },
-    { command: 'recap', description: 'Tu semana, lista para compartir' },
-    { command: 'support', description: 'Escríbenos: opiniones, problemas, ideas' },
-    { command: 'stop', description: 'Dejar de recibir picks' },
-    { command: 'help', description: 'Todos los comandos' },
-  ],
-  { language_code: 'es' },
-);
+// Command menu: English by default, Spanish for Telegram apps in Spanish; a member's own choice
+// of language overrides both for their chat (set when they choose it).
+await bot.api.setMyCommands(commandMenu('en', config.simulation));
+await bot.api.setMyCommands(commandMenu('es', config.simulation), { language_code: 'es' });
 if (config.adminIds.length === 0) console.warn('ADMIN_IDS is empty: /admin is disabled and the test commands are open to everybody.');
 
 // Metrika webhooks (batch.published, pick.resolved) when a signing secret is set.

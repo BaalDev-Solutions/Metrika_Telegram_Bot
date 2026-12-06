@@ -177,7 +177,7 @@ export class SubscriptionManager {
           [
             tx(l, '⛔ <b>PREMIUM STOPPED</b>', '⛔ <b>PREMIUM DETENIDO</b>'),
             '',
-            reason === 'dispute' ? tx(l, 'The payment was disputed with your bank.', 'El pago ha sido disputado con tu banco.') : tx(l, 'The payment was refunded.', 'El pago ha sido reembolsado.'),
+            reason === 'dispute' ? tx(l, 'The payment was disputed with your bank.', 'Tu banco ha abierto una disputa por este pago.') : tx(l, 'The payment was refunded.', 'El pago ha sido reembolsado.'),
             tx(l, 'Questions? /support', '¿Dudas? /support'),
           ].join('\n'),
           now,
@@ -213,7 +213,7 @@ export class SubscriptionManager {
     if (renewing) await this.cancelRenewal(sub, 'owner', now);
     if (!this.repo.activeSubscription(sub.id, now)) return !!renewing;
     const l = langOf(sub.language);
-    await this.sales.stopPremium(sub, [tx(l, '⛔ <b>Your Premium has been ended by support.</b>', '⛔ <b>Soporte ha finalizado tu Premium.</b>'), tx(l, 'Questions? /support', '¿Dudas? /support')].join('\n'), now);
+    await this.sales.stopPremium(sub, [tx(l, '⛔ <b>Your Premium has been ended by support.</b>', '⛔ <b>El equipo de soporte ha cancelado tu Premium.</b>'), tx(l, 'Questions? /support', '¿Dudas? /support')].join('\n'), now);
     return true;
   }
 
@@ -222,13 +222,14 @@ export class SubscriptionManager {
   /** The member tapped a simulated subscribe button: the provider "activates" and charges the first period. */
   async simulateSubscribe(recurringId: number, now = new Date()): Promise<string> {
     const r = this.repo.getRecurring(recurringId);
-    if (!r || !this.isSimulator()) return 'Not available';
-    if (r.status !== 'pending') return 'Already active';
+    const l = langOf(r ? this.repo.getSubscriberById(r.subscriber_id)?.language : null);
+    if (!r || !this.isSimulator()) return tx(l, 'Not available', 'No disponible');
+    if (r.status !== 'pending') return tx(l, 'Already active', 'Ya está activa');
     const plan = getPlan(r.plan_id)!;
     const periodEnd = now.getTime() + plan.days * 86_400_000;
     await this.sim().emit({ type: 'activated', sessionId: r.session_id, periodEnd, source: 'simulator' });
     await this.sim().emit({ type: 'payment_succeeded', sessionId: r.session_id, paymentId: `sim-pay-${r.id}-1`, amount: plan.price, currency: plan.currency, periodEnd, source: 'simulator' });
-    return 'Subscribed ✅';
+    return tx(l, 'Subscribed ✅', 'Suscripción activada ✅');
   }
 
   /** Owner test: what the provider would send next for this member's subscription. */

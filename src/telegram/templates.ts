@@ -15,6 +15,21 @@ import { fmtDateTime, fmtShort, tx, type Lang } from '../core/i18n.js';
  * copy changes never touch the logic.
  */
 
+/** The bot's command menu, as the member reads it. */
+export function commandMenu(l: Lang, simulation = false): Array<{ command: string; description: string }> {
+  return [
+    { command: 'start', description: tx(l, 'Choose language and get picks', 'Elegir idioma y recibir picks') },
+    { command: 'stats', description: tx(l, 'Your stats', 'Tus estadísticas') },
+    { command: 'subscription', description: tx(l, 'Premium: 5–10 picks + STAKE 10 daily', 'Premium: 5–10 picks + STAKE 10 al día') },
+    { command: 'invite', description: tx(l, 'Invite friends, earn free picks', 'Invita a amigos y gana picks gratis') },
+    { command: 'recap', description: tx(l, 'Your week, ready to share', 'Tu semana, lista para compartir') },
+    { command: 'support', description: tx(l, 'Write to us: opinions, problems, ideas', 'Escríbenos: opiniones, problemas, ideas') },
+    { command: 'stop', description: tx(l, 'Stop receiving picks', 'Dejar de recibir picks') },
+    ...(simulation ? [{ command: 'sim', description: 'Simulation: next pick' }] : []),
+    { command: 'help', description: tx(l, 'All commands', 'Todos los comandos') },
+  ];
+}
+
 export const LANGUAGES = [
   { code: 'en', label: '🇬🇧 English' },
   { code: 'es', label: '🇪🇸 Español' },
@@ -23,14 +38,14 @@ export const LANGUAGES = [
 ] as const;
 
 export function esc(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 const pct = (n: number) => `${Number.isInteger(n) ? n.toFixed(1) : n}%`;
 const RESPONSIBLE = (l: Lang) => tx(l, '🔞 <i>Play responsibly</i>', '🔞 <i>Juega con responsabilidad</i>');
 
 /** First message after joining: real record, what the free service gives, and that a pick is coming now. */
-export function welcomeMessage(record: EngineRecord | null, perBatch: number, l: Lang = 'en'): string {
+export function welcomeMessage(record: EngineRecord | null, perBatch: number, l: Lang = 'en', pickComing = true): string {
   return [
     tx(l, '✅ <b>YOU’RE IN!</b>', '✅ <b>¡YA ESTÁS DENTRO!</b>'),
     '',
@@ -50,8 +65,7 @@ export function welcomeMessage(record: EngineRecord | null, perBatch: number, l:
     tx(l, `🚨 The top <b>${perBatch} picks</b> of every batch, with analysis`, `🚨 Los <b>${perBatch} mejores picks</b> de cada tanda, con análisis`),
     tx(l, '✅ The <b>result</b> under each pick', '✅ El <b>resultado</b> debajo de cada pick'),
     tx(l, '📈 Your own record: /stats', '📈 Tu propio historial: /stats'),
-    '',
-    tx(l, '👇 <b>Your first pick</b>', '👇 <b>Tu primer pick</b>'),
+    ...(pickComing ? ['', tx(l, '👇 <b>Your first pick</b>', '👇 <b>Tu primer pick</b>')] : []),
   ].join('\n');
 }
 
@@ -73,7 +87,7 @@ export function utm(url: string, content: string): string {
   }
 }
 
-const METRIKA_CTA = (l: Lang) => tx(l, '🏆 Become a winner with Metrika Super AI', '🏆 Gana con la Súper IA de Metrika');
+const METRIKA_CTA = (l: Lang) => tx(l, '🏆 Become a winner with Metrika Super AI', '🏆 Gana con la Super IA de Metrika');
 
 export function metrikaButton(url: string, l: Lang = 'en', content = 'result'): InlineKeyboard {
   return new InlineKeyboard().url(METRIKA_CTA(l), utm(url, content));
@@ -123,7 +137,7 @@ const NUM = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣'];
 
 /** Combo post: every selection with its odds, then how to bet it (combo low stake + stake 10 singles). */
 function comboPost(combo: Pick, product: Product | undefined, l: Lang): string {
-  const name = product?.name ?? 'COMBO';
+  const name = product?.name ?? tx(l, 'COMBO', 'COMBINADA');
   const legs = combo.legs ?? [];
   const cu = product?.comboStakeUnits ?? 1;
   const su = product?.singleStakeUnits ?? 10;
@@ -212,10 +226,10 @@ export function offerPost(offer: Offer, product: Product, ctx: OfferContext, l: 
     '',
     ...priceLines(ctx.price, offer.currency, ctx.referencePrice, l),
     ...(product.guarantee
-      ? [tx(l, `🔐 <b>GUARANTEE:</b> ${esc(product.guarantee)}`, '🔐 <b>GARANTÍA:</b> ¿Pierde? Pide tu STAKE 10 GRATIS')]
+      ? [tx(l, `🔐 <b>GUARANTEE:</b> ${esc(product.guarantee)}`, '🔐 <b>GARANTÍA:</b> ¿Falla? Pide tu STAKE 10 GRATIS')]
       : []),
     '',
-    tx(l, `👥 <b>${left} of ${offer.cap}</b> places left`, `👥 Quedan <b>${left} de ${offer.cap}</b> plazas`),
+    tx(l, `👥 <b>${left} of ${offer.cap}</b> places left`, `👥 ${left === 1 ? 'Queda' : 'Quedan'} <b>${left} de ${offer.cap}</b> plazas`),
     tx(l, `⏰ Closes <b>${closes} UTC</b>`, `⏰ Cierra a las <b>${closes} UTC</b>`),
     '',
     RESPONSIBLE(l),
@@ -232,7 +246,7 @@ function priceLines(price: number, currency: string, reference: number | undefin
   const off = discountPct(reference, price);
   if (off === null || !reference) return [`💰 <b>${formatPrice(price, currency)}</b>`];
   return [
-    tx(l, '💰 Opportunity price: ', '💰 Precio oportunidad: ') + `<b>${formatPrice(price, currency)}</b>  🔥 <b>-${off}%</b>`,
+    tx(l, '💰 Opportunity price: ', '💰 Precio de oferta: ') + `<b>${formatPrice(price, currency)}</b>  🔥 <b>-${off}%</b>`,
     tx(l, '      Usual price: ', '      Precio habitual: ') + `<s>${formatPrice(reference, currency)}</s>`,
   ];
 }
@@ -300,7 +314,7 @@ export function plansPost(view: PlansView, l: Lang = 'en'): { text: string; keyb
           '',
           tx(l, `🔁 <b>${planLabel(r.plan, l)}</b> · renews automatically`, `🔁 <b>${planLabel(r.plan, l)}</b> · se renueva automáticamente`),
           tx(l, '📅 Next renewal: ', '📅 Próxima renovación: ') + `<b>${fmtShort(r.nextCharge)}</b> · <b>${formatPrice(r.plan.price, r.plan.currency)}</b>`,
-          tx(l, `⏳ ${left} left in this period`, `⏳ Quedan ${left} de este periodo`),
+          tx(l, `⏳ ${left} left in this period`, `⏳ ${days === 1 ? 'Queda' : 'Quedan'} ${left} de este periodo`),
           ...(r.pastDue
             ? ['', tx(l, '⚠️ <b>The last renewal payment failed.</b> Kunfupay will try again.', '⚠️ <b>El último pago de renovación ha fallado.</b> Kunfupay lo volverá a intentar.')]
             : []),
@@ -314,8 +328,8 @@ export function plansPost(view: PlansView, l: Lang = 'en'): { text: string; keyb
       : [
           tx(l, '💎 <b>YOU ARE PREMIUM</b>', '💎 <b>ERES PREMIUM</b>'),
           '',
-          tx(l, '📅 Active until ', '📅 Activo hasta ') + `<b>${fmtShort(view.activeUntil)}</b>`,
-          tx(l, `⏳ ${left} left`, `⏳ Quedan ${left}`),
+          tx(l, '📅 Active until ', '📅 Activo hasta el ') + `<b>${fmtShort(view.activeUntil)}</b>`,
+          tx(l, `⏳ ${left} left`, `⏳ ${days === 1 ? 'Queda' : 'Quedan'} ${left}`),
           '',
           tx(l, 'It will not renew by itself.', 'No se renueva solo.'),
         ];

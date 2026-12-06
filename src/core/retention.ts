@@ -64,7 +64,7 @@ export class Retention {
       tx(l, '🏆 <b>YOUR WEEK</b>', '🏆 <b>TU SEMANA</b>'),
       '',
       tx(l, `✅ <b>${w.wins} won</b> · ${w.losses} lost · <b>${w.rate}%</b> hit rate`, `✅ <b>${w.wins} ganados</b> · ${w.losses} perdidos · <b>${w.rate}%</b> de acierto`),
-      ...(w.bestOdds ? [tx(l, `🚀 Best win: <b>@${w.bestOdds.toFixed(2)}</b>`, `🚀 Mejor victoria: <b>@${w.bestOdds.toFixed(2)}</b>`)] : []),
+      ...(w.bestOdds ? [tx(l, `🚀 Best win: <b>@${w.bestOdds.toFixed(2)}</b>`, `🚀 Mejor cuota ganada: <b>@${w.bestOdds.toFixed(2)}</b>`)] : []),
       '',
       tx(l, '📣 Share it and earn free picks 👇', '📣 Compártelo y gana picks gratis 👇'),
     ].join('\n');
@@ -87,11 +87,19 @@ export class Retention {
     if (now.getUTCDay() !== 1 || now.getUTCHours() < 9) return 0;
     const week = now.toISOString().slice(0, 10);
     if (this.repo.getMeta('recap_week') === week) return 0;
-    this.repo.setMeta('recap_week', week); // set first: a crash mid-way never sends the week twice
+    // Each member is checked against their own "recap sent this week" event, so a restart in
+    // the middle neither repeats a recap nor loses it for the members not reached yet.
+    const monday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
     let sent = 0;
     for (const sub of this.repo.activeSubscribers()) {
-      if (await this.sendRecap(sub, now).catch(() => false)) sent++;
+      if (this.repo.hasEventSince(sub.id, 'recap.sent', monday)) continue;
+      try {
+        if (await this.sendRecap(sub, now)) sent++;
+      } catch (e) {
+        console.error(`weekly recap for #${sub.id} failed`, e instanceof Error ? e.message : e);
+      }
     }
+    this.repo.setMeta('recap_week', week);
     return sent;
   }
 
@@ -103,12 +111,17 @@ export class Retention {
   async runWinBack(now = new Date()): Promise<number> {
     let sent = 0;
     for (const sub of this.repo.silentSubscribers(7, now)) {
+      // Not for members who are clearly still with us: Premium, a purchase in the last 30 days,
+      // or a weekly recap in the last 2 days (same numbers, no need to say it twice).
+      if (this.repo.activeSubscription(sub.id, now)) continue;
+      if (this.repo.hasEventSince(sub.id, 'purchase', new Date(now.getTime() - 30 * DAY))) continue;
+      if (this.repo.hasEventSince(sub.id, 'recap.sent', new Date(now.getTime() - 2 * DAY))) continue;
       const w = this.weekOf(sub, now);
       if (w.total < 2 || w.wins <= w.losses) continue;
       const l = langOf(sub.language);
       const name = sub.first_name ? `, ${esc(sub.first_name)}` : '';
       const text = [
-        tx(l, `👋 <b>We miss you${name}</b>`, `👋 <b>Te echamos de menos${name}</b>`),
+        tx(l, `👋 <b>We miss you${name}</b>`, `👋 <b>¡Cuánto tiempo${name}!</b>`),
         '',
         tx(l, 'While you were away, the picks we sent you:', 'Mientras no estabas, los picks que te enviamos:'),
         tx(l, `✅ <b>${w.wins} won</b> · ${w.losses} lost · <b>${w.rate}%</b> hit rate`, `✅ <b>${w.wins} ganados</b> · ${w.losses} perdidos · <b>${w.rate}%</b> de acierto`),
@@ -116,8 +129,13 @@ export class Retention {
         tx(l, '👆 They are all above. The next one is on its way.', '👆 Los tienes todos arriba. El siguiente está en camino.'),
         tx(l, '<i>Too many messages? /stop pauses them.</i>', '<i>¿Demasiados mensajes? /stop los pausa.</i>'),
       ].join('\n');
-      this.repo.logEvent(sub.id, 'winback.sent', { ...w });
-      if (await this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, text), { what: 'winback' })) sent++;
+      // Counted as sent only when it arrived; after 3 failed tries the member is left alone.
+      if (await this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, text), { what: 'winback' })) {
+        this.repo.logEvent(sub.id, 'winback.sent', { ...w });
+        sent++;
+      } else {
+        this.repo.logEvent(sub.id, 'winback.failed', {});
+      }
     }
     return sent;
   }

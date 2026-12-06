@@ -343,7 +343,7 @@ export class Sales implements ResolutionListener {
                 '',
                 tx(l, '<i>Cancel the renewal anytime: /subscription</i>', '<i>Cancela la renovación cuando quieras: /subscription</i>'),
               ]
-            : [tx(l, '📅 Active until ', '📅 Activo hasta ') + `<b>${until}</b>`]),
+            : [tx(l, '📅 Active until ', '📅 Activo hasta el ') + `<b>${until}</b>`]),
         ];
     await this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, lines.join('\n')));
     // The plan-end check, the reminder the day before, the daily STAKE 10 (first one now) and today's open picks.
@@ -819,7 +819,7 @@ export class Sales implements ResolutionListener {
       const st = useOwn ? ownStats : computeStats(this.repo.userResolved(sub.id, 12));
       if (st.total === 0) return false;
       const what = useOwn ? `${esc(product.name)} ` : '';
-      return text(tx(l, `🏆 We won <b>${st.wins}/${st.total}</b> of our last ${what}picks`, `🏆 Hemos ganado <b>${st.wins}/${st.total}</b> de nuestros últimos picks ${what}`.trim()));
+      return text(tx(l, `🏆 We won <b>${st.wins}/${st.total}</b> of our last ${what}picks`, `🏆 Hemos ganado <b>${st.wins}/${st.total}</b> de nuestros últimos picks${what ? ` de ${what.trim()}` : ''}`));
     }
     // expiring
     const minutes = Math.max(1, Math.round((Date.parse(offer.deadline) - now.getTime()) / 60_000));
@@ -827,7 +827,7 @@ export class Sales implements ResolutionListener {
     const price = this.priceFor(sub, offer);
     const checkout = await this.payments.checkoutButton(offer, sub, `${tx(langOf(sub.language), 'Get', 'Quiero')} ${product.name} – ${formatPrice(price, offer.currency)}`, price);
     return text(
-      [tx(l, `⏰ <b>EXPIRING IN ${minutes} MIN</b>`, `⏰ <b>CIERRA EN ${minutes} MIN</b>`), tx(l, `👥 Only <b>${left}</b> places left`, `👥 Solo quedan <b>${left}</b> plazas`)].join('\n'),
+      [tx(l, `⏰ <b>EXPIRING IN ${minutes} MIN</b>`, `⏰ <b>CIERRA EN ${minutes} MIN</b>`), tx(l, `👥 Only <b>${left}</b> places left`, left === 1 ? '👥 Solo queda <b>1</b> plaza' : `👥 Solo quedan <b>${left}</b> plazas`)].join('\n'),
       [{ text: checkout.text, url: checkout.url, data: checkout.data }],
     );
   }

@@ -31,29 +31,38 @@ function setup(language = 'en') {
   const sub = repo.upsertSubscriber('1', 'ana');
   repo.setLanguage(sub.id, language);
   /** The member received a pick and it was settled. */
-  const settle = async (odds: number, status: 'won' | 'lost') => {
+  const settle = async (odds: number, status: 'won' | 'lost', at?: Date) => {
     const pick = mk(odds);
     const pubId = repo.insertPublication(pick, 'b', 'free', 'direct');
     await publisher.deliver(repo.getSubscriberById(sub.id)!, pubId, 'pick', async () => ++id, {});
     repo.resolvePublication(pubId, status, null);
+    if (at) (repo as any).db.prepare(`UPDATE publications SET resolved_at = ? WHERE id = ?`).run(at.toISOString().slice(0, 19).replace('T', ' '), pubId);
   };
-  return { repo, retention, sub, out, settle, me: () => repo.getSubscriberById(sub.id)! };
+  /** Sender that fails from now on (network down). */
+  const breakSender = () => {
+    (sender as any).sendText = async () => {
+      throw new Error('network down');
+    };
+  };
+  return { repo, retention, sub, out, settle, breakSender, me: () => repo.getSubscriberById(sub.id)! };
 }
 
-test('weekly recap: sent on Monday after a good week, once per week', async () => {
-  const { retention, out, settle } = setup();
-  await settle(1.8, 'won');
-  await settle(2.1, 'won');
-  await settle(1.6, 'lost');
-  // The next Monday at 10:00 UTC (within 7 days, so today's results are in its week).
-  const monday = new Date();
-  monday.setUTCDate(monday.getUTCDate() + ((8 - monday.getUTCDay()) % 7 || 7));
-  monday.setUTCHours(10, 0, 0, 0);
-  const dayBefore = new Date(monday.getTime() - 86_400_000);
-  assert.equal(await retention.runWeeklyRecaps(dayBefore), 0, 'only on Mondays');
-  assert.equal(await retention.runWeeklyRecaps(new Date(monday.getTime() - 3 * 3600_000)), 0, 'not before 09:00 UTC');
+test('weekly recap: sent on Monday after a good week, once per week, also after a restart', async () => {
+  const { retention, out, settle, repo } = setup();
+  const monday = new Date('2026-12-07T10:00:00Z'); // a Monday
+  assert.equal(monday.getUTCDay(), 1);
+  const lastWeek = new Date(monday.getTime() - 2 * 86_400_000);
+  await settle(1.8, 'won', lastWeek);
+  await settle(2.1, 'won', lastWeek);
+  await settle(1.6, 'lost', lastWeek);
+  assert.equal(await retention.runWeeklyRecaps(new Date('2026-12-06T10:00:00Z')), 0, 'only on Mondays');
+  assert.equal(await retention.runWeeklyRecaps(new Date('2026-12-07T07:00:00Z')), 0, 'not before 09:00 UTC');
   assert.equal(await retention.runWeeklyRecaps(monday), 1);
   assert.equal(await retention.runWeeklyRecaps(new Date(monday.getTime() + 3600_000)), 0, 'once per week');
+  // "Restart in the middle": the week flag is lost, but the member's own event stops a repeat.
+  repo.setMeta('recap_week', '');
+  (repo as any).db.prepare(`UPDATE events SET created_at = ? WHERE type = 'recap.sent'`).run('2026-12-07 10:00:00');
+  assert.equal(await retention.runWeeklyRecaps(new Date(monday.getTime() + 2 * 3600_000)), 0);
   assert.equal(out.filter((o) => o.kind === 'share').length, 1);
 });
 
@@ -79,9 +88,10 @@ test('weekly recap on demand: good week → shareable with real numbers; bad wee
 
 test('win-back: nothing for active members, nor when the record is not a winning one', async () => {
   const active = setup();
+  (active.repo as any).db.prepare(`UPDATE subscribers SET created_at = datetime('now', '-10 days'), last_seen_at = NULL WHERE id = ?`).run(active.sub.id);
   await active.settle(1.8, 'won');
   await active.settle(2.0, 'won');
-  active.repo.touchSubscriber(active.sub.id, {});
+  active.repo.touchSubscriber(active.sub.id, {}); // they did something today
   assert.equal(await active.retention.runWinBack(), 0, 'seen today');
 
   const losing = setup();
@@ -103,4 +113,23 @@ test('win-back: silent member with a winning last week gets it once', async () =
   assert.equal(await retention.runWinBack(), 1);
   assert.ok(out[0]!.text.includes('We miss you') && out[0]!.text.includes('2 won'));
   assert.equal(await retention.runWinBack(), 0, 'never twice');
+});
+
+test('win-back: a failed send is not counted as sent and is retried, at most 3 times; Premium members are left alone', async () => {
+  const { repo, retention, settle, sub, breakSender } = setup();
+  (repo as any).db.prepare(`UPDATE subscribers SET created_at = datetime('now', '-10 days'), last_seen_at = NULL WHERE id = ?`).run(sub.id);
+  await settle(1.8, 'won');
+  await settle(2.0, 'won');
+  breakSender();
+  for (let i = 0; i < 5; i++) assert.equal(await retention.runWinBack(), 0);
+  const count = (type: string) => repo.userEvents(sub.id).filter((e) => e.type === type).length;
+  assert.equal(count('winback.sent'), 0);
+  assert.equal(count('winback.failed'), 3, 'then the member is left alone');
+
+  const premium = setup();
+  (premium.repo as any).db.prepare(`UPDATE subscribers SET created_at = datetime('now', '-10 days'), last_seen_at = NULL WHERE id = ?`).run(premium.sub.id);
+  await premium.settle(1.8, 'won');
+  await premium.settle(2.0, 'won');
+  premium.repo.addSubscription({ subscriberId: premium.sub.id, planId: 'premium-week', days: 7, amount: 19.99, currency: 'EUR', provider: 'kunfupay' });
+  assert.equal(await premium.retention.runWinBack(), 0, 'a paying member who just reads is not "gone"');
 });
