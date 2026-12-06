@@ -1,0 +1,60 @@
+# Roadmap
+
+What is left to do, in order. Updated 2026-12-06.
+
+## Where we are
+
+- The bot runs on Render (Frankfurt, Starter, 1 GB disk at `/var/data`), deployed from `main` on every push.
+- Service: `Metrika_Telegram_Bot`, https://metrika-telegram-bot.onrender.com (`/healthz`).
+- Real Kunfupay payments, test mode off, new empty database.
+- It still runs as the test bot `@test_agent12312399_bot`.
+
+## Phase 1 — launch on Render with SQLite
+
+Required:
+- [ ] Production bot in BotFather (name, username, picture, description); set `TELEGRAM_BOT_TOKEN` and `KUNFUPAY_SUCCESS_URL` in Render.
+- [ ] New Kunfupay API key in Render; delete the old one (it was shared in a chat).
+- [ ] Legal texts: terms, privacy, 18+, responsible gambling; link them from the welcome and `/help`.
+- [ ] One full run on Render: `/start`, pick, result, a real purchase, `/admin`.
+- [ ] Confirm the Kunfupay webhook with that first real payment (registered; the dashboard's test button delivered nothing). Polling covers it meanwhile.
+
+Advised:
+- [ ] Automatic copy of the database off Render every few hours.
+- [ ] Render failure notifications to email or Slack.
+- [ ] Confirm the GitHub repository is private.
+
+## Phase 2 — data in Metrika's Supabase
+
+- [ ] Norman: own schema (`telegram_bot`) and a dedicated database user. The bot cannot touch Metrika's data; Metrika can read the bot's (read only, not exposed in the public API).
+- [ ] Rewrite the data layer (`src/db`) for Postgres and re-test everything.
+- [ ] Copy the live data across with the bot stopped for a few minutes.
+- [ ] Remove the Render disk.
+
+## Waiting on Norman (Metrika)
+
+- [ ] Affiliate links for the operators (none of the 89 has one, so the operator button earns nothing).
+- [ ] Metrika webhook secret (`METRIKA_WEBHOOK_SECRET`), so picks and results are pushed instead of polled.
+- [ ] Pick cards: market names and the "RESULT" label come in Spanish for English members.
+
+## Later, once the bot is optimised
+
+- [ ] Public results channel (built, off: set `CHANNEL_ID` and restart).
+- [ ] Sales logic that uses each member's engagement score.
+- [ ] Support answers drafted by Claude (`ANTHROPIC_API_KEY`).
+- [ ] Italian and French (the bot answers them in English today).
+- [ ] `/stats` with the full list of picks, if wanted.
+
+## Open decisions
+
+- Who answers support tickets.
+- Whether to keep the 1-day pass.
+- Marketing copy and tactics: the owner writes these himself.
+
+## Standing rules
+
+- We cannot lie about losses, but we show the best version of reality.
+- Losses are posted before winners; a loss is never the last message (it waits up to 6 hours).
+- Streak: the best run, 20 results at most; under 66% with three losses in a row it restarts.
+- No refunds: the guarantee is another pick.
+- Premium is offered only in `/subscription`.
+- Every pick uses the image Metrika sends.
