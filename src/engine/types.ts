@@ -50,6 +50,16 @@ export interface Resolution {
   score?: string;
 }
 
+export interface EngineRecord {
+  /** How many settled picks it covers. */
+  settled: number;
+  wins: number;
+  losses: number;
+  hitRate: number; // 0-100
+  roiPct?: number;
+  winStreak?: number;
+}
+
 export interface PredictionEngine {
   readonly name: string;
   /** Latest batch of picks, or null if none is available. */
@@ -58,6 +68,8 @@ export interface PredictionEngine {
   getPick(pickId: string): Promise<Pick | null>;
   /** Every pick that can still be bet on, from any batch (not only the latest), when the engine lists them. */
   getOpenPicks?(): Promise<Pick[]>;
+  /** The engine's own verified record over its latest picks (shown to newcomers). */
+  getRecord?(): Promise<EngineRecord | null>;
   /** Ready-made combos (doubles, trebles) from the engine, when it has them. */
   getCombos?(): Promise<Pick[]>;
   /** Official pick card image (PNG), when the engine provides one. */

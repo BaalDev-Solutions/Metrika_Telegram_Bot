@@ -10,7 +10,7 @@ import type { Publication, Repo } from '../db/repo.js';
 import type { Publisher, Sender } from '../core/publisher.js';
 import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
 import { MockEngine } from '../engine/mockEngine.js';
-import { isAdmin } from '../config.js';
+import { config, isAdmin } from '../config.js';
 import type { Sales } from '../core/sales.js';
 import type { AdminStats } from '../core/adminStats.js';
 import { registerAdminPanel, type AdminDeps } from './admin.js';
@@ -26,6 +26,7 @@ import { inviteCardPng } from '../images/inviteCard.js';
 import { PRODUCTS, formatPrice } from '../core/products.js';
 import {
   LANGUAGES,
+  welcomeMessage,
   plansPost,
   esc,
   metrikaButton,
@@ -314,10 +315,22 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     if (firstTime && sub.referred_by) void sales.onReferralQualified(sub.referred_by).catch((e) => console.error('referral failed', e));
     const label = LANGUAGES.find((l) => l.code === code)?.label ?? code;
     await ctx.answerCallbackQuery();
-    await ctx.editMessageText(
-      `✅ Language set: ${label}\n\nYou're in! You'll receive our best picks with every new batch.` +
-        (code !== 'en' ? '\n\n(For now picks are sent in English.)' : ''),
-    );
+    if (!firstTime) {
+      await ctx.editMessageText(`✅ Language set: ${label}` + (code !== 'en' ? '\n\n(For now picks are sent in English.)' : ''));
+      return;
+    }
+    await ctx.editMessageText(`✅ Language set: ${label}` + (code !== 'en' ? ' (for now picks are sent in English)' : ''));
+    // Welcome: the real record, what they get, and a first pick right now (no wait for the next batch).
+    const fresh = repo.getSubscriberById(sub.id)!;
+    const record = await engine.getRecord?.().catch(() => null) ?? null;
+    await ctx.reply(welcomeMessage(record, config.picksPerBatch), { parse_mode: 'HTML' });
+    const first = await publisher.sendFirstPick(fresh).catch((e) => (console.error('first pick failed', e instanceof Error ? e.message : e), null));
+    repo.logEvent(sub.id, 'user.welcomed', { firstPick: first?.id ?? null });
+    if (!first) {
+      const next = await publisher.nextBatchAt();
+      const when = next && Date.parse(next) > Date.now() ? ` at <b>${new Date(next).toISOString().slice(11, 16)} UTC</b>` : ' soon';
+      await ctx.reply(`⏳ No open pick right now. Your first picks arrive with the next batch${when}.`, { parse_mode: 'HTML' });
+    }
   });
 
   bot.command('invite', async (ctx) => {

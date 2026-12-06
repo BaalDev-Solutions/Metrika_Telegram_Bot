@@ -1,5 +1,5 @@
 import { InlineKeyboard } from 'grammy';
-import type { Pick, Resolution } from '../engine/types.js';
+import type { Pick, Resolution, EngineRecord } from '../engine/types.js';
 import type { Stats } from '../core/stats.js';
 import type { Publication } from '../db/repo.js';
 import type { OfferContext, PlansView, SummaryRow } from '../core/publisher.js';
@@ -26,6 +26,27 @@ export function esc(s: string): string {
 }
 
 const pct = (n: number) => `${Number.isInteger(n) ? n.toFixed(1) : n}%`;
+
+/** First message after joining: real record, what the free service gives, and that a pick is coming now. */
+export function welcomeMessage(record: EngineRecord | null, perBatch: number): string {
+  return [
+    '✅ <b>YOU’RE IN!</b>',
+    '',
+    ...(record
+      ? [
+          `📊 Our last <b>${record.settled}</b> picks: <b>${record.wins} won</b> · ${record.losses} lost`,
+          `🎯 <b>${record.hitRate}%</b> hit rate` + (record.roiPct !== undefined && record.roiPct > 0 ? ` · <b>+${record.roiPct}%</b> ROI` : ''),
+          '',
+        ]
+      : []),
+    '<b>Free for you:</b>',
+    `🚨 The top <b>${perBatch} picks</b> of every batch, with analysis`,
+    '✅ The <b>result</b> under each pick',
+    '📈 Your own record: /stats',
+    '',
+    '👇 <b>Your first pick</b>',
+  ].join('\n');
+}
 
 export function metrikaButton(url: string): InlineKeyboard {
   return new InlineKeyboard().url('🏆 Become a winner with Metrika Super IA', url);

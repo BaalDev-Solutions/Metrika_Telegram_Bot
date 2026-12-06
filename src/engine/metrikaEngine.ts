@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { Batch, Operator, Pick, PickStatus, PredictionEngine } from './types.js';
+import type { Batch, EngineRecord, Operator, Pick, PickStatus, PredictionEngine } from './types.js';
 import { makeCombo } from '../core/products.js';
 
 /**
@@ -73,6 +73,15 @@ export class MetrikaEngine implements PredictionEngine {
     if (res.status === 404) return null;
     const body = (await res.json()) as Record<string, any>;
     return toPick(body.pick ?? body, this.lang, await this.operatorCatalog());
+  }
+
+  /** Metrika's verified record over its latest settled picks (GET /picks/stats). */
+  async getRecord(): Promise<EngineRecord | null> {
+    const res = await this.request(`${BASE_PATH}/stats?lang=${this.lang}`);
+    if (res.status === 404) return null;
+    const s = ((await res.json()) as any).stats;
+    if (!s || !Number(s.settled)) return null;
+    return { settled: Number(s.settled), wins: Number(s.wins), losses: Number(s.losses), hitRate: Number(s.hitRate), roiPct: s.roiPct == null ? undefined : Number(s.roiPct), winStreak: s.currentWinStreak == null ? undefined : Number(s.currentWinStreak) };
   }
 
   /** Every active pick, whatever its batch: a pick stays here after a newer batch replaces its own. */

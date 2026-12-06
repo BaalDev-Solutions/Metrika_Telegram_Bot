@@ -206,3 +206,27 @@ test('superodds image: odds are the hero, streak shown only from 3 in a row', ()
   assert.ok(!svg(2).includes('STREAK'), 'a run under 3 is never shown');
   assert.ok(superoddsCardSvg(PRODUCTS.megacuota, {}, 'x').includes('6.00–15.00'), 'range when the odds are unknown');
 });
+
+test('welcome: a newcomer gets the best open pick at once; the message shows the real record', async () => {
+  const { welcomeMessage } = await import('../src/telegram/templates.js');
+  const repo = new Repo(openDb(':memory:'));
+  const got: string[] = [];
+  let id = 0;
+  const sender = { sendPick: async (s: any, p: Pick) => (got.push(`${s.external_id}:${p.id}`), ++id) } as unknown as Sender;
+  const open = [mk('a', 1.8, 60), mk('best', 1.7, 75), mk('low', 1.2, 99)];
+  const engine = { name: 'fake', getLatestBatch: async () => null, getPick: async () => null, getOpenPicks: async () => open };
+  const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 3, minLeadMinutes: 30, summaryMinRun: 99, summaryWindow: 18 });
+  const ana = repo.upsertSubscriber('1', null);
+  repo.setLanguage(ana.id, 'en');
+  assert.equal((await publisher.sendFirstPick(ana))!.id, 'best');
+  assert.equal((await publisher.sendFirstPick(ana))!.id, 'a', 'never the same pick twice');
+  assert.equal(await publisher.sendFirstPick(ana), null, 'nothing else passes the rules');
+  const bea = repo.upsertSubscriber('2', null);
+  await publisher.sendFirstPick(bea);
+  assert.deepEqual(got, ['1:best', '1:a', '2:best'], 'the same publication is reused for the next newcomer');
+
+  const text = welcomeMessage({ settled: 18, wins: 13, losses: 5, hitRate: 72, roiPct: 22.9 }, 3);
+  assert.ok(text.includes('<b>13 won</b> · 5 lost') && text.includes('+22.9%'));
+  assert.ok(!welcomeMessage({ settled: 18, wins: 8, losses: 10, hitRate: 44, roiPct: -3.1 }, 3).includes('ROI'), 'a negative ROI is not advertised, the record still is');
+  assert.ok(!welcomeMessage(null, 3).includes('Our last'));
+});

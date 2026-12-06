@@ -219,6 +219,30 @@ export class Publisher {
   }
 
   /**
+   * A newcomer's first pick, right after joining: the best pick that can still be bet on
+   * (any batch), so nobody waits hours for the next batch. Picks already published are
+   * reused (same post for everybody); returns null when nothing is open.
+   */
+  async sendFirstPick(sub: Subscriber): Promise<Pick | null> {
+    if (this.repo.flag('publishing_paused')) return null;
+    const open = this.engine.getOpenPicks ? await this.engine.getOpenPicks() : ((await this.engine.getLatestBatch())?.picks ?? []);
+    const ranked = selectPicks(open, { minOdds: this.settings.minOdds, count: open.length, minLeadMinutes: this.settings.minLeadMinutes });
+    for (const pick of ranked) {
+      const pub = this.repo.getPublicationByPick(pick.id);
+      if (pub && (pub.status !== 'open' || this.repo.pickMessageId(pub.id, sub.id))) continue;
+      const publicationId = pub?.id ?? this.repo.insertPublication(pick, pick.batchId ?? 'welcome', 'free', 'direct');
+      const ok = await this.deliver(sub, publicationId, 'pick', () => this.sender.sendPick(sub, pick), { ...pickMeta(pick, 'free'), welcome: true });
+      if (ok) return pick;
+    }
+    return null;
+  }
+
+  /** When the engine expects its next batch (ISO), if it says so. */
+  async nextBatchAt(): Promise<string | undefined> {
+    return (await this.engine.getLatestBatch().catch(() => null))?.nextGenerationAt;
+  }
+
+  /**
    * Apply a result for one pick: it may be a published pick, a leg of one or more combos,
    * or (in simulation) a whole combo. Replies to every post, maybe posts each user's summary.
    */
