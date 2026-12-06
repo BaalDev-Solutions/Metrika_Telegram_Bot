@@ -103,6 +103,70 @@ Combos (Superbets) and 👍/👎 follow buttons from the feed; per-user language
 pnpm typecheck && pnpm test
 ```
 
+## Create the bot (BotFather)
+
+What a visitor sees before pressing Start decides whether they start. A new bot needs all of this.
+
+1. In Telegram open **@BotFather**, send `/newbot`, choose the name (`Metrika Tips`) and the username.
+2. Save the token it gives as `TELEGRAM_BOT_TOKEN` (in Render for production, in `.env` locally). Never paste it in a chat or commit it.
+3. Start the bot once. At every start it sets by itself, in English and in Spanish:
+   - the **description** (the text in the empty chat, above the Start button),
+   - the **bio** (the line on the bot's profile and in shared links),
+   - the **command menu**.
+
+   The texts live in `src/telegram/templates.ts` (`botDescription`, `botShortDescription`, `commandMenu`). Change them there, never in BotFather: the bot overwrites BotFather's text at the next start.
+4. By hand in BotFather (`/mybots` → the bot → **Edit Bot**), because the bot cannot set these:
+   - **Edit Botpic**: `assets/brand/metrika-icon.png`.
+   - **Edit Description Picture**: send `media/bot-intro.gif` (or `media/bot-intro.mp4`, sharper; fall back to the GIF if it is refused). It plays muted, in a loop, above the description. `/empty` removes it.
+5. Check it from an account that has never opened the bot: the description screen only shows in an empty chat.
+
+### Current profile
+
+Every figure below is a public claim: keep it only while Metrika can prove it.
+
+**Bio** (limit 120 characters)
+
+| | |
+| --- | --- |
+| ES | 🤖 La IA que gana a las casas · 📈 Yield +20% · 🎁 Picks gratis cada día · 💰 Empieza a ganar hoy |
+| EN | 🤖 The AI that beats the bookies · 📈 Yield +20% · 🎁 Free picks every day · 💰 Start winning today |
+
+**Description** (limit 512 characters)
+
+```
+🤖 Metrika es una IA de vanguardia entrenada con los datos deportivos más actualizados del mundo.
+
+📈 Yield demostrado superior al 20% en decenas de mercados.
+🎓 Creada por investigadores de física de universidades de primer nivel.
+
+Aquí recibes apuestas rentables y fáciles de seguir, cada día.
+
+👇 Pulsa INICIAR y recibe tu primer pick.
+```
+
+```
+🤖 Metrika is a frontier AI trained on the most up-to-date sports data in the world.
+
+📈 Proven yield above 20% across dozens of markets.
+🎓 Built by physics researchers from top universities.
+
+Here you get profitable, easy-to-follow bets every day.
+
+👇 Press START and get your first pick.
+```
+
+**Intro clip** (`media/bot-intro.gif` 640 × 360, `media/bot-intro.mp4` 960 × 540; 12 s, English)
+
+1. Metrika Tips logo · "Artificial intelligence for sports betting"
+2. THE AI THAT BEATS THE BOOKIES
+3. BUILT BY THE BEST RESEARCHERS
+4. +20% VERIFIED YIELD · across 8,000+ bets
+5. YOUR FIRST PICK FREE · START button
+
+Telegram allows one clip per bot, not one per language. To change it: edit prototype C in `scripts/intro-prototypes.ts`, run `pnpm exec tsx scripts/intro-prototypes.ts C en`, copy `media/prototypes/proto-C-en.*` over `media/bot-intro.*` and upload it again in BotFather. Without `en` it renders the Spanish version. `media/bot-intro-preview.html` shows the clip inside a mock-up of the screen.
+
+The welcome can also open with a video with sound: drop `assets/intro-es.mp4` and `assets/intro-en.mp4` (or one `assets/intro.mp4`) and it is sent before the welcome text.
+
 ## Deploy (Render)
 
 `render.yaml` describes the service: one always-on web service in Frankfurt with a small disk for the database file.
