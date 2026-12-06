@@ -121,7 +121,7 @@ function defs(W: number, H: number, accent: Accent): string {
  * the right, a hairline border with an accent light on top, the official logo top-left,
  * a tag pill top-right and a quiet footer. Content goes inside.
  */
-export function frame(opts: { accent: Accent; tag: string; content: string; format?: Format }): string {
+export function frame(opts: { accent: Accent; tag: string; content: string; format?: Format; lang?: 'en' | 'es' }): string {
   const { width: W, height: H } = FORMATS[opts.format ?? 'card'];
   const M = CANVAS.margin;
   const a = accentColor(opts.accent);
@@ -151,7 +151,7 @@ export function frame(opts: { accent: Accent; tag: string; content: string; form
   ${opts.content}
   <g font-family="${FONT}" font-size="15" font-weight="600" fill="${COLORS.inkMuted}" letter-spacing="2.5">
     <text x="${M}" y="${H - 46}">METRIKA.TIPS</text>
-    <text x="${W - M}" y="${H - 46}" text-anchor="end">18+ · PLAY RESPONSIBLY</text>
+    <text x="${W - M}" y="${H - 46}" text-anchor="end">${opts.lang === 'es' ? '18+ · JUEGA CON RESPONSABILIDAD' : '18+ · PLAY RESPONSIBLY'}</text>
   </g>
 </svg>`;
 }

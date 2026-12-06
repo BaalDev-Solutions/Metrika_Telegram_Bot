@@ -162,7 +162,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       // Combos get our own combo card; single picks the official Metrika card.png. Each image
       // is fetched and uploaded once per pick, however many subscribers receive it.
       const id = pick.legs?.length
-        ? await media.send(`combo:${product?.id ?? 'combo'}:${pick.id}`, () => superoddsCardPng(product ?? PRODUCTS.superodds, { odds: pick.odds, legs: pick.legs?.length }), photoTo(sub.external_id, extra))
+        ? await media.send(`combo:${l}:${product?.id ?? 'combo'}:${pick.id}`, () => superoddsCardPng(product ?? PRODUCTS.superodds, { odds: pick.odds, legs: pick.legs?.length, lang: l }, tx(l, 'Premium combo', 'Combinada premium')), photoTo(sub.external_id, extra))
         : await media.send(imgKey('card', pick.id, l), async () => (await engine.getCardImage?.(pick.id, l)) ?? null, photoTo(sub.external_id, extra));
       if (id) return id;
       // Every pick goes out with Metrika's own card. If it can't be fetched right now, the send
@@ -199,30 +199,31 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       return msg.message_id;
     },
     async sendOffer(sub, offer, product, offerCtx) {
-      const { text, keyboard } = offerPost(offer, product, offerCtx, langOf(sub.language));
+      const l = langOf(sub.language);
+      const { text, keyboard } = offerPost(offer, product, offerCtx, l);
       // Product image (template with real catalog data), uploaded once per product and price.
       const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: keyboard };
       if (product.kind === 'combo') {
         // SUPERODDS: the odds are the hero, plus the user's streak when it is 3+ (per user image).
         const r = offerCtx.record;
         const streak = r && r.run >= 3 ? `${r.wins}/${r.total}/${r.run}` : '';
-        const key = `offer:${product.id}:${offerCtx.price}:${offerCtx.referencePrice ?? ''}:${offerCtx.odds ?? ''}:${offerCtx.legs ?? ''}:${streak}`;
+        const key = `offer:${l}:${product.id}:${offerCtx.price}:${offerCtx.referencePrice ?? ''}:${offerCtx.odds ?? ''}:${offerCtx.legs ?? ''}:${streak}`;
         return (await media.send(
           key,
-          () => superoddsCardPng(product, { odds: offerCtx.odds, legs: offerCtx.legs, price: offerCtx.price, reference: offerCtx.referencePrice, record: r }, 'Premium pick'),
+          () => superoddsCardPng(product, { odds: offerCtx.odds, legs: offerCtx.legs, price: offerCtx.price, reference: offerCtx.referencePrice, record: r, lang: l }, tx(l, 'Premium pick', 'Pick premium')),
           photoTo(sub.external_id, extra),
         ))!;
       }
-      const key = `offer:${product.id}:${offerCtx.price}:${offerCtx.referencePrice ?? ''}`;
-      return (await media.send(key, () => productCardPng(product, offerCtx.price, offerCtx.referencePrice), photoTo(sub.external_id, extra)))!;
+      const key = `offer:${l}:${product.id}:${offerCtx.price}:${offerCtx.referencePrice ?? ''}`;
+      return (await media.send(key, () => productCardPng(product, offerCtx.price, offerCtx.referencePrice, l), photoTo(sub.external_id, extra)))!;
     },
     async sendPlans(sub, view) {
       const l = langOf(sub.language);
       const { text, keyboard } = plansPost(view, l);
       const prices = view.plans.map(({ plan }) => ({ label: planLabel(plan, l), price: formatPrice(plan.price, plan.currency), best: plan.days === 30 }));
-      const key = `premium:${prices.map((p) => p.label + p.price).join('|')}`;
+      const key = `premium:${l}:${prices.map((p) => p.label + p.price).join('|')}`;
       const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: keyboard };
-      return (await media.send(key, () => premiumCardPng(PREMIUM.name, PREMIUM.tagline, prices), photoTo(sub.external_id, extra)))!;
+      return (await media.send(key, () => premiumCardPng(PREMIUM.name, tx(l, PREMIUM.tagline, '5–10 picks al día + 1 STAKE 10 al día'), prices, l), photoTo(sub.external_id, extra)))!;
     },
     async sendImage(sub, png, caption, cacheKey) {
       const extra = { caption, parse_mode: 'HTML' as const };
@@ -446,7 +447,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       parse_mode: 'HTML' as const,
       reply_markup: shareKeyboard(sub, tx(l, '🔥 Free winning picks from METRIKA. Join here:', '🔥 Picks ganadores gratis de METRIKA. Entra aquí:')),
     };
-    await media.send(`invite:${per}:${joined % per}:${gifts}`, () => inviteCardPng({ perGift: per, joined, gifts }), photoTo(ctx.chat.id, extra));
+    await media.send(`invite:${l}:${per}:${joined % per}:${gifts}`, () => inviteCardPng({ perGift: per, joined, gifts, lang: l }), photoTo(ctx.chat.id, extra));
   });
 
   // "Share your win": one short message with the share options (keeps the chat clean).

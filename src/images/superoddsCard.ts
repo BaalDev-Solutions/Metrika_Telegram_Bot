@@ -16,6 +16,7 @@ export interface SuperoddsCardData {
   reference?: number;
   /** The user's own record: shown when the current run is 3 or more. */
   record?: { wins: number; total: number; run: number };
+  lang?: 'en' | 'es';
 }
 
 /** Each SUPERODDS product has its own accent so the two never look alike. */
@@ -31,23 +32,25 @@ export function superoddsCardSvg(product: Product, d: SuperoddsCardData, tag: st
   const i = name.lastIndexOf(' ');
   const nameParts = i < 0 ? [{ text: name, shade }] : [{ text: name.slice(0, i + 1) }, { text: name.slice(i + 1), shade }];
   const odds = d.odds ? `@${d.odds.toFixed(2)}` : `${product.minOdds.toFixed(2)}–${product.maxOdds.toFixed(2)}`;
-  const oddsLabel = d.odds ? 'COMBINED ODDS' : 'ODDS';
+  const es = d.lang === 'es';
+  const oddsLabel = d.odds ? (es ? 'CUOTA COMBINADA' : 'COMBINED ODDS') : es ? 'CUOTA' : 'ODDS';
   const oddsSize = fitSize(odds, 220, 1000);
 
   const items: Tile[] = [];
   if (d.record && d.record.run >= MIN_STREAK_SHOWN) {
-    items.push({ label: `Streak · ${d.record.run} in a row`, value: `${d.record.wins}/${d.record.total}`, streak: true });
+    items.push({ label: es ? `Racha · ${d.record.run} seguidas` : `Streak · ${d.record.run} in a row`, value: `${d.record.wins}/${d.record.total}`, streak: true });
   }
-  if (d.legs) items.push({ label: 'Selections', value: String(d.legs) });
+  if (d.legs) items.push({ label: es ? 'Selecciones' : 'Selections', value: String(d.legs) });
   if (d.price !== undefined) {
     const pct = discountPct(d.reference, d.price);
-    if (pct !== null && d.reference) items.push({ label: `Usual · -${pct}%`, value: formatPrice(d.reference, product.currency), strike: true });
-    items.push({ label: 'Today', value: formatPrice(d.price, product.currency), primary: true });
+    if (pct !== null && d.reference) items.push({ label: `${es ? 'Habitual' : 'Usual'} · -${pct}%`, value: formatPrice(d.reference, product.currency), strike: true });
+    items.push({ label: es ? 'Hoy' : 'Today', value: formatPrice(d.price, product.currency), primary: true });
   }
 
   return frame({
     accent,
     tag,
+    lang: d.lang,
     content: `
   ${hero(nameParts, 184, fitSize(name, 60, 900), 'white')}
   <text x="${M}" y="236" font-family="${FONT}" font-size="20" font-weight="600" letter-spacing="5" fill="${COLORS.inkMuted}">${oddsLabel}</text>

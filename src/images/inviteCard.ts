@@ -8,6 +8,7 @@ export interface InviteCardData {
   joined: number;
   /** Gifts already earned. */
   gifts: number;
+  lang?: 'en' | 'es';
 }
 
 /** Invite banner (design system): the promise, a progress bar towards the next gift, real counts. */
@@ -32,19 +33,21 @@ export function inviteCardSvg(d: InviteCardData): string {
     <path d="M${gx + giftW / 2} ${cy - 22}c-9 -16 -27 -12 -21 -2c4 5 16 4 21 2zM${gx + giftW / 2} ${cy - 22}c9 -16 27 -12 21 -2c-4 5 -16 4 -21 2z"/>
   </g>
   <rect x="${gx + giftW / 2 - 5}" y="${cy - 22}" width="10" height="50" fill="#050706"/>`;
-  const line = `INVITE ${d.perGift} FRIENDS`;
+  const es = d.lang === 'es';
+  const line = es ? `INVITA A ${d.perGift} AMIGOS` : `INVITE ${d.perGift} FRIENDS`;
   return frame({
     accent: 'gold',
     format: 'banner',
-    tag: 'Invite & win',
+    tag: es ? 'Invita y gana' : 'Invite & win',
+    lang: d.lang,
     content: `
-  ${hero([{ text: 'INVITE ' }, { text: String(d.perGift), shade: 'gold' }, { text: ' FRIENDS' }], 180, fitSize(line + ' ', TYPE.title, 860), 'white')}
-  <text x="${CANVAS.margin + 2}" y="220" font-family="${FONT_DISPLAY}" font-weight="900" font-size="26" fill="url(#shadeGold)" filter="url(#shade)">= 1 FREE STAKE 10</text>
+  ${hero([{ text: es ? 'INVITA A ' : 'INVITE ' }, { text: String(d.perGift), shade: 'gold' }, { text: es ? ' AMIGOS' : ' FRIENDS' }], 180, fitSize(line + ' ', TYPE.title, 860), 'white')}
+  <text x="${CANVAS.margin + 2}" y="220" font-family="${FONT_DISPLAY}" font-weight="900" font-size="26" fill="url(#shadeGold)" filter="url(#shade)">${es ? '= 1 STAKE 10 GRATIS' : '= 1 FREE STAKE 10'}</text>
   <g filter="url(#softShade)">${dots}${gift}</g>
   ${tiles(
     [
-      { label: 'Joined', value: `${progress}/${d.perGift}` },
-      { label: 'Free picks won', value: String(d.gifts), primary: true },
+      { label: es ? 'Han entrado' : 'Joined', value: `${progress}/${d.perGift}` },
+      { label: es ? 'Picks gratis ganados' : 'Free picks won', value: String(d.gifts), primary: true },
     ],
     316,
     'gold',

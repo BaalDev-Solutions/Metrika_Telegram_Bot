@@ -27,6 +27,7 @@ export function recapCardSvg(d: RecapCardData): string {
     accent: 'green',
     format: 'banner',
     tag: es ? 'Tu semana' : 'Your week',
+    lang: d.lang,
     content: `
   ${hero([{ text: n, shade: 'green' }, { text: rest }], 226, fitSize(n + rest, TYPE.title + 30, 900), 'white')}
   ${tiles(items, 300, 'green', 100)}`,

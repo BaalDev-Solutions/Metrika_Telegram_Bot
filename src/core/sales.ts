@@ -138,10 +138,10 @@ export class Sales implements ResolutionListener {
         '',
         `📊 <b>${stats.wins}/${stats.total}</b> · <b>${stats.rate}%</b> ${tx(l, 'hit rate', 'de acierto')}`,
       ].join('\n');
-      const data = { run, results, wins: stats.wins, total: stats.total, rate: stats.rate };
+      const data = { run, results, wins: stats.wins, total: stats.total, rate: stats.rate, lang: l };
       const image = this.images?.streak(data);
       if (image) {
-        const key = `streak:${run}:${results.join('')}:${stats.wins}:${stats.total}`;
+        const key = `streak:${l}:${run}:${results.join('')}:${stats.wins}:${stats.total}`;
         await this.publisher.deliver(sub, null, 'text', () => this.sender.sendImage(sub, image, html, key));
       } else {
         await send(html);
