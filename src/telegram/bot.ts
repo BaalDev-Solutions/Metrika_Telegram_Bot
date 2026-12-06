@@ -15,6 +15,7 @@ import type { Sales } from '../core/sales.js';
 import type { AdminStats } from '../core/adminStats.js';
 import { registerAdminPanel, type AdminDeps } from './admin.js';
 import { registerSupport } from './support.js';
+import type { SupportDrafter } from '../core/supportAgent.js';
 import { buildProfile } from '../core/profile.js';
 import { fmtUnits } from '../core/units.js';
 import { premiumCardPng, productCardPng } from '../images/productCard.js';
@@ -45,10 +46,12 @@ interface Deps {
   publisher: Publisher;
   engine: PredictionEngine;
   metrikaUrl: string;
+  /** Support agent that drafts answers to tickets; null = tickets without drafts. */
+  supportDrafter?: SupportDrafter | null;
 }
 
 /** Telegram module: transport (Sender) + user commands + admin test commands. */
-export function createTelegramBot({ token, stats, runtime, simulation, repo, publisher, engine, metrikaUrl }: Deps) {
+export function createTelegramBot({ token, stats, runtime, simulation, repo, publisher, engine, metrikaUrl, supportDrafter = null }: Deps) {
   const bot = new Bot(token);
 
   // Every user action is logged (commands, button taps, messages) and the profile kept fresh.
@@ -621,7 +624,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
   });
 
   // Support tickets and owner answers (runs before the testimonial handler below).
-  registerSupport(bot, repo);
+  registerSupport(bot, repo, { drafter: supportDrafter, referralsPerGift: 5 });
 
   // Free text: only used when we asked the member for a testimonial.
   bot.on('message:text', async (ctx) => {

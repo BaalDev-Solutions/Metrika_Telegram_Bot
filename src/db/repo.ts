@@ -85,6 +85,9 @@ export interface SupportTicket {
   answer: string | null;
   answered_at: string | null;
   created_at: string;
+  draft: string | null;
+  draft_escalate: string | null;
+  answered_by: string | null;
 }
 
 export interface Testimonial {
@@ -900,8 +903,21 @@ export class Repo {
     return (this.db.prepare(`SELECT COUNT(*) AS n FROM support_tickets WHERE status = 'open'`).get() as { n: number }).n;
   }
 
-  answerTicket(id: number, answer: string): void {
-    this.db.prepare(`UPDATE support_tickets SET status = 'answered', answer = ?, answered_at = datetime('now') WHERE id = ?`).run(answer, id);
+  answerTicket(id: number, answer: string, by: 'draft' | 'owner' = 'owner'): void {
+    this.db
+      .prepare(`UPDATE support_tickets SET status = 'answered', answer = ?, answered_by = ?, answered_at = datetime('now') WHERE id = ?`)
+      .run(answer, by, id);
+  }
+
+  setTicketDraft(id: number, draft: string, escalate: string | null): void {
+    this.db.prepare(`UPDATE support_tickets SET draft = ?, draft_escalate = ? WHERE id = ?`).run(draft, escalate, id);
+  }
+
+  /** The member's earlier tickets with their answers, newest first (the agent's memory). */
+  userTickets(subscriberId: number, limit = 5): SupportTicket[] {
+    return this.db
+      .prepare(`SELECT * FROM support_tickets WHERE subscriber_id = ? ORDER BY id DESC LIMIT ?`)
+      .all(subscriberId, limit) as unknown as SupportTicket[];
   }
 
   closeTicket(id: number): void {

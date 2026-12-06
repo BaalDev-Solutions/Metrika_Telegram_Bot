@@ -256,6 +256,10 @@ export function openDb(path: string): DB {
   addColumn(db, 'subscribers', 'ref_code', 'TEXT');
   addColumn(db, 'subscribers', 'referred_by', 'INTEGER');
   addColumn(db, 'subscribers', 'referral_gifts', 'INTEGER NOT NULL DEFAULT 0');
+  // Support agent: the drafted answer waiting for an owner's approval.
+  addColumn(db, 'support_tickets', 'draft', 'TEXT');
+  addColumn(db, 'support_tickets', 'draft_escalate', 'TEXT'); // why a person should answer, if the agent says so
+  addColumn(db, 'support_tickets', 'answered_by', 'TEXT'); // 'draft' (approved as drafted) | 'owner'
   return db;
 }
 

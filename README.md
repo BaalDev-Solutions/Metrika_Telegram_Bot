@@ -55,6 +55,7 @@ Money is always shown as real vs test (simulated payments).
 - Each ticket is stored (`support_tickets`) and sent to every owner in `ADMIN_IDS` with **Reply** and **Close** buttons. A screenshot is forwarded too.
 - An owner taps Reply and writes the answer: the member receives it in the bot, with a button to write again.
 - `/tickets` lists tickets waiting for an answer; `/admin` → Overview shows how many.
+- **Support agent (drafts):** with `ANTHROPIC_API_KEY` in `.env`, each ticket also gets a drafted answer (Claude Opus 5.5, `src/core/supportAgent.ts`) sent to the owners with **✅ Send** (as drafted), **✏️ Edit** (copy, change, send) and **✋ I'll answer**. Nothing reaches the member without an owner's tap. The agent uses fixed facts about the bot (built from the catalogue) and the member's own data, never promises refunds, never sells, flags gambling harm, and marks tickets a person should answer. Without a key, tickets work as before, without drafts.
 
 ## METRIKA picks feed (ENGINE=metrika)
 

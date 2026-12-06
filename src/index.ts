@@ -1,5 +1,6 @@
 import { config } from './config.js';
 import { openDb } from './db/index.js';
+import { ClaudeDrafter, supportAgentConfigured } from './core/supportAgent.js';
 import { Repo } from './db/repo.js';
 import { MockEngine, createEngine } from './engine/index.js';
 import { Sales } from './core/sales.js';
@@ -51,7 +52,10 @@ const { bot, sender, setSales } = createTelegramBot({
   publisher,
   engine,
   metrikaUrl: config.metrikaUrl,
+  // Support agent: drafts answers to tickets for the owners to approve (needs ANTHROPIC_API_KEY).
+  supportDrafter: supportAgentConfigured() ? new ClaudeDrafter() : null,
 });
+if (!supportAgentConfigured()) console.warn('ANTHROPIC_API_KEY is not set: support tickets work, but without drafted answers.');
 publisher.setSender(sender);
 publisher.productOf = (id) => getProduct(id);
 

@@ -1,6 +1,7 @@
 import { InlineKeyboard, type Bot } from 'grammy';
 import type { Repo } from '../db/repo.js';
 import { config, isOwner } from '../config.js';
+import { supportFacts, supportHistory, supportMemberData, type SupportDrafter } from '../core/supportAgent.js';
 
 /**
  * /support: members write to us (opinions, problems, payments, anything else).
@@ -8,6 +9,9 @@ import { config, isOwner } from '../config.js';
  *   2. The ticket is stored and sent to every owner (ADMIN_IDS) with Reply / Close buttons.
  *   3. An owner taps Reply and writes the answer: the member gets it in the bot.
  * Owners list waiting tickets with /tickets. Everything is logged as events.
+ *
+ * With a support agent (drafter), each ticket also gets a drafted answer for the owners:
+ * ✅ Send (as drafted) · ✏️ Edit (copy, change, send) · ✋ I'll answer (write it yourself).
  */
 export const SUPPORT_TOPICS: Record<string, string> = {
   opinion: '💡 Opinion or idea',
@@ -28,8 +32,68 @@ function topicsKeyboard(): InlineKeyboard {
   return kb;
 }
 
-export function registerSupport(bot: Bot, repo: Repo): void {
+export function registerSupport(bot: Bot, repo: Repo, opts: { drafter?: SupportDrafter | null; referralsPerGift?: number } = {}): void {
   const ticketKeyboard = (id: number) => new InlineKeyboard().text('↩️ Reply', `sup:reply:${id}`).text('✅ Close', `sup:close:${id}`);
+  const draftKeyboard = (id: number) =>
+    new InlineKeyboard().text('✅ Send', `sup:send:${id}`).text('✏️ Edit', `sup:edit:${id}`).row().text('✋ I’ll answer', `sup:reply:${id}`);
+  const facts = supportFacts(opts.referralsPerGift);
+
+  /** Sends an answer to the member and marks the ticket answered. False when it could not be delivered. */
+  async function deliverAnswer(ticketId: number, text: string, by: 'draft' | 'owner', ownerId: number): Promise<boolean> {
+    const ticket = repo.getTicket(ticketId);
+    const member = ticket && repo.getSubscriberById(ticket.subscriber_id);
+    if (!ticket || !member) return false;
+    try {
+      await bot.api.sendMessage(member.external_id, [`💬 <b>METRIKA SUPPORT</b> · ticket #${ticket.id}`, '', text].join('\n'), {
+        parse_mode: 'HTML',
+        reply_markup: new InlineKeyboard().text('✍️ Write again', 'sup:new'),
+      });
+    } catch {
+      return false;
+    }
+    repo.answerTicket(ticket.id, text, by);
+    repo.logEvent(ticket.subscriber_id, 'support.answered', { ticket: ticket.id, by: ownerId, source: by });
+    return true;
+  }
+
+  /** Drafts an answer with the support agent and shows it to every owner. Never throws. */
+  async function draftFor(ticketId: number): Promise<void> {
+    if (!opts.drafter) return;
+    const ticket = repo.getTicket(ticketId);
+    const sub = ticket && repo.getSubscriberById(ticket.subscriber_id);
+    if (!ticket || !sub) return;
+    let card: string;
+    let keyboard: InlineKeyboard;
+    try {
+      const d = await opts.drafter.draft({
+        facts,
+        member: supportMemberData(repo, sub),
+        history: supportHistory(repo, sub, ticket.id),
+        topic: SUPPORT_TOPICS[ticket.category] ?? ticket.category,
+        message: ticket.text,
+      });
+      if (!d) throw new Error('no draft');
+      repo.setTicketDraft(ticket.id, d.reply, d.escalate);
+      repo.logEvent(sub.id, 'support.drafted', { ticket: ticket.id, escalate: d.escalate });
+      card = [
+        `🤖 <b>Draft for ticket #${ticket.id}</b>`,
+        ...(d.escalate ? [`⚠️ <i>Better answered by you: ${esc(d.escalate)}</i>`] : []),
+        '',
+        d.reply,
+      ].join('\n');
+      keyboard = draftKeyboard(ticket.id);
+    } catch (e) {
+      console.error(`support agent: no draft for #${ticketId}`, e instanceof Error ? e.message : e);
+      card = `🤖 No draft for ticket #${ticket.id} (the agent failed). Answer it yourself.`;
+      keyboard = ticketKeyboard(ticket.id);
+    }
+    for (const owner of config.adminIds) {
+      await bot.api.sendMessage(owner, card, { parse_mode: 'HTML', reply_markup: keyboard }).catch(async () => {
+        // The draft may contain HTML Telegram rejects: send it as plain text instead.
+        await bot.api.sendMessage(owner, card.replace(/<[^>]+>/g, ''), { reply_markup: keyboard }).catch(() => undefined);
+      });
+    }
+  }
 
   bot.command('support', async (ctx) => {
     const sub = repo.getSubscriber(String(ctx.chat.id));
@@ -65,11 +129,29 @@ export function registerSupport(bot: Bot, repo: Repo): void {
   });
 
   // Owners: Reply / Close on a ticket.
-  bot.callbackQuery(/^sup:(reply|close):(\d+)$/, async (ctx) => {
+  bot.callbackQuery(/^sup:(reply|close|send|edit):(\d+)$/, async (ctx) => {
     if (!isOwner(ctx.from.id)) return ctx.answerCallbackQuery();
     const [, action, idText] = ctx.match;
     const ticket = repo.getTicket(Number(idText));
     if (!ticket) return ctx.answerCallbackQuery('Ticket not found');
+    if (ticket.status !== 'open') return ctx.answerCallbackQuery(`Ticket #${ticket.id} is already ${ticket.status}`);
+    if (action === 'send') {
+      if (!ticket.draft) return ctx.answerCallbackQuery('No draft for this ticket');
+      const ok = await deliverAnswer(ticket.id, ticket.draft, 'draft', ctx.from.id);
+      await ctx.answerCallbackQuery(ok ? `Sent · ticket #${ticket.id} answered` : 'Could not deliver it');
+      if (ok) await ctx.editMessageReplyMarkup({ reply_markup: new InlineKeyboard() }).catch(() => undefined);
+      return;
+    }
+    if (action === 'edit') {
+      if (!ticket.draft) return ctx.answerCallbackQuery('No draft for this ticket');
+      repo.setMeta(REPLY_KEY(ctx.from.id), String(ticket.id));
+      await ctx.answerCallbackQuery();
+      await ctx.reply(
+        [`✏️ <b>Edit the draft for ticket #${ticket.id}</b>`, 'Tap the text to copy it, change it and send it here.', '', `<pre>${esc(ticket.draft)}</pre>`, '<i>/cancel to stop</i>'].join('\n'),
+        { parse_mode: 'HTML' },
+      );
+      return;
+    }
     if (action === 'close') {
       repo.closeTicket(ticket.id);
       repo.logEvent(ticket.subscriber_id, 'support.closed', { ticket: ticket.id, by: ctx.from.id });
@@ -104,21 +186,11 @@ export function registerSupport(bot: Bot, repo: Repo): void {
     const replyTo = ctx.from && isOwner(ctx.from.id) ? Number(repo.getMeta(REPLY_KEY(ctx.from.id)) || 0) : 0;
     if (replyTo) {
       const ticket = repo.getTicket(replyTo);
-      const member = ticket && repo.getSubscriberById(ticket.subscriber_id);
       repo.setMeta(REPLY_KEY(ctx.from!.id), '');
-      if (!ticket || !member) return ctx.reply('Ticket not found.');
+      if (!ticket) return ctx.reply('Ticket not found.');
       if (!text) return ctx.reply('Send the answer as text, please.');
-      try {
-        await ctx.api.sendMessage(member.external_id, [`💬 <b>METRIKA SUPPORT</b> · ticket #${ticket.id}`, '', esc(text)].join('\n'), {
-          parse_mode: 'HTML',
-          reply_markup: new InlineKeyboard().text('✍️ Write again', 'sup:new'),
-        });
-      } catch {
-        return ctx.reply('⚠️ Could not deliver it: the member may have blocked the bot.');
-      }
-      repo.answerTicket(ticket.id, text);
-      repo.logEvent(ticket.subscriber_id, 'support.answered', { ticket: ticket.id, by: ctx.from!.id });
-      return ctx.reply(`✅ Sent to the member. Ticket #${ticket.id} answered.`);
+      const ok = await deliverAnswer(ticket.id, esc(text), 'owner', ctx.from!.id);
+      return ctx.reply(ok ? `✅ Sent to the member. Ticket #${ticket.id} answered.` : '⚠️ Could not deliver it: the member may have blocked the bot.');
     }
 
     // Member writing a ticket.
@@ -144,5 +216,7 @@ export function registerSupport(bot: Bot, repo: Repo): void {
         console.error(`support: could not notify owner ${owner}`, e instanceof Error ? e.message : e);
       }
     }
+    // The agent's draft follows in a separate message (it takes a few seconds).
+    void draftFor(id);
   });
 }
