@@ -1,7 +1,8 @@
 /**
  * A pick sent as STAKE 10 keeps Metrika's own card, with one change: the two chips at the
  * bottom-left (fair probability, and Metrika's own stake, e.g. "STAKE 1.7%") are replaced by
- * a single gold "STAKE 10" chip, so image and text say the same. The chip is found by reading the card's pixels, because its position
+ * a single gold "STAKE 10" chip, so image and text say the same. A gold border around the
+ * card tells it apart from the free picks at a glance. The chip is found by reading the card's pixels, because its position
  * moves with the language and the numbers. If it can't be found, the card is returned untouched.
  */
 import { Resvg } from '@resvg/resvg-js';
@@ -43,6 +44,8 @@ export function stake10CardPng(card: Buffer): Buffer {
       <rect x="${x0}" y="${TOP}" width="${w}" height="${BOTTOM - TOP}" rx="12" fill="url(#g)"/>
       <text x="${x0 + 20}" y="${TOP + 33}" font-family="${FONT}" font-weight="600" font-size="16" letter-spacing="2" fill="${COLORS.inkOnGreen}">STAKE</text>
       <text x="${x0 + w - 20}" y="${TOP + 38}" text-anchor="end" font-family="${FONT_DISPLAY}" font-size="32" fill="${COLORS.inkOnGreen}">10</text>
+      <rect x="4" y="4" width="${W - 8}" height="${H - 8}" rx="14" fill="none" stroke="url(#g)" stroke-width="8"/>
+      <rect x="11" y="11" width="${W - 22}" height="${H - 22}" rx="9" fill="none" stroke="${COLORS.gold}" stroke-opacity="0.28" stroke-width="2"/>
     </svg>`;
     return new Resvg(svg, { font: { loadSystemFonts: false, fontFiles: FONT_FILES, defaultFontFamily: FONT } }).render().asPng();
   } catch {
