@@ -2,14 +2,14 @@
 # In Render: New → Blueprint → pick this repository. Then fill in the secrets it asks for.
 services:
   - type: web
-    name: metrika-telegram-bot
+    name: Metrika_Telegram_Bot
     runtime: node
     region: frankfurt
     plan: starter # the free plan sleeps, and a sleeping bot sends nothing
     numInstances: 1 # never more than one: two copies of a Telegram bot fight over the same messages
     branch: main
-    buildCommand: corepack enable && pnpm install --frozen-lockfile
-    startCommand: pnpm start
+    buildCommand: pnpm install --frozen-lockfile
+    startCommand: pnpm run start
     healthCheckPath: /healthz
     # The database file lives on this disk until the data moves to Supabase.
     # A service with a disk is stopped before the new version starts, which is what the bot needs.
