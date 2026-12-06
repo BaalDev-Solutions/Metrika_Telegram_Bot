@@ -74,6 +74,7 @@ export interface SubscriptionProduct {
   id: string;
   name: string;
   currency: string;
+  storeId?: string;
   paymentPlans: Array<{ id: string; name: string; price: number; currency: string; billingInterval: BillingInterval }>;
 }
 
@@ -102,13 +103,15 @@ export class KunfupayClient {
   async createSubscriptionProduct(input: {
     name: string;
     currency: 'EUR' | 'USD' | 'GBP';
+    /** The Kunfupay store to sell it from (its currency must match); default store when omitted. */
+    storeId?: string;
     plans: Array<{ name: string; amount: number; billingInterval: BillingInterval }>;
     idempotencyKey: string;
   }): Promise<SubscriptionProduct> {
     return this.request<SubscriptionProduct>(
       'POST',
       '/api/v1/external/subscriptions/products',
-      { name: input.name, currency: input.currency, paymentPlans: input.plans },
+      { name: input.name, currency: input.currency, ...(input.storeId ? { storeId: input.storeId } : {}), paymentPlans: input.plans },
       { 'Idempotency-Key': input.idempotencyKey },
     );
   }
