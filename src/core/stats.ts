@@ -41,14 +41,15 @@ export function computeStats(resolved: Pick<Publication, 'status'>[]): Stats {
 
 /** Most results a streak ever shows. */
 export const STREAK_MAX = 20;
-/** Below this hit rate, a streak that ends in two losses starts again from zero. */
+/** Below this hit rate, a streak that ends in STREAK_RESTART_LOSSES losses starts again from zero. */
+export const STREAK_RESTART_LOSSES = 3;
 export const STREAK_MIN_RATE = 66;
 
 /**
  * The streak we show: the best run of recent results, newest first (like the input).
  * - It always ends at the newest result and never has more than STREAK_MAX results.
  * - "Best" = the start that leaves us furthest above 2 wins per loss (66%); ties take the longer one.
- * - When even the best one is under STREAK_MIN_RATE and its last two results are losses,
+ * - When even the best one is under STREAK_MIN_RATE and its last three results are losses,
  *   the streak restarts: nothing before that point is counted again.
  */
 export function streakWindow<T extends Pick<Publication, 'status'>>(resolved: T[], max = STREAK_MAX): T[] {
@@ -69,16 +70,17 @@ export function streakWindow<T extends Pick<Publication, 'status'>>(resolved: T[
     return out;
   };
   let start = 0;
-  let lastLost = false; // the previous win/loss of the current streak was a loss
+  let lostInARow = 0; // losses at the end of the current streak (draws do not count)
   for (let i = 0; i < c.length; i++) {
     const st = c[i]!.status;
-    if (st === 'won') lastLost = false;
+    if (st === 'won') lostInARow = 0;
     else if (st === 'lost') {
+      lostInARow++;
       const b = best(start, i);
-      if (lastLost && b.wins * 100 < STREAK_MIN_RATE * (b.wins + b.losses)) {
+      if (lostInARow >= STREAK_RESTART_LOSSES && b.wins * 100 < STREAK_MIN_RATE * (b.wins + b.losses)) {
         start = i + 1;
-        lastLost = false;
-      } else lastLost = true;
+        lostInARow = 0;
+      }
     }
   }
   if (start >= c.length) return [];

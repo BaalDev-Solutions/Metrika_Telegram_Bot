@@ -386,7 +386,7 @@ test('results: losses go before winners, and a loss is never left as the last me
   assert.ok(String(channel[3]).startsWith('pick '));
 });
 
-test('streak: best run, 20 results at most, restarts under 66% after two losses', async () => {
+test('streak: best run, 20 results at most, restarts under 66% after three losses', async () => {
   const { streakWindow, computeStats } = await import('../src/core/stats.js');
   // Letters are oldest → newest; the function takes newest first.
   const run = (s: string) => {
@@ -396,8 +396,9 @@ test('streak: best run, 20 results at most, restarts under 66% after two losses'
   assert.equal(run('WWLWWWWLWW'), '8/10', 'a good streak is shown whole');
   assert.equal(run('LLWLWWWW'), '4/4', 'the best start is chosen');
   assert.equal(run('W'.repeat(30)), '20/20', 'never more than 20 results');
-  assert.equal(run('WWWWWWWWWWLL'), '10/12', 'two losses do not restart a streak still above 66%');
-  assert.equal(run('WLWLL'), '0/0', 'under 66% and two losses in a row: it restarts');
-  assert.equal(run('WLWLLWW'), '2/2', 'after a restart only the new results count');
-  assert.equal(run('WLWLLWLW'), '1/1', 'results before the restart never come back');
+  assert.equal(run('WWWWWWWWWWLLL'), '10/13', 'three losses do not restart a streak still above 66%');
+  assert.equal(run('WLWLLL'), '0/0', 'under 66% and three losses in a row: it restarts');
+  assert.equal(run('WLWLLLWW'), '2/2', 'after a restart only the new results count');
+  assert.equal(run('WLWLLLWLW'), '1/1', 'results before the restart never come back');
+  assert.equal(run('WLWLLWW'), '2/2', 'two losses alone do not restart it');
 });
