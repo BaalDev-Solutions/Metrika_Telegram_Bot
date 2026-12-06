@@ -613,26 +613,26 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     const l = L(ctx);
     const lines =
       l === 'es'
-        ? ['/start – elegir idioma y suscribirte', '/stats – tus estadísticas', '/subscription – Premium', '/invite – invita a amigos y gana picks gratis', '/recap – tu semana, lista para compartir', '/support – escríbenos: opiniones, problemas, ideas', '/stop – dejar de recibir picks']
-        : ['/start – choose language and subscribe', '/stats – latest stats', '/subscription – Premium', '/invite – invite friends, earn free picks', '/recap – your week, ready to share', '/support – write to us: opinions, problems, ideas', '/stop – unsubscribe'];
+        ? ['🚀 /start – elegir idioma y suscribirte', '📊 /stats – tus estadísticas', '⭐️ /subscription – Premium', '🫂 /invite – invita a amigos y gana picks gratis', '🗓 /recap – tu semana, lista para compartir', '🆘 /support – escríbenos: opiniones, problemas, ideas', '🔕 /stop – dejar de recibir picks']
+        : ['🚀 /start – choose language and subscribe', '📊 /stats – latest stats', '⭐️ /subscription – Premium', '🫂 /invite – invite friends, earn free picks', '🗓 /recap – your week, ready to share', '🆘 /support – write to us: opinions, problems, ideas', '🔕 /stop – unsubscribe'];
     if (admin(ctx.from?.id)) {
       lines.push(
         '',
         '<b>Admin (testing)</b>',
-        '/sim – simulation: one pick with Win | Loss buttons',
-        '/batch – generate a mock batch and publish it',
-        '/publish – publish the engine’s latest batch',
-        '/open – list open picks with result buttons',
-        '/resolve &lt;pickId&gt; won|lost|void [score]',
-        '/summary – force the summary post',
-        '/offer – warm-up + STAKE 10 offer now',
-        '/testimonials – approve shared comments',
-        '/sales – what the sales agent has learned',
-        '/admin – dashboard and controls (owners only)',
-        '/tickets – support tickets waiting for an answer (owners only)',
-        '/users – every account with its key numbers',
-        '/user &lt;id or @username&gt; – everything about one account',
-        '/poll – poll the engine for results',
+        '🧪 /sim – simulation: send the next pick',
+        '🧪 /batch – generate a mock batch and publish it',
+        '📣 /publish – publish the engine’s latest batch',
+        '📂 /open – list open picks with result buttons',
+        '⚖️ /resolve &lt;pickId&gt; won|lost|void [score]',
+        '🧾 /summary – force the summary post',
+        '💰 /offer – warm-up + STAKE 10 offer now',
+        '💬 /testimonials – approve shared comments',
+        '🧠 /sales – what the sales agent has learned',
+        '🛠 /admin – dashboard and controls (owners only)',
+        '🎫 /tickets – support tickets waiting for an answer (owners only)',
+        '👥 /users – every account with its key numbers',
+        '👤 /user &lt;id or @username&gt; – everything about one account',
+        '🔄 /poll – poll the engine for results',
       );
     }
     await ctx.reply(lines.join('\n'), { parse_mode: 'HTML' });
