@@ -116,7 +116,10 @@ export class KunfupayPayments implements PaymentProvider {
     private readonly repo: Repo,
     private readonly opts: {
       productDescription: (offer: Offer) => string;
+      /** Where Kunfupay sends the buyer after paying (back to the bot). */
       successUrl?: string;
+      /** The store one-time payments are sold from (several EUR stores need it named). */
+      storeId?: string;
       /** Recurring Premium: the Kunfupay subscription product and the payment plan id of each of our plans. */
       subscription?: { productId: string; planIds: Partial<Record<Plan['id'], string>> };
     },
@@ -162,7 +165,7 @@ export class KunfupayPayments implements PaymentProvider {
    */
   async pollRecurring(now = new Date()): Promise<number> {
     let events = 0;
-    for (const r of this.repo.recurringToCheck(now)) {
+    for (const r of this.repo.recurringToCheck(now).filter((x) => x.provider === this.name)) {
       try {
         const s = await this.client.getSubscription(r.session_id);
         const status = s.status;
@@ -202,6 +205,7 @@ export class KunfupayPayments implements PaymentProvider {
       externalReference: ref,
       metadata: { offerId: String(offer.id), subscriberId: String(sub.id), productId: offer.product_id },
       successUrl: this.opts.successUrl,
+      storeId: this.opts.storeId,
       idempotencyKey: ref,
     });
     const url = session.checkoutUrl ?? session.paymentUrl;

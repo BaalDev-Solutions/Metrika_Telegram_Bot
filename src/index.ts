@@ -70,6 +70,8 @@ let kunfupay: KunfupayPayments | undefined;
 if (config.payments === 'kunfupay') {
   kunfupay = new KunfupayPayments(new KunfupayClient(config.kunfupayApiKey, config.kunfupayApiUrl), repo, {
     productDescription: (offer) => `Metrika ${getProduct(offer.product_id)?.name ?? getPlan(offer.product_id)?.label ?? offer.product_id}`,
+    storeId: config.kunfupayStoreId || undefined,
+    successUrl: config.kunfupaySuccessUrl || undefined,
     subscription: {
       productId: config.kunfupaySubProductId,
       planIds: { 'premium-week': config.kunfupaySubWeeklyPlanId, 'premium-month': config.kunfupaySubMonthlyPlanId },

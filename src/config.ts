@@ -42,6 +42,10 @@ export const config = {
   kunfupayApiKey: process.env.KUNFUPAY_API_KEY ?? '',
   kunfupayWebhookSecret: process.env.KUNFUPAY_WEBHOOK_SECRET ?? '',
   /** Recurring Premium: the Kunfupay subscription product and its plan ids (from `pnpm kunfupay:setup`). */
+  /** Store that sells Metrika (EUR): one-time payments use it; the subscription product lives in it. */
+  kunfupayStoreId: process.env.KUNFUPAY_SUB_STORE_ID ?? '',
+  /** Where buyers land after paying: back to the bot. */
+  kunfupaySuccessUrl: process.env.KUNFUPAY_SUCCESS_URL ?? '',
   kunfupaySubProductId: process.env.KUNFUPAY_SUB_PRODUCT_ID ?? '',
   kunfupaySubWeeklyPlanId: process.env.KUNFUPAY_SUB_WEEKLY_PLAN_ID ?? '',
   kunfupaySubMonthlyPlanId: process.env.KUNFUPAY_SUB_MONTHLY_PLAN_ID ?? '',

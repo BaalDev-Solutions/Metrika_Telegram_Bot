@@ -39,6 +39,8 @@ export interface CreateSessionInput {
   externalReference: string;
   metadata: Record<string, string>;
   successUrl?: string;
+  /** Which of the account's stores sells it (needed when several stores share the currency). */
+  storeId?: string;
   idempotencyKey: string;
 }
 
