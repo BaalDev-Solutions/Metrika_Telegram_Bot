@@ -72,3 +72,27 @@ test('engagement: "I won too!" is counted once per member and pick', () => {
   assert.equal(repo.hasEvent(u.id, 'pick.won_too', 'pickId', 'abc'), true);
   assert.equal(repo.hasEvent(u.id, 'pick.won_too', 'pickId', 'other'), false);
 });
+
+test('ops: the daily report is sent once per day after 08:00 UTC; a stuck paid pick alerts owners once', async () => {
+  const { Ops } = await import('../src/core/ops.js');
+  const { AdminStats } = await import('../src/core/adminStats.js');
+  const db = openDb(':memory:');
+  const repo = new Repo(db);
+  const sent: string[] = [];
+  const ops = new Ops(repo, new AdminStats(db), async (h) => void sent.push(h));
+  const u = repo.upsertSubscriber('1', 'ana');
+  repo.setLanguage(u.id, 'en');
+  await ops.tick(new Date('2026-12-07T07:30:00Z'));
+  assert.equal(sent.length, 0, 'not before 08:00 UTC');
+  await ops.tick(new Date('2026-12-07T08:05:00Z'));
+  await ops.tick(new Date('2026-12-07T12:00:00Z'));
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0]!.includes('DAILY REPORT') && sent[0]!.includes('Nothing needs your attention'));
+
+  const now = new Date('2026-12-07T13:00:00Z');
+  repo.addJob('deliver', u.id, { productId: 'stake10', since: now.getTime() - 25 * 60_000 }, now);
+  await ops.tick(now);
+  await ops.tick(new Date(now.getTime() + 10 * 60_000));
+  assert.equal(sent.filter((s) => s.includes('not delivered yet')).length, 1, 'one alert per purchase');
+  assert.ok(sent[1]!.includes('@ana') && sent[1]!.includes('stake10'));
+});

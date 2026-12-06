@@ -3,6 +3,7 @@ import { openDb } from './db/index.js';
 import { ClaudeDrafter, supportAgentConfigured } from './core/supportAgent.js';
 import { SubscriptionManager } from './core/subscriptions.js';
 import { Retention } from './core/retention.js';
+import { Ops } from './core/ops.js';
 import { recapCardPng } from './images/recapCard.js';
 import { getPlan } from './core/plans.js';
 import { Repo } from './db/repo.js';
@@ -48,9 +49,10 @@ const publisher = new Publisher(repo, engine, placeholder, {
   summaryWindow: config.summaryWindow,
 });
 
+const adminStats = new AdminStats(db);
 const { bot, sender, channelSender, setSales, setSubscriptions, setRetention } = createTelegramBot({
   token: config.telegramToken,
-  stats: new AdminStats(db),
+  stats: adminStats,
   runtime: { engine: engine.name, payments: config.payments, simulation: config.simulation, dbPath: config.dbPath, startedAt: Date.now() },
   simulation: config.simulation,
   repo,
@@ -94,6 +96,10 @@ const sales = new Sales(repo, publisher, sender, payments, candidates, {
   warmupDelayMs: config.warmupDelaySec * 1000,
   timeUnitMs: config.fastTime ? 1000 : 60_000,
 }, { streak: streakCardPng }, async () => (engine.getCombos ? engine.getCombos() : []));
+/** A message to every owner (ADMIN_IDS): alerts and reports. */
+const alertOwners = async (html: string) => {
+  for (const id of config.adminIds) await bot.api.sendMessage(id, html, { parse_mode: 'HTML' }).catch(() => undefined);
+};
 // Retention: weekly recap (Mondays 09:00 UTC) and one win-back after 7 silent days. Checked every 10 minutes.
 const retention = new Retention(repo, publisher, sender, { recap: recapCardPng });
 setRetention(retention);
@@ -103,10 +109,11 @@ const retentionTick = async () => {
   if (recaps || back) console.log(`retention: ${recaps} weekly recap(s), ${back} win-back(s)`);
 };
 setInterval(() => retentionTick().catch((e) => console.error('retention failed', e)), 10 * 60_000);
+// Owners: daily report at 08:00 UTC and alerts for paid picks that wait too long. Checked every 10 minutes.
+const ops = new Ops(repo, adminStats, alertOwners);
+setInterval(() => ops.tick().catch((e) => console.error('ops failed', e)), 10 * 60_000);
+setTimeout(() => ops.tick().catch((e) => console.error('ops failed', e)), 20_000);
 // Recurring Premium: provider events (webhooks, polling, simulator) → access and messages.
-const alertOwners = async (html: string) => {
-  for (const id of config.adminIds) await bot.api.sendMessage(id, html, { parse_mode: 'HTML' }).catch(() => undefined);
-};
 const subscriptions = new SubscriptionManager(repo, sales, payments, alertOwners);
 payments.setOnSubscriptionEvent((ev) => subscriptions.handle(ev));
 setSubscriptions(subscriptions);

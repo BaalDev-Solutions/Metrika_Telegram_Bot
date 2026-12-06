@@ -1034,6 +1034,23 @@ export class Repo {
     this.db.prepare(`UPDATE subscribers SET awaiting = ? WHERE id = ?`).run(awaiting, id);
   }
 
+  /** Paid picks bought but still waiting for a pick that fits, for more than `minutes`. */
+  staleDeliveries(minutes: number, now = new Date()): Array<{ id: number; subscriber_id: number; productId: string; minutes: number }> {
+    const rows = this.db.prepare(`SELECT id, subscriber_id, payload, created_at FROM jobs WHERE kind = 'deliver' AND status = 'pending'`).all() as Array<{
+      id: number;
+      subscriber_id: number;
+      payload: string;
+      created_at: string;
+    }>;
+    return rows
+      .map((r) => {
+        const p = JSON.parse(r.payload) as { productId?: string; since?: number };
+        const since = p.since ?? Date.parse(r.created_at.replace(' ', 'T') + 'Z');
+        return { id: r.id, subscriber_id: r.subscriber_id, productId: p.productId ?? '?', minutes: Math.floor((now.getTime() - since) / 60_000) };
+      })
+      .filter((r) => r.minutes >= minutes);
+  }
+
   // Public channel -------------------------------------------------------------------
 
   /** Free broadcast picks (audience 'all') still open and not yet posted to the channel. */

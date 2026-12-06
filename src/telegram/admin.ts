@@ -285,6 +285,8 @@ export function adminViews(deps: Pick<AdminDeps, 'repo' | 'stats' | 'runtime'>):
         '/user &lt;id or @username&gt; — everything about one account',
         '/grant &lt;id or @username&gt; &lt;days&gt; — give Premium',
         '/revoke &lt;id or @username&gt; — end Premium now (stops the renewal too)',
+        '/revokeall — end every Premium (asks to confirm)',
+        '/sendpick &lt;id or @username&gt; — send them the best open pick they don’t have',
         '/block &lt;id or @username&gt; — stop sending to a user',
         '/unblock &lt;id or @username&gt; — bring them back',
         '',
@@ -349,6 +351,39 @@ export function registerAdminPanel(bot: Bot, deps: AdminDeps): void {
     audit(ctx, 'grant', { userId: user.id, days });
     const until = repo.activeSubscription(user.id)!.ends_at;
     await ctx.reply(`💎 Premium given to ${who(user)} for ${days} day(s). Active until ${when(until)} UTC.`, { parse_mode: 'HTML' });
+  });
+
+  // Send one member the best open pick they don't have yet (what newcomers get by themselves).
+  bot.command('sendpick', async (ctx) => {
+    if (!isOwner(ctx.from?.id)) return;
+    const user = find(ctx.match.trim());
+    if (!user) return ctx.reply('Usage: /sendpick <id or @username>');
+    if (!user.language || user.status !== 'active') return ctx.reply('That user is not active (no language chosen, or stopped).');
+    const pick = await deps.publisher.sendFirstPick(user);
+    audit(ctx, 'sendpick', { userId: user.id, pickId: pick?.id ?? null });
+    await ctx.reply(pick ? `🎯 Sent to ${who(user)}: ${esc(pick.homeTeam)} v ${esc(pick.awayTeam)} @${pick.odds.toFixed(2)}` : `No open pick that ${who(user)} doesn't already have.`, { parse_mode: 'HTML' });
+  });
+
+  // End every Premium now (and stop every renewal). Asks to confirm.
+  bot.command('revokeall', async (ctx) => {
+    if (!isOwner(ctx.from?.id)) return;
+    const n = repo.allSubscribers().filter((s) => repo.activeSubscription(s.id) || repo.renewingRecurring(s.id)).length;
+    if (!n) return ctx.reply('Nobody has Premium right now.');
+    await ctx.reply(`⚠️ End Premium for <b>${n}</b> member${n === 1 ? '' : 's'} now? Renewals are stopped too. No refunds are made.`, {
+      parse_mode: 'HTML',
+      reply_markup: new InlineKeyboard().text(`Yes, end ${n}`, 'adm:revokeall:yes').text('Cancel', 'adm:revokeall:no'),
+    });
+  });
+
+  bot.callbackQuery(/^adm:revokeall:(yes|no)$/, async (ctx) => {
+    if (!isOwner(ctx.from.id)) return ctx.answerCallbackQuery();
+    await ctx.editMessageReplyMarkup({ reply_markup: new InlineKeyboard() }).catch(() => undefined);
+    if (ctx.match[1] === 'no') return ctx.answerCallbackQuery('Cancelled');
+    await ctx.answerCallbackQuery();
+    let n = 0;
+    for (const s of repo.allSubscribers()) if (await deps.subscriptions().revoke(s)) n++;
+    audit(ctx, 'revokeall', { members: n });
+    await ctx.reply(`⛔ Premium ended for ${n} member${n === 1 ? '' : 's'}.`);
   });
 
   bot.command('revoke', async (ctx) => {
