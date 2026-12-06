@@ -41,6 +41,7 @@ Advised:
 - [ ] Public results channel (built, off: set `CHANNEL_ID` and restart).
 - [ ] Sales logic that uses each member's engagement score.
 - [ ] Support answers drafted by Claude (`ANTHROPIC_API_KEY`).
+- [ ] Standardise the countries members type (stored as free text in `subscribers.country`) and use them to show the operators available in each country.
 - [ ] Italian and French (the bot answers them in English today).
 - [ ] `/stats` with the full list of picks, if wanted.
 

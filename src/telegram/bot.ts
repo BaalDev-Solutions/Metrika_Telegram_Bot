@@ -389,6 +389,29 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     await ctx.reply('👋 Welcome to Metrika Picks!\n\nChoose your language · Elige tu idioma:', { reply_markup: kb });
   });
 
+  // Asked once, after the welcome, so it is the last message they see. Free text: the list of
+  // countries is long, and the answers are standardised later. Never blocks the picks.
+  const askCountry = async (chatId: number, subId: number, l: Lang) => {
+    repo.setAwaiting(subId, 'country');
+    await bot.api.sendMessage(
+      chatId,
+      tx(
+        l,
+        '🌍 <b>Which country are you in?</b>\nWrite it here. It helps us give you a better experience, like the bookmakers available where you live.',
+        '🌍 <b>¿En qué país estás?</b>\nEscríbelo aquí. Nos ayuda a darte una mejor experiencia, como las casas de apuestas disponibles donde vives.',
+      ),
+      { parse_mode: 'HTML', reply_markup: new InlineKeyboard().text(tx(l, 'Skip', 'Ahora no'), 'country:skip') },
+    );
+  };
+
+  bot.callbackQuery('country:skip', async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat!.id));
+    if (sub?.awaiting === 'country') repo.setAwaiting(sub.id, null);
+    if (sub) repo.logEvent(sub.id, 'user.country', { skipped: true });
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+  });
+
   bot.callbackQuery(/^lang:(\w+)$/, async (ctx) => {
     const code = ctx.match[1]!;
     const sub = repo.upsertSubscriber(String(ctx.chat!.id), ctx.from.username ?? null);
@@ -412,6 +435,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       repo.logEvent(sub.id, 'user.returned', {});
       await ctx.reply(tx(l, '👋 <b>Welcome back!</b> Your picks are on again.', '👋 <b>¡Bienvenido de nuevo!</b> Tus picks vuelven a estar activos.'), { parse_mode: 'HTML' });
       await publisher.sendFirstPick(repo.getSubscriberById(sub.id)!).catch(() => null);
+      if (!sub.country) await askCountry(ctx.chat!.id, sub.id, l).catch(() => undefined);
       return;
     }
     if (!firstTime) {
@@ -438,6 +462,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
         { parse_mode: 'HTML' },
       );
     }
+    await askCountry(ctx.chat!.id, sub.id, l).catch(() => undefined);
   });
 
   bot.command('invite', async (ctx) => {
@@ -886,10 +911,20 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
   // Support tickets and owner answers (runs before the testimonial handler below).
   registerSupport(bot, repo, { drafter: supportDrafter, referralsPerGift: config.referralsPerGift });
 
-  // Free text: only used when we asked the member for a testimonial.
+  // Free text: the answer to the country question, or a testimonial we asked for.
   bot.on('message:text', async (ctx) => {
     const sub = repo.getSubscriber(String(ctx.chat.id));
     const awaiting = sub?.awaiting ?? '';
+    if (sub && awaiting === 'country') {
+      const country = ctx.message.text.trim().replace(/\s+/g, ' ').slice(0, 60);
+      if (!country || country.startsWith('/')) return;
+      repo.setCountry(sub.id, country);
+      repo.setAwaiting(sub.id, null);
+      repo.logEvent(sub.id, 'user.country', { country });
+      const l = langOf(sub.language);
+      await ctx.reply(tx(l, `✅ Thanks! Country saved: <b>${esc(country)}</b>`, `✅ ¡Gracias! País guardado: <b>${esc(country)}</b>`), { parse_mode: 'HTML' });
+      return;
+    }
     if (!sub || !awaiting.startsWith('testimonial:')) return;
     repo.insertTestimonial({
       subscriberId: sub.id,

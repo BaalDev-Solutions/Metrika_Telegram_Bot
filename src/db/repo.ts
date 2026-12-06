@@ -18,6 +18,8 @@ export interface Subscriber {
   first_name: string | null;
   last_name: string | null;
   tg_language: string | null;
+  /** Country as the member typed it (free text, not standardised yet). */
+  country: string | null;
   is_premium: number | null;
   source: string | null;
   last_seen_at: string | null;
@@ -1101,6 +1103,10 @@ export class Repo {
   }
 
   // Testimonials (real comments from members who agreed to share them) ---------
+
+  setCountry(id: number, country: string): void {
+    this.db.prepare(`UPDATE subscribers SET country = ? WHERE id = ?`).run(country, id);
+  }
 
   setAwaiting(id: number, awaiting: string | null): void {
     this.db.prepare(`UPDATE subscribers SET awaiting = ? WHERE id = ?`).run(awaiting, id);
