@@ -33,6 +33,10 @@ const DEFS = `<defs>
   <filter id="glow" x="-200%" y="-200%" width="500%" height="500%"><feGaussianBlur stdDeviation="9"/></filter>
 </defs>`;
 
+/** `en` as an extra argument renders the English version (prototype C and the button). */
+const EN = process.argv.includes('en');
+const tr = (es: string, en: string) => (EN ? en : es);
+
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
 const easeOut = (x: number) => 1 - (1 - clamp(x)) ** 3;
 const WHITE = 'url(#white)';
@@ -67,7 +71,7 @@ function cta(t: number, cx: number, cy: number, o: { fill?: string; ink?: string
   const ay = cy + 78 + Math.abs(Math.sin(t * 4.4)) * 12;
   const arrow = (y: number, op: number) =>
     `<path d="M ${cx - 24} ${y} L ${cx} ${y + 26} L ${cx + 24} ${y}" fill="none" stroke="${o.arrow ?? COLORS.green}" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" opacity="${op}"/>`;
-  return `<g opacity="${p}">${pill('INICIAR', cx, cy, 380 * k, 92 * k, 46, o.fill ?? GREEN, o.ink ?? COLORS.inkOnGreen)}${arrow(ay, 1)}${arrow(ay + 28, 0.45)}</g>`;
+  return `<g opacity="${p}">${pill(tr('INICIAR', 'START'), cx, cy, 380 * k, 92 * k, 46, o.fill ?? GREEN, o.ink ?? COLORS.inkOnGreen)}${arrow(ay, 1)}${arrow(ay + 28, 0.45)}</g>`;
 }
 const glows = `<circle cx="${W * 0.5}" cy="${H * 1.05}" r="260" fill="${COLORS.green}" opacity="0.24" filter="url(#blur)"/><circle cx="${W * 0.92}" cy="-20" r="200" fill="${COLORS.greenDark}" opacity="0.18" filter="url(#blur)"/>`;
 const watermark = (op: number) => `<g transform="translate(${W - 520}, ${H + 40}) scale(0.24, -0.24)" opacity="${op}"><path d="${MARK}" fill="${COLORS.green}"/></g>`;
@@ -164,11 +168,11 @@ const C: Proto = {
     const X = 52;
     const L = (s: string, y: number, max: number, w: number, o: TextOpts = {}) => T(s, X, y, fit(s, max, w), { anchor: 'start', ...o });
     const s = [
-      () => logo(X, 190, 92, easeOut(t / 0.4)) + L('LA INTELIGENCIA ARTIFICIAL DE LAS APUESTAS', 340, 26, 800, { text: true, fill: COLORS.inkMuted, spacing: 2, ...rise(t, 0.35) }),
-      () => L('LA IA QUE GANA', 190, 96, 760, rise(t)) + L('A LAS CASAS', 280, 84, 760, { fill: GREEN, ...rise(t, 0.2) }) + L('DE APUESTAS', 364, 84, 760, { fill: GREEN, ...rise(t, 0.35) }),
-      () => L('CREADA POR', 180, 70, 700, rise(t)) + L('LOS MEJORES', 256, 70, 700, rise(t, 0.15)) + L('INVESTIGADORES', 350, 84, 700, { fill: GREEN, ...rise(t, 0.3) }),
-      () => L(`+${Math.round(20 * easeOut(t / 0.9))}%`, 250, 200, 900, { fill: GREEN, ...rise(t) }) + L('YIELD VERIFICADO', 330, 60, 620, rise(t, 0.45)) + L('EN MÁS DE 8.000 APUESTAS', 378, 26, 620, { text: true, fill: COLORS.inkMuted, spacing: 3, ...rise(t, 0.7) }),
-      () => L('TU PRIMER PICK', 170, 72, 700, rise(t)) + L('GRATIS', 256, 92, 700, { fill: GREEN, ...rise(t, 0.15) }) + cta(t, 242, 340),
+      () => logo(X, 190, 92, easeOut(t / 0.4)) + L(tr('LA INTELIGENCIA ARTIFICIAL DE LAS APUESTAS', 'ARTIFICIAL INTELLIGENCE FOR SPORTS BETTING'), 340, 26, 800, { text: true, fill: COLORS.inkMuted, spacing: 2, ...rise(t, 0.35) }),
+      () => L(tr('LA IA QUE GANA', 'THE AI THAT'), 190, 96, 760, rise(t)) + L(tr('A LAS CASAS', 'BEATS THE'), 280, 84, 760, { fill: GREEN, ...rise(t, 0.2) }) + L(tr('DE APUESTAS', 'BOOKIES'), 364, 84, 760, { fill: GREEN, ...rise(t, 0.35) }),
+      () => L(tr('CREADA POR', 'BUILT BY'), 180, 70, 700, rise(t)) + L(tr('LOS MEJORES', 'THE BEST'), 256, 70, 700, rise(t, 0.15)) + L(tr('INVESTIGADORES', 'RESEARCHERS'), 350, 84, 700, { fill: GREEN, ...rise(t, 0.3) }),
+      () => L(`+${Math.round(20 * easeOut(t / 0.9))}%`, 250, 200, 900, { fill: GREEN, ...rise(t) }) + L(tr('YIELD VERIFICADO', 'VERIFIED YIELD'), 330, 60, 620, rise(t, 0.45)) + L(tr('EN MÁS DE 8.000 APUESTAS', 'ACROSS 8,000+ BETS'), 378, 26, 620, { text: true, fill: COLORS.inkMuted, spacing: 3, ...rise(t, 0.7) }),
+      () => L(tr('TU PRIMER PICK', 'YOUR FIRST PICK'), 170, 72, 700, rise(t)) + L(tr('GRATIS', 'FREE'), 256, 92, 700, { fill: GREEN, ...rise(t, 0.15) }) + cta(t, 242, 340),
     ];
     return bgC + curve + `<rect width="${W * 0.62}" height="${H}" fill="${COLORS.bg}" opacity="0.5"/>` + s[i]();
   },
@@ -244,8 +248,10 @@ function frame(p: Proto, time: number): string {
 const out = root('media/prototypes');
 mkdirSync(out, { recursive: true });
 const ff = (args: string[]) => execFileSync('ffmpeg', ['-y', '-loglevel', 'error', ...args]);
-const arg = process.argv[2];
-const chosen = PROTOS.filter((p) => !arg || arg === 'stills' || p.name === arg.toUpperCase());
+const arg = process.argv[2] === 'en' ? undefined : process.argv[2];
+const sfx = EN ? '-en' : '';
+const only = process.argv.slice(2).find((a) => /^[A-E]$/i.test(a));
+const chosen = PROTOS.filter((p) => !only || p.name === only.toUpperCase());
 
 for (const p of chosen) {
   const total = p.seconds.reduce((a, b) => a + b, 0);
@@ -259,12 +265,12 @@ for (const p of chosen) {
       start += s;
     });
     const n = p.seconds.length;
-    ff([...p.seconds.flatMap((_, i) => ['-i', `${dir}/${i}.png`]), '-filter_complex', `${p.seconds.map((_, i) => `[${i}]scale=480:270[s${i}]`).join(';')};${p.seconds.map((_, i) => `[s${i}]`).join('')}hstack=inputs=${n}`, `${out}/sheet-${p.name}.png`]);
+    ff([...p.seconds.flatMap((_, i) => ['-i', `${dir}/${i}.png`]), '-filter_complex', `${p.seconds.map((_, i) => `[${i}]scale=480:270[s${i}]`).join(';')};${p.seconds.map((_, i) => `[s${i}]`).join('')}hstack=inputs=${n}`, `${out}/sheet-${p.name}${sfx}.png`]);
   } else {
     const n = Math.round(total * FPS);
     for (let f = 0; f < n; f++) writeFileSync(`${dir}/${String(f).padStart(4, '0')}.png`, render(frame(p, f / FPS)));
-    ff(['-framerate', String(FPS), '-i', `${dir}/%04d.png`, '-an', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', '-movflags', '+faststart', `${out}/proto-${p.name}.mp4`]);
-    ff(['-framerate', String(FPS), '-i', `${dir}/%04d.png`, '-vf', 'fps=15,scale=640:360:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=bayer:bayer_scale=4', '-loop', '0', `${out}/proto-${p.name}.gif`]);
+    ff(['-framerate', String(FPS), '-i', `${dir}/%04d.png`, '-an', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', '-movflags', '+faststart', `${out}/proto-${p.name}${sfx}.mp4`]);
+    ff(['-framerate', String(FPS), '-i', `${dir}/%04d.png`, '-vf', 'fps=15,scale=640:360:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=bayer:bayer_scale=4', '-loop', '0', `${out}/proto-${p.name}${sfx}.gif`]);
   }
   rmSync(dir, { recursive: true, force: true });
   console.log(`${p.name}: ${total.toFixed(1)} s`);
