@@ -279,6 +279,21 @@ export class Repo {
       .run(batchId, source, generatedAt);
   }
 
+  /** Records a batch we publish picks from without having seen it as the latest one. */
+  ensureBatch(batchId: string, source: string): void {
+    this.db
+      .prepare(`INSERT INTO batches (id, source, generated_at, published_at) VALUES (?, ?, ?, datetime('now')) ON CONFLICT (id) DO NOTHING`)
+      .run(batchId, source, new Date().toISOString());
+  }
+
+  /** Regular picks of a batch that went to everybody (broadcast or sent directly), not Premium extras. */
+  freePicksInBatch(batchId: string): number {
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS n FROM publications WHERE batch_id = ? AND destination = ? AND product = 'free' AND audience IN ('all', 'direct')`)
+      .get(batchId, DEST) as { n: number };
+    return row.n;
+  }
+
   insertPublication(pick: Pick, batchId: string, product = 'free', audience: Publication['audience'] = 'direct'): number {
     const res = this.db
       .prepare(`INSERT INTO publications (pick_id, batch_id, destination, snapshot, product, audience) VALUES (?, ?, ?, ?, ?, ?)`)

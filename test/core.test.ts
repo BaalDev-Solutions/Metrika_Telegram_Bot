@@ -120,6 +120,33 @@ test('publisher: sendNextPickTo gives each user the next pick they have not rece
   assert.equal(new Set(got).size, eligible, 'never the same pick twice');
 });
 
+test('publisher: open picks of earlier batches are published once, top ones free and the rest Premium', async () => {
+  const repo = new Repo(openDb(':memory:'));
+  const got: string[] = [];
+  let id = 0;
+  const sender = { sendPick: async (_s: any, p: Pick) => (got.push(p.id), ++id) } as unknown as Sender;
+  const open = [
+    mk('a', 1.8, 70, { batchId: 'old' }), mk('b', 1.8, 65, { batchId: 'old' }), mk('c', 1.8, 60, { batchId: 'old' }),
+    mk('low', 1.2, 99, { batchId: 'old' }), // fails the odds rule
+    mk('late', 1.8, 90, { batchId: 'old', kickoffAt: new Date(Date.now() + 5 * 60_000).toISOString() }), // too close to kickoff
+  ];
+  const engine = { name: 'fake', getLatestBatch: async () => null, getPick: async () => null, getOpenPicks: async () => open };
+  const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 2, minLeadMinutes: 30, summaryMinRun: 99, summaryWindow: 18 });
+  repo.setLanguage(repo.upsertSubscriber('1', null).id, 'en');
+
+  const first = await publisher.publishMissed();
+  assert.deepEqual(first.published.map((p) => p.id), ['a', 'b', 'c']);
+  assert.deepEqual(got, ['a', 'b'], 'the batch gives 2 free picks; the third is a Premium extra');
+  assert.equal(repo.getPublicationByPick('c')!.audience, 'premium');
+
+  assert.deepEqual((await publisher.publishMissed()).published, [], 'never published twice');
+  assert.deepEqual(got, ['a', 'b']);
+
+  repo.setMeta('publishing_paused', '1');
+  open.push(mk('d', 1.8, 80, { batchId: 'new' }));
+  assert.deepEqual((await publisher.publishMissed()).published, [], 'paused by the admin switch');
+});
+
 test('reliability: picks and results cut short by a crash are sent on the next run, never twice', async () => {
   const repo = new Repo(openDb(':memory:'));
   const engine = new MockEngine();

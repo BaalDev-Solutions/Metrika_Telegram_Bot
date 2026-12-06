@@ -137,14 +137,15 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       if (status === 'won' && keyboard) keyboard.row().text('📣 Share your win', `share:win:${pick.odds.toFixed(2)}`);
       const reply = { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } };
       if (lead) {
-        // Big emoji as the reply to the pick, then the result: on the verified ticket.png when Metrika has it.
+        // Big emoji, then the result (on the verified ticket.png when Metrika has it). Both reply
+        // to the pick post, so the user can tap back to the pick from either.
         const first = await bot.api.sendMessage(sub.external_id, lead, reply);
-        const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: keyboard };
+        const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: keyboard, ...reply };
         const ticket =
           status === 'won' && !pick.legs?.length
             ? await media.send(`ticket:${pick.id}`, async () => (await engine.getTicketImage?.(pick.id, 'en')) ?? null, photoTo(sub.external_id, extra))
             : null;
-        if (!ticket) await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: keyboard });
+        if (!ticket) await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: keyboard, ...reply });
         return first.message_id;
       }
       const msg = await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: keyboard, ...reply });

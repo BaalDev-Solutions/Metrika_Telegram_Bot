@@ -130,6 +130,9 @@ if (config.engine !== 'mock') {
     publisher
       .publishLatest()
       .then((r) => r.selected.length && console.log(`published ${r.selected.length} picks from ${r.batchId}: ${r.deliveries} deliveries`))
+      // Then the open picks of earlier batches that were never published (bot off, batch replaced).
+      .then(() => publisher.publishMissed())
+      .then((r) => r.published.length && console.log(`published ${r.published.length} picks from earlier batches: ${r.deliveries} deliveries`))
       .catch((e) => console.error('publish failed', e instanceof Error ? e.message : e));
     publisher.pollResults().catch((e) => console.error('poll failed', e instanceof Error ? e.message : e));
   };

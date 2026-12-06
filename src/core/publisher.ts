@@ -141,6 +141,30 @@ export class Publisher {
     return { batchId: batch.id, selected, deliveries, errors };
   }
 
+  /**
+   * Open picks from earlier batches that were never published: the bot was off, or a newer
+   * batch replaced theirs before the next check. Same rules as a normal batch, counted per
+   * batch: best first, to everybody until that batch has its free picks, the rest as
+   * Premium extras. Run it after publishLatest(), never at the same time.
+   */
+  async publishMissed(): Promise<{ published: Pick[]; deliveries: number; errors: number }> {
+    const none = { published: [], deliveries: 0, errors: 0 };
+    if (!this.engine.getOpenPicks || this.repo.flag('publishing_paused')) return none;
+    const open = await this.engine.getOpenPicks();
+    const missed = selectPicks(
+      open.filter((p) => !this.repo.getPublicationByPick(p.id)),
+      { minOdds: this.settings.minOdds, count: open.length, minLeadMinutes: this.settings.minLeadMinutes },
+    );
+    if (missed.length === 0) return none;
+    for (const pick of missed) {
+      const batchId = pick.batchId ?? 'earlier';
+      this.repo.ensureBatch(batchId, this.engine.name);
+      const free = this.repo.freePicksInBatch(batchId) < this.settings.picksPerBatch;
+      this.repo.insertPublication(pick, batchId, 'free', free ? 'all' : 'premium');
+    }
+    return { published: missed, ...(await this.sendOwedPicks()) };
+  }
+
   /** Sends every broadcast pick still owed to a subscriber (skips picks that can no longer be bet on). */
   async sendOwedPicks(): Promise<{ deliveries: number; errors: number }> {
     let deliveries = 0;

@@ -75,6 +75,15 @@ export class MetrikaEngine implements PredictionEngine {
     return toPick(body.pick ?? body, this.lang, await this.operatorCatalog());
   }
 
+  /** Every active pick, whatever its batch: a pick stays here after a newer batch replaces its own. */
+  async getOpenPicks(): Promise<Pick[]> {
+    const res = await this.request(`${BASE_PATH}?lang=${this.lang}`);
+    if (res.status === 404) return [];
+    const body = (await res.json()) as Record<string, any>;
+    const ops = await this.operatorCatalog();
+    return ((body.picks ?? []) as unknown[]).map((p) => toPick(p, this.lang, ops));
+  }
+
   /** Metrika's uncorrelated doubles and trebles for the latest batch, as combo Picks. */
   async getCombos(): Promise<Pick[]> {
     const res = await this.request(`${BASE_PATH}/combos?lang=${this.lang}`);
@@ -183,6 +192,7 @@ export function toPick(raw: unknown, lang: string, operators: Map<string, Operat
     league: r.league,
     market: r.market,
     marketFamily: r.marketFamily,
+    batchId: r.batchId ? String(r.batchId) : undefined,
     selection: r.selection,
     homeTeam: r.homeTeam,
     awayTeam: r.awayTeam,
