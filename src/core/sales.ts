@@ -9,6 +9,7 @@ import type { PaymentProvider } from '../payments/index.js';
 import { pickMeta, type PlansView, type Publisher, type ResolutionListener, type Sender } from './publisher.js';
 import { PLANS, PREMIUM, RENEWAL_GRACE_HOURS, REMINDER_HOURS, getPlan, type Plan } from './plans.js';
 import { esc } from './text.js';
+import { fmtShort, langOf, tx } from './i18n.js';
 import type { StreakCardData } from '../images/streakCard.js';
 import { PAID_PRODUCTS, PRODUCTS, comboCandidates, formatPrice, getProduct, productCandidates, usualPrice, type Product } from './products.js';
 
@@ -117,6 +118,7 @@ export class Sales implements ResolutionListener {
     if (sub.state !== 'warming') return true; // the user moved on (bought, stopped): drop the step
     const run = Number(payload.run) || this.publisher.userStats(sub.id).run;
     const send = (html: string) => this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, html));
+    const l = langOf(sub.language);
 
     if (kind === 'warmup:streak') {
       // The user's own record (everything they received). Phone-first: short lines, key facts in bold.
@@ -130,11 +132,11 @@ export class Sales implements ResolutionListener {
         .reverse()
         .map((p) => p.status as 'won' | 'lost' | 'void');
       const html = [
-        `🔥 <b>${run} WINS IN A ROW</b>`,
+        tx(l, `🔥 <b>${run} WINS IN A ROW</b>`, `🔥 <b>${run} VICTORIAS SEGUIDAS</b>`),
         '',
         ...lastRun.map((p) => `✅ <b>@${p.odds.toFixed(2)}</b>  ${esc(p.homeTeam)} – ${esc(p.awayTeam)}`),
         '',
-        `📊 <b>${stats.wins}/${stats.total}</b> · <b>${stats.rate}%</b> hit rate`,
+        `📊 <b>${stats.wins}/${stats.total}</b> · <b>${stats.rate}%</b> ${tx(l, 'hit rate', 'de acierto')}`,
       ].join('\n');
       const data = { run, results, wins: stats.wins, total: stats.total, rate: stats.rate };
       const image = this.images?.streak(data);
@@ -149,7 +151,7 @@ export class Sales implements ResolutionListener {
       if (testimonials.length > 0) {
         await send(
           [
-            '💬 <b>THEY WON</b>',
+            tx(l, '💬 <b>THEY WON</b>', '💬 <b>ELLOS GANARON</b>'),
             '',
             ...testimonials.map((t) => {
               const pick = t.snapshot ? (JSON.parse(t.snapshot) as Pick) : null;
@@ -162,10 +164,10 @@ export class Sales implements ResolutionListener {
     } else if (kind === 'warmup:ready') {
       await send(
         [
-          '⏳ <b>GET READY</b>',
+          tx(l, '⏳ <b>GET READY</b>', '⏳ <b>PREPÁRATE</b>'),
           '',
-          `Next: our <b>BEST PICK</b> of the day 🎯`,
-          `⚠️ Only <b>${this.settings.offerCap} places</b>. First come, first served.`,
+          tx(l, 'Next: our <b>BEST PICK</b> of the day 🎯', 'A continuación: nuestro <b>MEJOR PICK</b> del día 🎯'),
+          tx(l, `⚠️ Only <b>${this.settings.offerCap} places</b>. First come, first served.`, `⚠️ Solo <b>${this.settings.offerCap} plazas</b>. Por orden de llegada.`),
         ].join('\n'),
       );
     } else if (kind === 'warmup:offer') {
@@ -269,9 +271,11 @@ export class Sales implements ResolutionListener {
         }
         this.repo.insertDecision(sub.id, offer.id, 'plan', plan.id);
         const price = formatPrice(plan.price, plan.currency);
+        const l = langOf(sub.language);
+        const label = l === 'es' ? ({ 'premium-week': 'Semanal', 'premium-month': 'Mensual', 'premium-day': 'Pase de 1 día' }[plan.id] ?? plan.label) : plan.label;
         const checkout = plan.recurring
-          ? await this.payments.subscribeButton(offer, sub, plan, `${plan.label} – ${price}/${plan.days === 7 ? 'week' : 'month'}`)
-          : await this.payments.checkoutButton(offer, sub, `${plan.label} – ${price}`, plan.price);
+          ? await this.payments.subscribeButton(offer, sub, plan, `${label} – ${price}/${plan.days === 7 ? tx(l, 'week', 'semana') : tx(l, 'month', 'mes')}`)
+          : await this.payments.checkoutButton(offer, sub, `${label} – ${price}`, plan.price);
         plans.push({ plan, offerId: offer.id, checkout });
       }
     }
@@ -316,18 +320,30 @@ export class Sales implements ResolutionListener {
       renewal: wasPremium,
       recurring: !!opts.recurringId,
     });
-    const until = s.ends_at.slice(0, 16).replace('T', ' ');
+    const until = fmtShort(s.ends_at);
     const price = formatPrice(plan.price, plan.currency);
+    const l = langOf(sub.language);
     const lines = opts.renewal
-      ? ['🔁 <b>PREMIUM RENEWED</b>', '', `✅ <b>${price}</b> · ${esc(plan.label)}`, `📅 Next renewal: <b>${until} UTC</b>`, '', '<i>Manage it: /subscription</i>']
-      : [
-          wasPremium && !opts.recurringId ? '💎 <b>PREMIUM EXTENDED</b>' : '💎 <b>WELCOME TO PREMIUM</b>',
+      ? [
+          tx(l, '🔁 <b>PREMIUM RENEWED</b>', '🔁 <b>PREMIUM RENOVADO</b>'),
           '',
-          `✅ Up to <b>${PREMIUM.dailyPickCap} picks</b> every day`,
-          '✅ <b>1 STAKE 10</b> every day, included',
+          `✅ <b>${price}</b>`,
+          tx(l, '📅 Next renewal: ', '📅 Próxima renovación: ') + `<b>${until}</b>`,
+          '',
+          tx(l, '<i>Manage it: /subscription</i>', '<i>Gestiónalo en /subscription</i>'),
+        ]
+      : [
+          wasPremium && !opts.recurringId ? tx(l, '💎 <b>PREMIUM EXTENDED</b>', '💎 <b>PREMIUM AMPLIADO</b>') : tx(l, '💎 <b>WELCOME TO PREMIUM</b>', '💎 <b>BIENVENIDO A PREMIUM</b>'),
+          '',
+          tx(l, `✅ Up to <b>${PREMIUM.dailyPickCap} picks</b> every day`, `✅ Hasta <b>${PREMIUM.dailyPickCap} picks</b> cada día`),
+          tx(l, '✅ <b>1 STAKE 10</b> every day, included', '✅ <b>1 STAKE 10</b> cada día, incluido'),
           ...(opts.recurringId
-            ? [`🔁 Renews automatically: <b>${until} UTC</b> · <b>${price}</b>`, '', '<i>Cancel the renewal anytime: /subscription</i>']
-            : [`📅 Active until <b>${until} UTC</b>`]),
+            ? [
+                tx(l, '🔁 Renews automatically: ', '🔁 Se renueva automáticamente: ') + `<b>${until}</b> · <b>${price}</b>`,
+                '',
+                tx(l, '<i>Cancel the renewal anytime: /subscription</i>', '<i>Cancela la renovación cuando quieras: /subscription</i>'),
+              ]
+            : [tx(l, '📅 Active until ', '📅 Activo hasta ') + `<b>${until}</b>`]),
         ];
     await this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, lines.join('\n')));
     // The plan-end check, the reminder the day before, the daily STAKE 10 (first one now) and today's open picks.
@@ -398,7 +414,17 @@ export class Sales implements ResolutionListener {
         console.error(`cancel unpaid subscription ${r.session_id} failed`, e instanceof Error ? e.message : e);
       }
       this.repo.updateRecurring(r.id, { status: 'canceled', renews: 0, cancel_reason: 'unpaid', canceled_at: now.toISOString() });
-      await this.stopPremium(sub, ['⛔ <b>PREMIUM STOPPED</b>', '', 'Your renewal payment did not go through.', 'Subscribe again anytime with /subscription.'].join('\n'), now);
+      const l = langOf(sub.language);
+      await this.stopPremium(
+        sub,
+        [
+          tx(l, '⛔ <b>PREMIUM STOPPED</b>', '⛔ <b>PREMIUM DETENIDO</b>'),
+          '',
+          tx(l, 'Your renewal payment did not go through.', 'No hemos podido cobrar tu renovación.'),
+          tx(l, 'Subscribe again anytime with /subscription.', 'Vuelve a suscribirte cuando quieras con /subscription.'),
+        ].join('\n'),
+        now,
+      );
       return true;
     }
     this.repo.cancelJobs(sub.id, 'daily10');
@@ -413,11 +439,17 @@ export class Sales implements ResolutionListener {
     if (!access) return true;
     const r = this.repo.renewingRecurring(sub.id);
     const plan = r ? getPlan(r.plan_id) : undefined;
-    const when = access.ends_at.slice(0, 16).replace('T', ' ');
+    const when = fmtShort(access.ends_at);
+    const l = langOf(sub.language);
     const text =
       r && plan
-        ? ['🔁 <b>Your Premium renews tomorrow</b>', `📅 ${when} UTC · <b>${formatPrice(plan.price, plan.currency)}</b> (${esc(plan.label)})`, '', '<i>Nothing to do. To stop it: /subscription</i>']
-        : ['⏳ <b>Your Premium ends tomorrow</b>', `📅 ${when} UTC`, '', 'Keep it: /subscription'];
+        ? [
+            tx(l, '🔁 <b>Your Premium renews tomorrow</b>', '🔁 <b>Tu Premium se renueva mañana</b>'),
+            `📅 ${when} · <b>${formatPrice(plan.price, plan.currency)}</b>`,
+            '',
+            tx(l, '<i>Nothing to do. To stop it: /subscription</i>', '<i>No tienes que hacer nada. Para cancelarlo: /subscription</i>'),
+          ]
+        : [tx(l, '⏳ <b>Your Premium ends tomorrow</b>', '⏳ <b>Tu Premium termina mañana</b>'), `📅 ${when}`, '', tx(l, 'Keep it: /subscription', 'Mantenlo: /subscription')];
     this.repo.logEvent(sub.id, 'subscription.reminder', { renewing: !!r });
     await this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, text.join('\n')));
     return true;
@@ -429,9 +461,9 @@ export class Sales implements ResolutionListener {
     if (!this.repo.offerGuarantee(sub.id, publicationId)) return;
     this.repo.logEvent(sub.id, 'guarantee.offered', { publicationId });
     await this.publisher.deliver(sub, null, 'text', () =>
-      this.sender.sendText(sub, '🔐 <b>Do you want your guarantee?</b>\nWe send you a <b>STAKE 10</b>, free.', [
-        { text: '✅ Yes, send it', data: `guar:${publicationId}:yes` },
-        { text: 'No, thanks', data: `guar:${publicationId}:no` },
+      this.sender.sendText(sub, tx(langOf(sub.language), '🔐 <b>Do you want your guarantee?</b>\nWe send you a <b>STAKE 10</b>, free.', '🔐 <b>¿Quieres tu garantía?</b>\nTe enviamos un <b>STAKE 10</b> gratis.'), [
+        { text: tx(langOf(sub.language), '✅ Yes, send it', '✅ Sí, envíamelo'), data: `guar:${publicationId}:yes` },
+        { text: tx(langOf(sub.language), 'No, thanks', 'No, gracias'), data: `guar:${publicationId}:no` },
       ]),
     );
   }
@@ -440,11 +472,11 @@ export class Sales implements ResolutionListener {
     if (!this.repo.claimGuarantee(sub.id, publicationId, yes)) return; // already answered
     this.repo.logEvent(sub.id, yes ? 'guarantee.claimed' : 'guarantee.declined', { publicationId });
     if (!yes) {
-      await this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, '👍 OK. The next win is coming.'));
+      await this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, tx(langOf(sub.language), '👍 OK. The next win is coming.', '👍 De acuerdo. La próxima victoria está en camino.')));
       return;
     }
     this.repo.setState(sub.id, 'recovery');
-    await this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, '🔐 <b>Guarantee activated.</b> Here is your free <b>STAKE 10</b>:'));
+    await this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, tx(langOf(sub.language), '🔐 <b>Guarantee activated.</b> Here is your free <b>STAKE 10</b>:', '🔐 <b>Garantía activada.</b> Aquí tienes tu <b>STAKE 10</b> gratis:')));
     await this.deliverProduct(sub, PRODUCTS.recovery);
   }
 
@@ -459,13 +491,13 @@ export class Sales implements ResolutionListener {
     this.repo.logEvent(referrerId, 'referral.joined', { joined });
     const send = (html: string) => this.publisher.deliver(referrer, null, 'text', () => this.sender.sendText(referrer, html));
     if (this.repo.referralGifts(referrerId) >= earned) {
-      await send(`👥 A friend joined with your link: <b>${joined % per}/${per}</b> to your next free <b>STAKE 10</b>.`);
+      await send(tx(langOf(referrer.language), `👥 A friend joined with your link: <b>${joined % per}/${per}</b> to your next free <b>STAKE 10</b>.`, `👥 Un amigo ha entrado con tu enlace: <b>${joined % per}/${per}</b> para tu próximo <b>STAKE 10</b> gratis.`));
       return;
     }
     while (this.repo.referralGifts(referrerId) < earned) {
       this.repo.addReferralGift(referrerId);
       this.repo.logEvent(referrerId, 'referral.gift', { joined });
-      await send(`🎁 <b>${per} friends joined with your link!</b> Here is your free <b>STAKE 10</b>:`);
+      await send(tx(langOf(referrer.language), `🎁 <b>${per} friends joined with your link!</b> Here is your free <b>STAKE 10</b>:`, `🎁 <b>¡${per} amigos han entrado con tu enlace!</b> Aquí tienes tu <b>STAKE 10</b> gratis:`));
       await this.deliverProduct(referrer, PRODUCTS.gift);
     }
   }
@@ -531,9 +563,9 @@ export class Sales implements ResolutionListener {
     this.repo.reservePick(sub.id, offer.id, pick);
     this.setPrice(sub, offer);
     const price = this.priceFor(sub, offer);
-    const checkout = await this.payments.checkoutButton(offer, sub, `Get ${product.name} – ${formatPrice(price, offer.currency)}`, price);
+    const checkout = await this.payments.checkoutButton(offer, sub, `${tx(langOf(sub.language), 'Get', 'Quiero')} ${product.name} – ${formatPrice(price, offer.currency)}`, price);
     const taken = this.repo.purchaseCount(offer.id);
-    const headline = copy?.headline?.replace('{run}', String(run));
+    const headline = (langOf(sub.language) === 'es' ? (copy?.headlineEs ?? copy?.headline) : copy?.headline)?.replace('{run}', String(run));
     const referencePrice = this.referencePrice(product);
     const ok = await this.publisher.deliver(
       sub,
@@ -570,10 +602,11 @@ export class Sales implements ResolutionListener {
    */
   async confirmPurchase(sub: Subscriber, offerId: number, paymentRef: string | null, opts: { paid?: boolean } = {}): Promise<string> {
     const offer = this.repo.getOffer(offerId);
-    if (!offer) return 'Offer not found.';
-    if (this.repo.hasPurchased(offer.id, sub.id)) return 'You already bought this one.';
-    if (!opts.paid && Date.parse(offer.deadline) <= Date.now()) return 'This offer has closed.';
-    if (!opts.paid && this.repo.purchaseCount(offer.id) >= offer.cap) return 'This offer is sold out.';
+    const l = langOf(sub.language);
+    if (!offer) return tx(l, 'Offer not found.', 'Oferta no encontrada.');
+    if (this.repo.hasPurchased(offer.id, sub.id)) return tx(l, 'You already bought this one.', 'Ya has comprado esta oferta.');
+    if (!opts.paid && Date.parse(offer.deadline) <= Date.now()) return tx(l, 'This offer has closed.', 'Esta oferta ya ha cerrado.');
+    if (!opts.paid && this.repo.purchaseCount(offer.id) >= offer.cap) return tx(l, 'This offer is sold out.', 'Esta oferta está agotada.');
 
     this.repo.insertPurchase({
       offerId: offer.id,
@@ -597,23 +630,23 @@ export class Sales implements ResolutionListener {
     const plan = getPlan(offer.product_id);
     if (plan) {
       await this.activateSubscription(sub, plan);
-      return 'Payment confirmed ✅';
+      return tx(l, 'Payment confirmed ✅', 'Pago confirmado ✅');
     }
     const product = getProduct(offer.product_id) ?? PRODUCTS.stake10;
     if (opts.paid) {
       await this.publisher.deliver(sub, null, 'text', () =>
-        this.sender.sendText(sub, `✅ <b>Payment received.</b> Here is your ${esc(product.name)}.`),
+        this.sender.sendText(sub, tx(l, `✅ <b>Payment received.</b> Here is your ${esc(product.name)}.`, `✅ <b>Pago recibido.</b> Aquí tienes tu ${esc(product.name)}.`)),
       );
     }
     await this.deliverProduct(sub, product, offer.id);
-    return 'Payment confirmed ✅';
+    return tx(l, 'Payment confirmed ✅', 'Pago confirmado ✅');
   }
 
   /** After a paid win: invite the member to share a comment (used in future warm-ups, with consent). */
   async askForTestimonial(sub: Subscriber, publicationId: number): Promise<void> {
     await this.publisher.deliver(sub, null, 'text', () =>
-      this.sender.sendText(sub, '🙌 Congratulations! Want to tell other members how it went?', [
-        { text: '✍️ Share my win', data: `testi:${publicationId}` },
+      this.sender.sendText(sub, tx(langOf(sub.language), '🙌 Congratulations! Want to tell other members how it went?', '🙌 ¡Enhorabuena! ¿Quieres contar a otros miembros cómo te ha ido?'), [
+        { text: tx(langOf(sub.language), '✍️ Share my win', '✍️ Contar mi victoria'), data: `testi:${publicationId}` },
       ]),
     );
   }
@@ -771,9 +804,10 @@ export class Sales implements ResolutionListener {
     const text = (html: string, buttons?: Array<{ text: string; data?: string; url?: string }>) =>
       this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, html, buttons));
 
+    const l = langOf(sub.language);
     if (kind === 'interest') {
-      return text(`🤔 <b>Interested in ${esc(product.name)}?</b>`, [
-        { text: '✅ Yes', data: `interest:${offer.id}:yes` },
+      return text(tx(l, `🤔 <b>Interested in ${esc(product.name)}?</b>`, `🤔 <b>¿Te interesa ${esc(product.name)}?</b>`), [
+        { text: tx(l, '✅ Yes', '✅ Sí'), data: `interest:${offer.id}:yes` },
         { text: '❌ No', data: `interest:${offer.id}:no` },
       ]);
     }
@@ -784,16 +818,16 @@ export class Sales implements ResolutionListener {
       const useOwn = ownStats.total >= 3;
       const st = useOwn ? ownStats : computeStats(this.repo.userResolved(sub.id, 12));
       if (st.total === 0) return false;
-      const what = useOwn ? `${esc(product.name)} picks` : 'picks';
-      return text(`🏆 We won <b>${st.wins}/${st.total}</b> of our last ${what}`);
+      const what = useOwn ? `${esc(product.name)} ` : '';
+      return text(tx(l, `🏆 We won <b>${st.wins}/${st.total}</b> of our last ${what}picks`, `🏆 Hemos ganado <b>${st.wins}/${st.total}</b> de nuestros últimos picks ${what}`.trim()));
     }
     // expiring
     const minutes = Math.max(1, Math.round((Date.parse(offer.deadline) - now.getTime()) / 60_000));
     const left = offer.cap - this.repo.purchaseCount(offer.id);
     const price = this.priceFor(sub, offer);
-    const checkout = await this.payments.checkoutButton(offer, sub, `Get ${product.name} – ${formatPrice(price, offer.currency)}`, price);
+    const checkout = await this.payments.checkoutButton(offer, sub, `${tx(langOf(sub.language), 'Get', 'Quiero')} ${product.name} – ${formatPrice(price, offer.currency)}`, price);
     return text(
-      [`⏰ <b>EXPIRING IN ${minutes} MIN</b>`, `👥 Only <b>${left}</b> places left`].join('\n'),
+      [tx(l, `⏰ <b>EXPIRING IN ${minutes} MIN</b>`, `⏰ <b>CIERRA EN ${minutes} MIN</b>`), tx(l, `👥 Only <b>${left}</b> places left`, `👥 Solo quedan <b>${left}</b> plazas`)].join('\n'),
       [{ text: checkout.text, url: checkout.url, data: checkout.data }],
     );
   }
@@ -809,9 +843,9 @@ export class Sales implements ResolutionListener {
     if (!yes) return this.decline(sub, offerId);
     const product = getProduct(offer.product_id) ?? PRODUCTS.stake10;
     const price = this.priceFor(sub, offer);
-    const checkout = await this.payments.checkoutButton(offer, sub, `Get ${product.name} – ${formatPrice(price, offer.currency)}`, price);
+    const checkout = await this.payments.checkoutButton(offer, sub, `${tx(langOf(sub.language), 'Get', 'Quiero')} ${product.name} – ${formatPrice(price, offer.currency)}`, price);
     await this.publisher.deliver(sub, null, 'text', () =>
-      this.sender.sendText(sub, `👍 <b>Great!</b> Get your <b>${esc(product.name)}</b> here 👇`, [
+      this.sender.sendText(sub, tx(langOf(sub.language), `👍 <b>Great!</b> Get your <b>${esc(product.name)}</b> here 👇`, `👍 <b>¡Genial!</b> Consigue tu <b>${esc(product.name)}</b> aquí 👇`), [
         { text: checkout.text, url: checkout.url, data: checkout.data },
       ]),
     );
@@ -825,7 +859,7 @@ export class Sales implements ResolutionListener {
     this.repo.logEvent(sub.id, 'offer.declined', { offerId });
     this.repo.setState(sub.id, 'slowed'); // the sale stops; the next win can start a new one
     await this.publisher.deliver(sub, null, 'text', () =>
-      this.sender.sendText(sub, '👍 <b>Understood.</b> You can keep winning, although slower, with the free picks.'),
+      this.sender.sendText(sub, tx(langOf(sub.language), '👍 <b>Understood.</b> You can keep winning, although slower, with the free picks.', '👍 <b>Entendido.</b> Puedes seguir ganando, aunque más despacio, con los picks gratis.')),
     );
   }
 
@@ -848,7 +882,7 @@ export class Sales implements ResolutionListener {
   private async deliverProduct(sub: Subscriber, product: Product, offerId?: number): Promise<void> {
     if (await this.tryDeliver(sub, product, offerId)) return;
     await this.publisher.deliver(sub, null, 'text', () =>
-      this.sender.sendText(sub, `⏳ No pick meets the <b>${esc(product.name)}</b> rules right now. You will get it as soon as one does.`),
+      this.sender.sendText(sub, tx(langOf(sub.language), `⏳ No pick meets the <b>${esc(product.name)}</b> rules right now. You will get it as soon as one does.`, `⏳ Ahora mismo ningún pick cumple las reglas de <b>${esc(product.name)}</b>. Lo recibirás en cuanto haya uno.`)),
     );
     this.repo.addJob('deliver', sub.id, { productId: product.id, offerId, since: Date.now() }, new Date(Date.now() + 10 * this.settings.timeUnitMs));
   }

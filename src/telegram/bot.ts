@@ -17,6 +17,7 @@ import { registerAdminPanel, type AdminDeps } from './admin.js';
 import { registerSupport } from './support.js';
 import type { SupportDrafter } from '../core/supportAgent.js';
 import type { SubscriptionManager } from '../core/subscriptions.js';
+import { SUPPORTED, fmtShort, langOf, tx, type Lang } from '../core/i18n.js';
 import { buildProfile } from '../core/profile.js';
 import { fmtUnits } from '../core/units.js';
 import { premiumCardPng, productCardPng } from '../images/productCard.js';
@@ -26,6 +27,7 @@ import { inviteCardPng } from '../images/inviteCard.js';
 import { PRODUCTS, formatPrice } from '../core/products.js';
 import {
   LANGUAGES,
+  planLabel,
   welcomeMessage,
   plansPost,
   esc,
@@ -111,31 +113,54 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     };
 
   /** Share options for the user's invite link: copy, WhatsApp, Telegram, X. */
-  const shareKeyboard = (sub: { ref_code: string | null }, text: string) => {
+  const shareKeyboard = (sub: { ref_code: string | null; language?: string | null }, text: string) => {
     const link = inviteLink(sub);
     const enc = encodeURIComponent;
     return new InlineKeyboard()
-      .copyText('📋 Copy my link', link)
+      .copyText(tx(langOf(sub.language), '📋 Copy my link', '📋 Copiar mi enlace'), link)
       .row()
       .url('🟢 WhatsApp', `https://wa.me/?text=${enc(`${text} ${link}`)}`)
       .url('✈️ Telegram', `https://t.me/share/url?url=${enc(link)}&text=${enc(text)}`)
       .url('✖️ X', `https://twitter.com/intent/tweet?text=${enc(text)}&url=${enc(link)}`);
   };
 
+  /** The language of the member in this chat (English until they choose). */
+  const L = (ctx: { chat?: { id: number } }): Lang => langOf(ctx.chat ? repo.getSubscriber(String(ctx.chat.id))?.language : null);
+  const NOT_RENEWING = (l: Lang) => tx(l, 'Your Premium does not renew automatically.', 'Tu Premium no se renueva automáticamente.');
+  const START_FIRST = (l: Lang) => tx(l, 'Send /start first.', 'Envía /start primero.');
+
   // Set after creation (Sales needs the sender, the bot needs Sales).
   let sales!: Sales;
   let subscriptions!: SubscriptionManager;
 
+  /**
+   * The pick's texts (market, selection, analysis) in the member's language. The stored pick is
+   * in the bot's default language; other languages are fetched from the engine once and cached.
+   */
+  const localized = new Map<string, Promise<Pick | null>>();
+  async function inLang(pick: Pick, l: Lang): Promise<Pick> {
+    if (l === config.metrikaLang || engine.name === 'mock' || pick.legs?.length) return pick;
+    const key = `${l}:${pick.id}`;
+    if (!localized.has(key)) localized.set(key, engine.getPick(pick.id, l).catch(() => null));
+    const t = await localized.get(key)!;
+    if (!t) localized.delete(key);
+    return t ? { ...pick, market: t.market, selection: t.selection, analysis: t.analysis, league: t.league } : pick;
+  }
+  /** Cache key and language for Metrika's images: one upload per pick and language. */
+  const imgKey = (kind: string, pickId: string, l: Lang) => (l === config.metrikaLang ? `${kind}:${pickId}` : `${kind}:${l}:${pickId}`);
+
   // Sender: the only place that talks to the Telegram API on behalf of the core.
   const sender: Sender = {
-    async sendPick(sub, pick, product) {
-      const { text, keyboard } = pickPost(pick, metrikaUrl, simulation, product);
+    async sendPick(sub, stored, product) {
+      const l = langOf(sub.language);
+      const pick = await inLang(stored, l);
+      const { text, keyboard } = pickPost(pick, metrikaUrl, simulation, product, l);
       const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: keyboard };
       // Combos get our own combo card; single picks the official Metrika card.png. Each image
       // is fetched and uploaded once per pick, however many subscribers receive it.
       const id = pick.legs?.length
         ? await media.send(`combo:${product?.id ?? 'combo'}:${pick.id}`, () => superoddsCardPng(product ?? PRODUCTS.superodds, { odds: pick.odds, legs: pick.legs?.length }), photoTo(sub.external_id, extra))
-        : await media.send(`card:${pick.id}`, async () => (await engine.getCardImage?.(pick.id, 'en')) ?? null, photoTo(sub.external_id, extra));
+        : await media.send(imgKey('card', pick.id, l), async () => (await engine.getCardImage?.(pick.id, l)) ?? null, photoTo(sub.external_id, extra));
       if (id) return id;
       // Every pick goes out with Metrika's own card. If it can't be fetched right now, the send
       // fails and is retried (reconcile), never replaced by another image. The mock engine has
@@ -144,9 +169,10 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       return (await media.send('sample-card', () => readFileSync(SAMPLE_CARD), photoTo(sub.external_id, extra)))!;
     },
     async sendResult(sub, replyTo, pick, status, stats, product) {
-      const { lead, text, keyboard } = resultReply(pick, status, stats, metrikaUrl, product);
+      const l = langOf(sub.language);
+      const { lead, text, keyboard } = resultReply(pick, status, stats, metrikaUrl, product, l);
       // Every win can bring new users: "Share your win" opens the share options with the user's invite link.
-      if (status === 'won' && keyboard) keyboard.row().text('📣 Share your win', `share:win:${pick.odds.toFixed(2)}`);
+      if (status === 'won' && keyboard) keyboard.row().text(tx(l, '📣 Share your win', '📣 Comparte tu victoria'), `share:win:${pick.odds.toFixed(2)}`);
       const reply = { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } };
       if (lead) {
         // Big emoji, then the result (on the verified ticket.png when Metrika has it). Both reply
@@ -155,7 +181,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
         const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: keyboard, ...reply };
         const ticket =
           status === 'won' && !pick.legs?.length
-            ? await media.send(`ticket:${pick.id}`, async () => (await engine.getTicketImage?.(pick.id, 'en')) ?? null, photoTo(sub.external_id, extra))
+            ? await media.send(imgKey('ticket', pick.id, l), async () => (await engine.getTicketImage?.(pick.id, l)) ?? null, photoTo(sub.external_id, extra))
             : null;
         if (!ticket) await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: keyboard, ...reply });
         return first.message_id;
@@ -164,7 +190,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       return msg.message_id;
     },
     async sendOffer(sub, offer, product, offerCtx) {
-      const { text, keyboard } = offerPost(offer, product, offerCtx);
+      const { text, keyboard } = offerPost(offer, product, offerCtx, langOf(sub.language));
       // Product image (template with real catalog data), uploaded once per product and price.
       const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: keyboard };
       if (product.kind === 'combo') {
@@ -182,8 +208,9 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       return (await media.send(key, () => productCardPng(product, offerCtx.price, offerCtx.referencePrice), photoTo(sub.external_id, extra)))!;
     },
     async sendPlans(sub, view) {
-      const { text, keyboard } = plansPost(view);
-      const prices = view.plans.map(({ plan }) => ({ label: plan.label, price: formatPrice(plan.price, plan.currency), best: plan.days === 30 }));
+      const l = langOf(sub.language);
+      const { text, keyboard } = plansPost(view, l);
+      const prices = view.plans.map(({ plan }) => ({ label: planLabel(plan, l), price: formatPrice(plan.price, plan.currency), best: plan.days === 30 }));
       const key = `premium:${prices.map((p) => p.label + p.price).join('|')}`;
       const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: keyboard };
       return (await media.send(key, () => premiumCardPng(PREMIUM.name, PREMIUM.tagline, prices), photoTo(sub.external_id, extra)))!;
@@ -205,10 +232,10 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       return msg.message_id;
     },
     async sendSummary(sub, window, stats) {
-      const msg = await bot.api.sendMessage(sub.external_id, summaryPost(window, stats, bot.botInfo.username ?? ""), {
+      const msg = await bot.api.sendMessage(sub.external_id, summaryPost(window, stats, bot.botInfo.username ?? "", langOf(sub.language)), {
         link_preview_options: { is_disabled: true },
         parse_mode: 'HTML',
-        reply_markup: metrikaButton(metrikaUrl),
+        reply_markup: metrikaButton(metrikaUrl, langOf(sub.language)),
       });
       return msg.message_id;
     },
@@ -220,12 +247,12 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
   // --- Sales: offer buttons ----------------------------------------------------
 
   bot.callbackQuery(/^buy:(\d+)$/, async (ctx) => {
-    if (!sales.payments.simulated) return ctx.answerCallbackQuery('Use the payment link');
+    if (!sales.payments.simulated) return ctx.answerCallbackQuery(tx(L(ctx), 'Use the payment link', 'Usa el enlace de pago'));
     const sub = repo.getSubscriber(String(ctx.chat!.id));
-    if (!sub) return ctx.answerCallbackQuery('Send /start first');
+    if (!sub) return ctx.answerCallbackQuery(START_FIRST(L(ctx)));
     const result = await sales.confirmPurchase(sub, Number(ctx.match[1]), `sim-${Date.now()}`);
     await ctx.answerCallbackQuery(result);
-    if (result.startsWith('Payment confirmed')) {
+    if (result.includes('✅')) {
       await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
     } else {
       await ctx.reply(result);
@@ -239,14 +266,14 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     try {
       const state = await sales.payments.checkNow(Number(ctx.match[1]), sub.id);
       if (state === 'paid') {
-        await ctx.answerCallbackQuery('Payment confirmed ✅');
+        await ctx.answerCallbackQuery(tx(L(ctx), 'Payment confirmed ✅', 'Pago confirmado ✅'));
         await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
       } else {
-        await ctx.answerCallbackQuery({ text: 'We haven’t received the payment yet. It can take a minute.', show_alert: true });
+        await ctx.answerCallbackQuery({ text: tx(L(ctx), 'We haven’t received the payment yet. It can take a minute.', 'Aún no hemos recibido el pago. Puede tardar un minuto.'), show_alert: true });
       }
     } catch (e) {
       console.error('checkNow failed', e);
-      await ctx.answerCallbackQuery('Could not check the payment. Try again in a minute.');
+      await ctx.answerCallbackQuery(tx(L(ctx), 'Could not check the payment. Try again in a minute.', 'No hemos podido comprobar el pago. Inténtalo en un minuto.'));
     }
   });
 
@@ -294,15 +321,15 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     if (deep) {
       await ctx.deleteMessage().catch(() => {});
       const messageId = repo.pickMessageId(Number(deep[1]), sub.id);
-      if (!messageId) return ctx.reply('This pick was sent before you joined.');
-      return ctx.reply('👆 This is the pick', { reply_parameters: { message_id: messageId } });
+      if (!messageId) return ctx.reply(tx(L(ctx), 'This pick was sent before you joined.', 'Este pick se envió antes de que te unieras.'));
+      return ctx.reply(tx(L(ctx), '👆 This is the pick', '👆 Este es el pick'), { reply_parameters: { message_id: messageId } });
     }
     const kb = new InlineKeyboard();
     LANGUAGES.forEach((l, i) => {
       kb.text(l.label, `lang:${l.code}`);
       if (i % 2 === 1) kb.row();
     });
-    await ctx.reply('👋 Welcome to Metrika Picks!\n\nChoose your language:', { reply_markup: kb });
+    await ctx.reply('👋 Welcome to Metrika Picks!\n\nChoose your language · Elige tu idioma:', { reply_markup: kb });
   });
 
   bot.callbackQuery(/^lang:(\w+)$/, async (ctx) => {
@@ -313,46 +340,58 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     repo.logEvent(sub.id, 'user.language', { language: code, firstTime });
     // A friend who followed an invite link counts once they choose a language.
     if (firstTime && sub.referred_by) void sales.onReferralQualified(sub.referred_by).catch((e) => console.error('referral failed', e));
-    const label = LANGUAGES.find((l) => l.code === code)?.label ?? code;
+    const label = LANGUAGES.find((x) => x.code === code)?.label ?? code;
+    const l = langOf(code);
+    // Spoken today: English and Spanish. Other choices are served in English for now.
+    const langSet = tx(l, `✅ Language set: ${label}`, `✅ Idioma: ${label}`) + (SUPPORTED.includes(code as Lang) ? '' : '\n\n(For now the bot speaks English.)');
     await ctx.answerCallbackQuery();
     if (!firstTime) {
-      await ctx.editMessageText(`✅ Language set: ${label}` + (code !== 'en' ? '\n\n(For now picks are sent in English.)' : ''));
+      await ctx.editMessageText(langSet);
       return;
     }
-    await ctx.editMessageText(`✅ Language set: ${label}` + (code !== 'en' ? ' (for now picks are sent in English)' : ''));
+    await ctx.editMessageText(langSet);
     // Welcome: the real record, what they get, and a first pick right now (no wait for the next batch).
     const fresh = repo.getSubscriberById(sub.id)!;
     const record = await engine.getRecord?.().catch(() => null) ?? null;
-    await ctx.reply(welcomeMessage(record, config.picksPerBatch), { parse_mode: 'HTML' });
+    await ctx.reply(welcomeMessage(record, config.picksPerBatch, l), { parse_mode: 'HTML' });
     const first = await publisher.sendFirstPick(fresh).catch((e) => (console.error('first pick failed', e instanceof Error ? e.message : e), null));
     repo.logEvent(sub.id, 'user.welcomed', { firstPick: first?.id ?? null });
     if (!first) {
       const next = await publisher.nextBatchAt();
-      const when = next && Date.parse(next) > Date.now() ? ` at <b>${new Date(next).toISOString().slice(11, 16)} UTC</b>` : ' soon';
-      await ctx.reply(`⏳ No open pick right now. Your first picks arrive with the next batch${when}.`, { parse_mode: 'HTML' });
+      const at = next && Date.parse(next) > Date.now() ? `<b>${new Date(next).toISOString().slice(11, 16)} UTC</b>` : '';
+      await ctx.reply(
+        tx(
+          l,
+          `⏳ No open pick right now. Your first picks arrive with the next batch${at ? ` at ${at}` : ' soon'}.`,
+          `⏳ Ahora no hay picks abiertos. Los primeros llegan con la próxima tanda${at ? ` a las ${at}` : ' muy pronto'}.`,
+        ),
+        { parse_mode: 'HTML' },
+      );
     }
   });
 
   bot.command('invite', async (ctx) => {
-    if (!repo.getSubscriber(String(ctx.chat.id))?.language) return ctx.reply('Send /start first.');
+    if (!repo.getSubscriber(String(ctx.chat.id))?.language) return ctx.reply(START_FIRST(L(ctx)));
     // upsert also gives older accounts their invite code.
     const sub = repo.upsertSubscriber(String(ctx.chat.id), ctx.from?.username ?? null);
     const per = config.referralsPerGift;
     const joined = repo.qualifiedReferrals(sub.id);
+    const l = langOf(sub.language);
+    const nextAt = (Math.floor(joined / per) + 1) * per;
     const caption = [
-      '🎁 <b>INVITE YOUR FRIENDS</b>',
+      tx(l, '🎁 <b>INVITE YOUR FRIENDS</b>', '🎁 <b>INVITA A TUS AMIGOS</b>'),
       '',
-      `Every <b>${per} friends</b> who join with your link = <b>1 free STAKE 10</b>.`,
-      `👥 Joined: <b>${joined}</b> · next gift at <b>${(Math.floor(joined / per) + 1) * per}</b>`,
+      tx(l, `Every <b>${per} friends</b> who join with your link = <b>1 free STAKE 10</b>.`, `Cada <b>${per} amigos</b> que entren con tu enlace = <b>1 STAKE 10 gratis</b>.`),
+      tx(l, `👥 Joined: <b>${joined}</b> · next gift at <b>${nextAt}</b>`, `👥 Han entrado: <b>${joined}</b> · próximo regalo con <b>${nextAt}</b>`),
       '',
-      `🔗 <code>${inviteLink(sub)}</code>  <i>(tap to copy)</i>`,
+      `🔗 <code>${inviteLink(sub)}</code>  <i>(${tx(l, 'tap to copy', 'toca para copiar')})</i>`,
     ].join('\n');
     const gifts = repo.referralGifts(sub.id);
     repo.logEvent(sub.id, 'share.opened', { from: 'invite' });
     const extra = {
       caption,
       parse_mode: 'HTML' as const,
-      reply_markup: shareKeyboard(sub, '🔥 Free winning picks from METRIKA. Join here:'),
+      reply_markup: shareKeyboard(sub, tx(l, '🔥 Free winning picks from METRIKA. Join here:', '🔥 Picks ganadores gratis de METRIKA. Entra aquí:')),
     };
     await media.send(`invite:${per}:${joined % per}:${gifts}`, () => inviteCardPng({ perGift: per, joined, gifts }), photoTo(ctx.chat.id, extra));
   });
@@ -363,9 +402,11 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     if (!repo.getSubscriber(String(ctx.chat!.id))) return;
     const sub = repo.upsertSubscriber(String(ctx.chat!.id), ctx.from.username ?? null);
     repo.logEvent(sub.id, 'share.opened', { from: 'win', odds: ctx.match[1] });
-    await ctx.reply(`📣 <b>Share your win</b>\nEvery ${config.referralsPerGift} friends who join = <b>1 free STAKE 10</b>`, {
+    const l = langOf(sub.language);
+    const n = config.referralsPerGift;
+    await ctx.reply(tx(l, `📣 <b>Share your win</b>\nEvery ${n} friends who join = <b>1 free STAKE 10</b>`, `📣 <b>Comparte tu victoria</b>\nCada ${n} amigos que entren = <b>1 STAKE 10 gratis</b>`), {
       parse_mode: 'HTML',
-      reply_markup: shareKeyboard(sub, `✅ I just won @${ctx.match[1]} with METRIKA picks 🔥 Join free:`),
+      reply_markup: shareKeyboard(sub, tx(l, `✅ I just won @${ctx.match[1]} with METRIKA picks 🔥 Join free:`, `✅ Acabo de ganar @${ctx.match[1]} con los picks de METRIKA 🔥 Entra gratis:`)),
     });
   });
 
@@ -378,7 +419,8 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
 
   bot.command('stats', async (ctx) => {
     const sub = repo.getSubscriber(String(ctx.chat.id));
-    if (!sub) return ctx.reply('Send /start first.');
+    if (!sub) return ctx.reply(START_FIRST(L(ctx)));
+    const l = langOf(sub.language);
     const stats = publisher.userStats(sub.id);
     const last = repo
       .userResolved(sub.id, 10)
@@ -387,14 +429,14 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     const access = repo.activeSubscription(sub.id);
     const renewing = repo.renewingRecurring(sub.id);
     const premium = access
-      ? `\n\n💎 <b>Premium</b> ${renewing ? 'renews' : 'active until'} <b>${access.ends_at.slice(0, 10)}</b> · /subscription`
+      ? `\n\n💎 <b>Premium</b> ${renewing ? tx(l, 'renews', 'se renueva el') : tx(l, 'active until', 'activo hasta el')} <b>${fmtShort(access.ends_at).slice(0, 5)}</b> · /subscription`
       : '';
-    await ctx.reply(statsMessage(stats, last) + premium, { parse_mode: 'HTML', reply_markup: metrikaButton(metrikaUrl) });
+    await ctx.reply(statsMessage(stats, last, l) + premium, { parse_mode: 'HTML', reply_markup: metrikaButton(metrikaUrl, l) });
   });
 
   bot.command(['subscription', 'premium'], async (ctx) => {
     const sub = repo.getSubscriber(String(ctx.chat.id));
-    if (!sub?.language) return ctx.reply('Send /start first.');
+    if (!sub?.language) return ctx.reply(START_FIRST(L(ctx)));
     await sales.showPlans(sub);
   });
 
@@ -409,7 +451,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
 
   // Simulated payments: tapping Weekly / Monthly subscribes at once.
   bot.callbackQuery(/^subpay:(\d+)$/, async (ctx) => {
-    if (!sales.payments.simulated) return ctx.answerCallbackQuery('Use the payment link');
+    if (!sales.payments.simulated) return ctx.answerCallbackQuery(tx(L(ctx), 'Use the payment link', 'Usa el enlace de pago'));
     const result = await subscriptions.simulateSubscribe(Number(ctx.match[1]));
     await ctx.answerCallbackQuery(result);
     await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
@@ -419,15 +461,21 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     const sub = repo.getSubscriber(String(ctx.chat!.id));
     const access = sub && repo.activeSubscription(sub.id);
     await ctx.answerCallbackQuery();
-    if (!sub || !access || !repo.renewingRecurring(sub.id)) return ctx.reply('Your Premium does not renew automatically.');
+    const l = L(ctx);
+    if (!sub || !access || !repo.renewingRecurring(sub.id)) return ctx.reply(NOT_RENEWING(l));
     await ctx.reply(
-      ['🔕 <b>Cancel the auto-renewal?</b>', '', `You keep Premium until <b>${access.ends_at.slice(0, 16).replace('T', ' ')} UTC</b>.`, 'After that you will not be charged again.'].join('\n'),
-      { parse_mode: 'HTML', reply_markup: new InlineKeyboard().text('Yes, cancel it', 'subcancel:yes').text('No, keep it', 'subcancel:no') },
+      [
+        tx(l, '🔕 <b>Cancel the auto-renewal?</b>', '🔕 <b>¿Cancelar la renovación automática?</b>'),
+        '',
+        tx(l, 'You keep Premium until ', 'Mantienes Premium hasta el ') + `<b>${fmtShort(access.ends_at)}</b>.`,
+        tx(l, 'After that you will not be charged again.', 'Después no se te volverá a cobrar.'),
+      ].join('\n'),
+      { parse_mode: 'HTML', reply_markup: new InlineKeyboard().text(tx(l, 'Yes, cancel it', 'Sí, cancelar'), 'subcancel:yes').text(tx(l, 'No, keep it', 'No, mantener'), 'subcancel:no') },
     );
   });
 
   bot.callbackQuery('subcancel:no', async (ctx) => {
-    await ctx.answerCallbackQuery('👍 Premium keeps renewing');
+    await ctx.answerCallbackQuery(tx(L(ctx), '👍 Premium keeps renewing', '👍 Premium se sigue renovando'));
     await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
   });
 
@@ -438,10 +486,16 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     await ctx.answerCallbackQuery();
     await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
     const access = repo.activeSubscription(sub.id);
-    if (result === 'error') return ctx.reply('⚠️ We could not cancel it right now. Please try again in a minute, or write to /support.');
-    if (result === 'none') return ctx.reply('Your Premium does not renew automatically.');
+    const l = langOf(sub.language);
+    if (result === 'error') return ctx.reply(tx(l, '⚠️ We could not cancel it right now. Please try again in a minute, or write to /support.', '⚠️ No hemos podido cancelarla ahora. Inténtalo en un minuto o escribe a /support.'));
+    if (result === 'none') return ctx.reply(NOT_RENEWING(l));
     await ctx.reply(
-      ['🔕 <b>Auto-renewal cancelled</b>', '', access ? `You keep Premium until <b>${access.ends_at.slice(0, 16).replace('T', ' ')} UTC</b>.` : '', 'You will not be charged again.'].filter(Boolean).join('\n'),
+      [
+        tx(l, '🔕 <b>Auto-renewal cancelled</b>', '🔕 <b>Renovación automática cancelada</b>'),
+        '',
+        access ? tx(l, 'You keep Premium until ', 'Mantienes Premium hasta el ') + `<b>${fmtShort(access.ends_at)}</b>.` : '',
+        tx(l, 'You will not be charged again.', 'No se te volverá a cobrar.'),
+      ].filter(Boolean).join('\n'),
       { parse_mode: 'HTML' },
     );
   });
@@ -452,7 +506,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       repo.setBlocked(sub.id);
       repo.logEvent(sub.id, 'user.stopped', {});
     }
-    await ctx.reply('👋 You will not receive more picks. Send /start to come back anytime.');
+    await ctx.reply(tx(langOf(sub?.language), '👋 You will not receive more picks. Send /start to come back anytime.', '👋 No recibirás más picks. Envía /start para volver cuando quieras.'));
   });
 
   // --- Admin test commands (prototype) ------------------------------------------
@@ -460,7 +514,11 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
   const admin = (id?: number) => id !== undefined && isAdmin(id);
 
   bot.command('help', async (ctx) => {
-    const lines = ['/start – choose language and subscribe', '/stats – latest stats', '/subscription – plan info', '/support – write to us: opinions, problems, ideas', '/stop – unsubscribe'];
+    const l = L(ctx);
+    const lines =
+      l === 'es'
+        ? ['/start – elegir idioma y suscribirte', '/stats – tus estadísticas', '/subscription – Premium', '/invite – invita a amigos y gana picks gratis', '/support – escríbenos: opiniones, problemas, ideas', '/stop – dejar de recibir picks']
+        : ['/start – choose language and subscribe', '/stats – latest stats', '/subscription – Premium', '/invite – invite friends, earn free picks', '/support – write to us: opinions, problems, ideas', '/stop – unsubscribe'];
     if (admin(ctx.from?.id)) {
       lines.push(
         '',
@@ -610,7 +668,11 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     await ctx.answerCallbackQuery();
     await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
     await ctx.reply(
-      '✍️ Write it in one message.\n\nBy sending it you agree we may share it with other members, with your first name only.',
+      tx(
+        L(ctx),
+        '✍️ Write it in one message.\n\nBy sending it you agree we may share it with other members, with your first name only.',
+        '✍️ Escríbelo en un solo mensaje.\n\nAl enviarlo aceptas que lo compartamos con otros miembros, solo con tu nombre de pila.',
+      ),
     );
   });
 
@@ -637,7 +699,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     const sub = repo.getSubscriber(String(ctx.chat!.id));
     const [, vote, pickId] = ctx.match;
     if (sub) repo.logEvent(sub.id, 'pick.vote', { pickId, vote });
-    await ctx.answerCallbackQuery(vote === 'like' ? '👍 Good luck!' : '👎 Noted');
+    await ctx.answerCallbackQuery(vote === 'like' ? tx(L(ctx), '👍 Good luck!', '👍 ¡Suerte!') : tx(L(ctx), '👎 Noted', '👎 Anotado'));
   });
 
   bot.command('users', async (ctx) => {
@@ -711,7 +773,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       text: ctx.message.text.slice(0, 280),
     });
     repo.setAwaiting(sub.id, null);
-    await ctx.reply('🙏 Thanks! We’ll share it once it’s reviewed.');
+    await ctx.reply(tx(langOf(sub.language), '🙏 Thanks! We’ll share it once it’s reviewed.', '🙏 ¡Gracias! Lo compartiremos cuando lo revisemos.'));
   });
 
   bot.catch((err) => {

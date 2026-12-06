@@ -68,11 +68,11 @@ export class MetrikaEngine implements PredictionEngine {
     return this.lastBatch;
   }
 
-  async getPick(pickId: string): Promise<Pick | null> {
-    const res = await this.request(`${BASE_PATH}/${encodeURIComponent(pickId)}?lang=${this.lang}`);
+  async getPick(pickId: string, lang = this.lang): Promise<Pick | null> {
+    const res = await this.request(`${BASE_PATH}/${encodeURIComponent(pickId)}?lang=${lang}`);
     if (res.status === 404) return null;
     const body = (await res.json()) as Record<string, any>;
-    return toPick(body.pick ?? body, this.lang, await this.operatorCatalog());
+    return toPick(body.pick ?? body, lang, await this.operatorCatalog());
   }
 
   /** Metrika's verified record over its latest settled picks (GET /picks/stats). */

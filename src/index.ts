@@ -147,6 +147,19 @@ await bot.api.setMyCommands([
   ...(config.simulation ? [{ command: 'sim', description: 'Simulation: next pick' }] : []),
   { command: 'help', description: 'All commands' },
 ]);
+// The same menu in Spanish for members whose Telegram is in Spanish.
+await bot.api.setMyCommands(
+  [
+    { command: 'start', description: 'Elegir idioma y recibir picks' },
+    { command: 'stats', description: 'Tus estadísticas' },
+    { command: 'subscription', description: 'Premium: 5–10 picks + STAKE 10 al día' },
+    { command: 'invite', description: 'Invita a amigos y gana picks gratis' },
+    { command: 'support', description: 'Escríbenos: opiniones, problemas, ideas' },
+    { command: 'stop', description: 'Dejar de recibir picks' },
+    { command: 'help', description: 'Todos los comandos' },
+  ],
+  { language_code: 'es' },
+);
 if (config.adminIds.length === 0) console.warn('ADMIN_IDS is empty: /admin is disabled and the test commands are open to everybody.');
 
 // Metrika webhooks (batch.published, pick.resolved) when a signing secret is set.

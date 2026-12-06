@@ -21,6 +21,8 @@ export interface Variant {
   description: string;
   /** Offer headline with {run} placeholder (offer-copy experiment). */
   headline?: string;
+  /** The same headline in Spanish. */
+  headlineEs?: string;
   /** Price in the offer currency (price experiment). */
   price?: number;
   /** Playbook id (followups experiment). */
@@ -44,9 +46,9 @@ export const EXPERIMENTS: Experiment[] = [
     mode: 'ab',
     goal: 'conversion',
     variants: [
-      { id: 'streak', description: 'Lead with the winning run', headline: '🔥 <b>{run} WINS IN A ROW</b>. Your turn.' },
-      { id: 'best-pick', description: 'Lead with the best pick', headline: '🎯 <b>TODAY’S BEST PICK</b> is ready.' },
-      { id: 'money', description: 'Lead with the payout', headline: '💰 <b>RIDE THE STREAK</b>. Next one is the big one.' },
+      { id: 'streak', description: 'Lead with the winning run', headline: '🔥 <b>{run} WINS IN A ROW</b>. Your turn.', headlineEs: '🔥 <b>{run} VICTORIAS SEGUIDAS</b>. Te toca.' },
+      { id: 'best-pick', description: 'Lead with the best pick', headline: '🎯 <b>TODAY’S BEST PICK</b> is ready.', headlineEs: '🎯 <b>EL MEJOR PICK DE HOY</b> está listo.' },
+      { id: 'money', description: 'Lead with the payout', headline: '💰 <b>RIDE THE STREAK</b>. Next one is the big one.', headlineEs: '💰 <b>SIGUE LA RACHA</b>. El siguiente es el grande.' },
     ],
   },
   {

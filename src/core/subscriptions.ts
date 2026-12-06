@@ -4,6 +4,7 @@ import type { Sales } from './sales.js';
 import { getPlan } from './plans.js';
 import { formatPrice } from './products.js';
 import { esc } from './text.js';
+import { fmtShort, langOf, tx } from './i18n.js';
 
 /**
  * Recurring Premium (weekly / monthly), charged by the payment provider every period.
@@ -126,7 +127,12 @@ export class SubscriptionManager {
     await this.sales.publisher.deliver(sub, null, 'text', () =>
       this.sales.sender.sendText(
         sub,
-        [`⚠️ <b>Your Premium renewal payment failed</b>${amount}`, '', 'Kunfupay will try again. Make sure your card can be charged.', 'If it keeps failing, Premium stops.'].join('\n'),
+        [
+          tx(langOf(sub.language), `⚠️ <b>Your Premium renewal payment failed</b>${amount}`, `⚠️ <b>El pago de renovación de tu Premium ha fallado</b>${amount}`),
+          '',
+          tx(langOf(sub.language), 'Kunfupay will try again. Make sure your card can be charged.', 'Kunfupay lo volverá a intentar. Comprueba que tu tarjeta admite el cargo.'),
+          tx(langOf(sub.language), 'If it keeps failing, Premium stops.', 'Si sigue fallando, Premium se detiene.'),
+        ].join('\n'),
       ),
     );
   }
@@ -134,16 +140,27 @@ export class SubscriptionManager {
   private async onSuspended(sub: Subscriber, r: Recurring, now: Date): Promise<void> {
     if (r.status === 'suspended') return;
     this.repo.updateRecurring(r.id, { status: 'suspended', renews: 0, cancel_reason: 'suspended', canceled_at: now.toISOString() });
-    await this.sales.stopPremium(sub, ['⛔ <b>PREMIUM STOPPED</b>', '', 'Your renewal payment could not be charged.', 'Subscribe again anytime with /subscription.'].join('\n'), now);
+    const l = langOf(sub.language);
+    await this.sales.stopPremium(
+      sub,
+      [
+        tx(l, '⛔ <b>PREMIUM STOPPED</b>', '⛔ <b>PREMIUM DETENIDO</b>'),
+        '',
+        tx(l, 'Your renewal payment could not be charged.', 'No hemos podido cobrar tu renovación.'),
+        tx(l, 'Subscribe again anytime with /subscription.', 'Vuelve a suscribirte cuando quieras con /subscription.'),
+      ].join('\n'),
+      now,
+    );
   }
 
   private async onCanceled(sub: Subscriber, r: Recurring, now: Date): Promise<void> {
     if (r.status === 'canceled' || r.status === 'suspended') return; // we cancelled it ourselves, or it is already over
     this.repo.updateRecurring(r.id, { status: 'canceled', renews: 0, cancel_reason: 'provider', canceled_at: now.toISOString() });
     const access = this.repo.activeSubscription(sub.id, now);
+    const l = langOf(sub.language);
     const text = access
-      ? ['🔕 <b>Auto-renewal is off</b>', `You keep Premium until <b>${access.ends_at.slice(0, 16).replace('T', ' ')} UTC</b>.`]
-      : ['🔕 <b>Your Premium subscription was cancelled</b>', 'Subscribe again anytime with /subscription.'];
+      ? [tx(l, '🔕 <b>Auto-renewal is off</b>', '🔕 <b>La renovación automática está desactivada</b>'), tx(l, 'You keep Premium until ', 'Mantienes Premium hasta el ') + `<b>${fmtShort(access.ends_at)}</b>.`]
+      : [tx(l, '🔕 <b>Your Premium subscription was cancelled</b>', '🔕 <b>Tu suscripción Premium se ha cancelado</b>'), tx(l, 'Subscribe again anytime with /subscription.', 'Vuelve a suscribirte cuando quieras con /subscription.')];
     await this.sales.publisher.deliver(sub, null, 'text', () => this.sales.sender.sendText(sub, text.join('\n')));
   }
 
@@ -154,7 +171,17 @@ export class SubscriptionManager {
     if (r.cancel_reason !== reason) {
       this.repo.updateRecurring(r.id, { status: 'canceled', renews: 0, cancel_reason: reason, canceled_at: now.toISOString() });
       if (this.repo.activeSubscription(sub.id, now)) {
-        await this.sales.stopPremium(sub, ['⛔ <b>PREMIUM STOPPED</b>', '', reason === 'dispute' ? 'The payment was disputed with your bank.' : 'The payment was refunded.', 'Questions? /support'].join('\n'), now);
+        const l = langOf(sub.language);
+        await this.sales.stopPremium(
+          sub,
+          [
+            tx(l, '⛔ <b>PREMIUM STOPPED</b>', '⛔ <b>PREMIUM DETENIDO</b>'),
+            '',
+            reason === 'dispute' ? tx(l, 'The payment was disputed with your bank.', 'El pago ha sido disputado con tu banco.') : tx(l, 'The payment was refunded.', 'El pago ha sido reembolsado.'),
+            tx(l, 'Questions? /support', '¿Dudas? /support'),
+          ].join('\n'),
+          now,
+        );
       }
     }
     const who = sub.username ? `@${sub.username}` : (sub.first_name ?? sub.external_id);
@@ -185,7 +212,8 @@ export class SubscriptionManager {
     const renewing = this.repo.renewingRecurring(sub.id);
     if (renewing) await this.cancelRenewal(sub, 'owner', now);
     if (!this.repo.activeSubscription(sub.id, now)) return !!renewing;
-    await this.sales.stopPremium(sub, ['⛔ <b>Your Premium has been ended by support.</b>', 'Questions? /support'].join('\n'), now);
+    const l = langOf(sub.language);
+    await this.sales.stopPremium(sub, [tx(l, '⛔ <b>Your Premium has been ended by support.</b>', '⛔ <b>Soporte ha finalizado tu Premium.</b>'), tx(l, 'Questions? /support', '¿Dudas? /support')].join('\n'), now);
     return true;
   }
 

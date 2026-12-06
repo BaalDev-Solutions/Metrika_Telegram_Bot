@@ -65,7 +65,7 @@ export interface PredictionEngine {
   /** Latest batch of picks, or null if none is available. */
   getLatestBatch(): Promise<Batch | null>;
   /** Current state of one pick (used to poll for results). */
-  getPick(pickId: string): Promise<Pick | null>;
+  getPick(pickId: string, lang?: string): Promise<Pick | null>;
   /** Every pick that can still be bet on, from any batch (not only the latest), when the engine lists them. */
   getOpenPicks?(): Promise<Pick[]>;
   /** The engine's own verified record over its latest picks (shown to newcomers). */

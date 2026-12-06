@@ -8,6 +8,7 @@ import { discountPct, formatPrice, type Product } from '../core/products.js';
 import { comboUnits, fmtUnits } from '../core/units.js';
 import type { UserProfile } from '../core/profile.js';
 import type { Offer } from '../db/repo.js';
+import { fmtDateTime, fmtShort, tx, type Lang } from '../core/i18n.js';
 
 /**
  * v1 message texts (English only, placeholders to refine). Kept in one file so
@@ -26,39 +27,49 @@ export function esc(s: string): string {
 }
 
 const pct = (n: number) => `${Number.isInteger(n) ? n.toFixed(1) : n}%`;
+const RESPONSIBLE = (l: Lang) => tx(l, '🔞 <i>Play responsibly</i>', '🔞 <i>Juega con responsabilidad</i>');
 
 /** First message after joining: real record, what the free service gives, and that a pick is coming now. */
-export function welcomeMessage(record: EngineRecord | null, perBatch: number): string {
+export function welcomeMessage(record: EngineRecord | null, perBatch: number, l: Lang = 'en'): string {
   return [
-    '✅ <b>YOU’RE IN!</b>',
+    tx(l, '✅ <b>YOU’RE IN!</b>', '✅ <b>¡YA ESTÁS DENTRO!</b>'),
     '',
     ...(record
       ? [
-          `📊 Our last <b>${record.settled}</b> picks: <b>${record.wins} won</b> · ${record.losses} lost`,
-          `🎯 <b>${record.hitRate}%</b> hit rate` + (record.roiPct !== undefined && record.roiPct > 0 ? ` · <b>+${record.roiPct}%</b> ROI` : ''),
+          tx(
+            l,
+            `📊 Our last <b>${record.settled}</b> picks: <b>${record.wins} won</b> · ${record.losses} lost`,
+            `📊 Nuestros últimos <b>${record.settled}</b> picks: <b>${record.wins} ganados</b> · ${record.losses} perdidos`,
+          ),
+          tx(l, `🎯 <b>${record.hitRate}%</b> hit rate`, `🎯 <b>${record.hitRate}%</b> de acierto`) +
+            (record.roiPct !== undefined && record.roiPct > 0 ? ` · <b>+${record.roiPct}%</b> ROI` : ''),
           '',
         ]
       : []),
-    '<b>Free for you:</b>',
-    `🚨 The top <b>${perBatch} picks</b> of every batch, with analysis`,
-    '✅ The <b>result</b> under each pick',
-    '📈 Your own record: /stats',
+    tx(l, '<b>Free for you:</b>', '<b>Gratis para ti:</b>'),
+    tx(l, `🚨 The top <b>${perBatch} picks</b> of every batch, with analysis`, `🚨 Los <b>${perBatch} mejores picks</b> de cada tanda, con análisis`),
+    tx(l, '✅ The <b>result</b> under each pick', '✅ El <b>resultado</b> debajo de cada pick'),
+    tx(l, '📈 Your own record: /stats', '📈 Tu propio historial: /stats'),
     '',
-    '👇 <b>Your first pick</b>',
+    tx(l, '👇 <b>Your first pick</b>', '👇 <b>Tu primer pick</b>'),
   ].join('\n');
 }
 
-export function metrikaButton(url: string): InlineKeyboard {
-  return new InlineKeyboard().url('🏆 Become a winner with Metrika Super IA', url);
+const METRIKA_CTA = (l: Lang) => tx(l, '🏆 Become a winner with Metrika Super AI', '🏆 Gana con la Súper IA de Metrika');
+
+export function metrikaButton(url: string, l: Lang = 'en'): InlineKeyboard {
+  return new InlineKeyboard().url(METRIKA_CTA(l), url);
 }
 
-export function pickKeyboard(pick: Pick, metrikaUrl: string, simulation: boolean): InlineKeyboard {
+export function pickKeyboard(pick: Pick, metrikaUrl: string, simulation: boolean, l: Lang = 'en'): InlineKeyboard {
   const kb = new InlineKeyboard();
   // Operator button only with a real link (Telegram rejects empty URLs).
-  if (/^https?:\/\//.test(pick.operator.affiliateUrl)) kb.url(`🎯 Place your bet at ${pick.operator.name}`, pick.operator.affiliateUrl).row();
-  kb.url('🏆 Become a winner with Metrika Super IA', metrikaUrl);
+  if (/^https?:\/\//.test(pick.operator.affiliateUrl)) {
+    kb.url(tx(l, `🎯 Place your bet at ${pick.operator.name}`, `🎯 Apuesta en ${pick.operator.name}`), pick.operator.affiliateUrl).row();
+  }
+  kb.url(METRIKA_CTA(l), metrikaUrl);
   // Which picks does this user actually play? (recorded per user)
-  kb.row().text('👍 I’m in', `pick:like:${pick.id}`).text('👎 Skip', `pick:dislike:${pick.id}`);
+  kb.row().text(tx(l, '👍 I’m in', '👍 La juego'), `pick:like:${pick.id}`).text(tx(l, '👎 Skip', '👎 Paso'), `pick:dislike:${pick.id}`);
   if (simulation) kb.row().text('✖️ Loss', `sim:${pick.id}:lost`).text('✅ Win', `sim:${pick.id}:won`);
   return kb;
 }
@@ -68,66 +79,72 @@ export function pickPost(
   metrikaUrl: string,
   simulation = false,
   product?: Product,
+  l: Lang = 'en',
 ): { text: string; keyboard: InlineKeyboard } {
-  if (pick.legs?.length) return { text: comboPost(pick, product), keyboard: pickKeyboard(pick, metrikaUrl, simulation) };
+  if (pick.legs?.length) return { text: comboPost(pick, product, l), keyboard: pickKeyboard(pick, metrikaUrl, simulation, l) };
   const op = pick.operator;
   const lines = [
     ...(product ? [`⭐ <b>${esc(product.name)}</b>`, ''] : []),
-    `🚨 <b>Stake ${pct(pick.stakePct)} | Odds ${pick.odds.toFixed(2)}</b>`,
-    `📚 <b>Confidence ${pick.confidence}%</b>`,
+    tx(l, `🚨 <b>Stake ${pct(pick.stakePct)} | Odds ${pick.odds.toFixed(2)}</b>`, `🚨 <b>Stake ${pct(pick.stakePct)} | Cuota ${pick.odds.toFixed(2)}</b>`),
+    tx(l, `📚 <b>Confidence ${pick.confidence}%</b>`, `📚 <b>Confianza ${pick.confidence}%</b>`),
     '',
     `👉 ${esc(pick.homeTeam)} vs ${esc(pick.awayTeam)} — ${esc(pick.market)}: ${esc(pick.selection)}`,
-    `<i>${esc(pick.league)} · ${formatKickoff(pick.kickoffAt)}</i>`,
+    `<i>${esc(pick.league)} · ${fmtDateTime(pick.kickoffAt, l)}</i>`,
     '',
-    `<b>Analysis:</b> ${esc(truncate(pick.analysis, 600))}`,
+    `<b>${tx(l, 'Analysis', 'Análisis')}:</b> ${esc(truncate(pick.analysis, 600))}`,
     '',
     /^https?:\/\//.test(op.affiliateUrl)
-      ? `🤑 Place your bet here: <a href="${esc(op.affiliateUrl)}">${esc(op.name)}</a>`
-      : `🤑 Place your bet at <b>${esc(op.name)}</b>`,
+      ? tx(l, '🤑 Place your bet here: ', '🤑 Apuesta aquí: ') + `<a href="${esc(op.affiliateUrl)}">${esc(op.name)}</a>`
+      : tx(l, '🤑 Place your bet at ', '🤑 Apuesta en ') + `<b>${esc(op.name)}</b>`,
   ];
   if (op.shortUrl) lines.push(esc(op.shortUrl));
-  return { text: lines.join('\n'), keyboard: pickKeyboard(pick, metrikaUrl, simulation) };
+  return { text: lines.join('\n'), keyboard: pickKeyboard(pick, metrikaUrl, simulation, l) };
 }
 
 const NUM = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣'];
 
 /** Combo post: every selection with its odds, then how to bet it (combo low stake + stake 10 singles). */
-function comboPost(combo: Pick, product?: Product): string {
+function comboPost(combo: Pick, product: Product | undefined, l: Lang): string {
   const name = product?.name ?? 'COMBO';
   const legs = combo.legs ?? [];
+  const cu = product?.comboStakeUnits ?? 1;
+  const su = product?.singleStakeUnits ?? 10;
   return [
     `🚀 <b>${esc(name)} @${combo.odds.toFixed(2)}</b>`,
     '',
-    ...legs.flatMap((l, i) => [
-      `${NUM[i] ?? `${i + 1}.`} <b>@${l.odds.toFixed(2)}</b>  ${esc(l.homeTeam)} – ${esc(l.awayTeam)}`,
-      `      ${esc(l.selection)} <i>(${esc(l.market)})</i> · ${formatKickoff(l.kickoffAt)}`,
+    ...legs.flatMap((leg, i) => [
+      `${NUM[i] ?? `${i + 1}.`} <b>@${leg.odds.toFixed(2)}</b>  ${esc(leg.homeTeam)} – ${esc(leg.awayTeam)}`,
+      `      ${esc(leg.selection)} <i>(${esc(leg.market)})</i> · ${fmtDateTime(leg.kickoffAt, l)}`,
     ]),
     '',
-    '📋 <b>HOW TO BET</b>',
-    `• The combo of all ${legs.length}: <b>${product?.comboStakeUnits ?? 1}u</b> (low stake, big odds)`,
-    `• Each selection as a single: <b>${product?.singleStakeUnits ?? 10}u</b> (stake 10)`,
+    tx(l, '📋 <b>HOW TO BET</b>', '📋 <b>CÓMO APOSTAR</b>'),
+    tx(l, `• The combo of all ${legs.length}: <b>${cu}u</b> (low stake, big odds)`, `• La combinada de las ${legs.length}: <b>${cu}u</b> (stake bajo, cuota alta)`),
+    tx(l, `• Each selection as a single: <b>${su}u</b> (stake 10)`, `• Cada selección como simple: <b>${su}u</b> (stake 10)`),
     '',
-    '🔞 <i>Play responsibly</i>',
+    RESPONSIBLE(l),
   ].join('\n');
 }
 
 /** Units breakdown of a resolved combo, line by line. */
-function unitsLines(combo: Pick, product?: Product): string[] {
+function unitsLines(combo: Pick, product: Product | undefined, l: Lang): string[] {
   if (!product || !combo.legs) return [];
   const u = comboUnits(combo.legs, product);
   const icon = (st: string) => (st === 'won' ? '✅' : st === 'lost' ? '✖️' : '🔵');
   return [
-    '📊 <b>Your units</b>',
+    tx(l, '📊 <b>Your units</b>', '📊 <b>Tus unidades</b>'),
     ...u.singles.map((s) => `${icon(s.leg.status)} @${s.leg.odds.toFixed(2)} ${esc(s.leg.homeTeam)} – ${esc(s.leg.awayTeam)}: <b>${fmtUnits(s.units)}</b>`),
-    `${icon(u.combo.status)} Combo @${u.combo.odds.toFixed(2)} (${u.combo.stake}u): <b>${fmtUnits(u.combo.units)}</b>`,
+    `${icon(u.combo.status)} ${tx(l, 'Combo', 'Combinada')} @${u.combo.odds.toFixed(2)} (${u.combo.stake}u): <b>${fmtUnits(u.combo.units)}</b>`,
     `💰 <b>Total: ${fmtUnits(u.total)}</b>`,
   ];
 }
 
 /** On a loss: show the record when the user is still winning overall. */
-function stillWinningLines(stats: Stats): string[] {
+function stillWinningLines(stats: Stats, l: Lang): string[] {
   if (stats.total === 0 || stats.wins <= stats.losses) return [];
-  return [`📊 Still winning: <b>${stats.wins}/${stats.total}</b> (${stats.rate}%)` + (stats.best >= 3 ? ` · best run <b>${stats.best} in a row</b>` : '')];
+  return [
+    tx(l, `📊 Still winning: <b>${stats.wins}/${stats.total}</b> (${stats.rate}%)`, `📊 Seguimos ganando: <b>${stats.wins}/${stats.total}</b> (${stats.rate}%)`) +
+      (stats.best >= 3 ? tx(l, ` · best run <b>${stats.best} in a row</b>`, ` · mejor racha <b>${stats.best} seguidas</b>`) : ''),
+  ];
 }
 
 export function resultReply(
@@ -136,63 +153,70 @@ export function resultReply(
   stats: Stats,
   metrikaUrl: string,
   product?: Product,
+  l: Lang = 'en',
 ): { lead?: string; text: string; keyboard?: InlineKeyboard } {
-  const units = unitsLines(pick, product);
+  const units = unitsLines(pick, product, l);
   if (status === 'lost') {
-    const extra = [...units, ...stillWinningLines(stats)];
-    return { text: ['✖️ <b>LOST</b>', ...(extra.length ? ['', ...extra] : [])].join('\n') };
+    const extra = [...units, ...stillWinningLines(stats, l)];
+    return { text: [tx(l, '✖️ <b>LOST</b>', '✖️ <b>PERDIDA</b>'), ...(extra.length ? ['', ...extra] : [])].join('\n') };
   }
-  if (status === 'void') return { text: ['🔵 <b>DRAW</b>', ...(units.length ? ['', ...units] : [])].join('\n') };
+  if (status === 'void') return { text: [tx(l, '🔵 <b>DRAW</b>', '🔵 <b>NULA</b>'), ...(units.length ? ['', ...units] : [])].join('\n') };
   const title = product ? esc(product.name) : `STAKE ${pct(pick.stakePct)}`;
   return {
     // A lone emoji is shown large by Telegram: it goes first, as the reply to the pick.
     lead: '✅',
     text: [
-      `✅ <b>WINNER — ${title} ODDS ${pick.odds.toFixed(2)}</b>`,
+      tx(l, `✅ <b>WINNER — ${title} ODDS ${pick.odds.toFixed(2)}</b>`, `✅ <b>GANADA — ${title} CUOTA ${pick.odds.toFixed(2)}</b>`),
       '',
       ...(units.length ? [...units, ''] : []),
-      `📊 Streak ${stats.wins}/${stats.total} ✅`,
+      tx(l, `📊 Streak ${stats.wins}/${stats.total} ✅`, `📊 Racha ${stats.wins}/${stats.total} ✅`),
     ].join('\n'),
-    keyboard: metrikaButton(metrikaUrl),
+    keyboard: metrikaButton(metrikaUrl, l),
   };
 }
 
 /** Offer message. The counter and deadline are real: taken = actual purchases, deadline = when the offer closes. */
-export function offerPost(offer: Offer, product: Product, ctx: OfferContext): { text: string; keyboard: InlineKeyboard } {
-  const closes = new Date(offer.deadline).toUTCString().slice(17, 22);
+export function offerPost(offer: Offer, product: Product, ctx: OfferContext, l: Lang = 'en'): { text: string; keyboard: InlineKeyboard } {
+  const closes = new Date(offer.deadline).toISOString().slice(11, 16);
   const head =
     offer.reason === 'streak'
-      ? (ctx.headline ?? `🔥 <b>${ctx.run} WINS IN A ROW</b>. Your turn.`)
-      : '✅ <b>YOU WON</b>. Go again?';
+      ? (ctx.headline ?? tx(l, `🔥 <b>${ctx.run} WINS IN A ROW</b>. Your turn.`, `🔥 <b>${ctx.run} VICTORIAS SEGUIDAS</b>. Te toca.`))
+      : tx(l, '✅ <b>YOU WON</b>. Go again?', '✅ <b>HAS GANADO</b>. ¿Repetimos?');
   const left = offer.cap - ctx.taken;
+  const combo = product.kind === 'combo' ? tx(l, ' · combo + stake 10 singles', ' · combinada + simples stake 10') : '';
   const text = [
     head,
     '',
     `⭐ <b>${esc(product.name)}</b>`,
     (product.kind === 'combo' && ctx.odds
-      ? `🎯 Odds <b>@${ctx.odds.toFixed(2)}</b>`
-      : `🎯 Odds <b>${product.minOdds.toFixed(2)}–${product.maxOdds.toFixed(2)}</b>`) + (product.kind === 'combo' ? ' · combo + stake 10 singles' : ''),
+      ? `🎯 ${tx(l, 'Odds', 'Cuota')} <b>@${ctx.odds.toFixed(2)}</b>`
+      : `🎯 ${tx(l, 'Odds', 'Cuota')} <b>${product.minOdds.toFixed(2)}–${product.maxOdds.toFixed(2)}</b>`) + combo,
     '',
-    ...priceLines(ctx.price, offer.currency, ctx.referencePrice),
-    ...(product.guarantee ? [`🔐 <b>GUARANTEE:</b> ${esc(product.guarantee)}`] : []),
+    ...priceLines(ctx.price, offer.currency, ctx.referencePrice, l),
+    ...(product.guarantee
+      ? [tx(l, `🔐 <b>GUARANTEE:</b> ${esc(product.guarantee)}`, '🔐 <b>GARANTÍA:</b> ¿Pierde? Pide tu STAKE 10 GRATIS')]
+      : []),
     '',
-    `👥 <b>${left} of ${offer.cap}</b> places left`,
-    `⏰ Closes <b>${closes} UTC</b>`,
+    tx(l, `👥 <b>${left} of ${offer.cap}</b> places left`, `👥 Quedan <b>${left} de ${offer.cap}</b> plazas`),
+    tx(l, `⏰ Closes <b>${closes} UTC</b>`, `⏰ Cierra a las <b>${closes} UTC</b>`),
     '',
-    '🔞 <i>Play responsibly</i>',
+    RESPONSIBLE(l),
   ].join('\n');
   const kb = new InlineKeyboard();
-  if (ctx.checkout.url) kb.url(ctx.checkout.text, ctx.checkout.url).row().text('✅ I’ve paid', `paid:${offer.id}`);
+  if (ctx.checkout.url) kb.url(ctx.checkout.text, ctx.checkout.url).row().text(tx(l, '✅ I’ve paid', '✅ Ya he pagado'), `paid:${offer.id}`);
   else kb.text(ctx.checkout.text, ctx.checkout.data!);
-  kb.row().text('Not now', `decline:${offer.id}`);
+  kb.row().text(tx(l, 'Not now', 'Ahora no'), `decline:${offer.id}`);
   return { text, keyboard: kb };
 }
 
 /** Price block: opportunity price, the usual price struck through and the discount. */
-function priceLines(price: number, currency: string, reference?: number): string[] {
+function priceLines(price: number, currency: string, reference: number | undefined, l: Lang): string[] {
   const off = discountPct(reference, price);
   if (off === null || !reference) return [`💰 <b>${formatPrice(price, currency)}</b>`];
-  return [`💰 Opportunity price: <b>${formatPrice(price, currency)}</b>  🔥 <b>-${off}%</b>`, `      Usual price: <s>${formatPrice(reference, currency)}</s>`];
+  return [
+    tx(l, '💰 Opportunity price: ', '💰 Precio oportunidad: ') + `<b>${formatPrice(price, currency)}</b>  🔥 <b>-${off}%</b>`,
+    tx(l, '      Usual price: ', '      Precio habitual: ') + `<s>${formatPrice(reference, currency)}</s>`,
+  ];
 }
 
 const ICON: Record<Publication['status'], string> = { won: '✅', lost: '✖️', void: '🔵', open: '⏳' };
@@ -202,81 +226,108 @@ const ICON: Record<Publication['status'], string> = { won: '✅', lost: '✖️'
  * Telegram has no links to single messages in a private bot chat, so tapping the
  * line makes the bot reply to the original pick post, which the user can jump to.
  */
-export function summaryPost(window: SummaryRow[], stats: Stats, botUsername: string): string {
+export function summaryPost(window: SummaryRow[], stats: Stats, botUsername: string, l: Lang = 'en'): string {
   return [
-    '📊 <b>SUMMARY</b>',
+    tx(l, '📊 <b>SUMMARY</b>', '📊 <b>RESUMEN</b>'),
     '',
-    '• Our work speaks for itself, and the results prove it.',
+    tx(l, '• Our work speaks for itself, and the results prove it.', '• Nuestro trabajo habla por sí solo, y los resultados lo demuestran.'),
     '',
     ...window.map(
       ({ publicationId, pick, status }) =>
-        `${ICON[status]} <a href="https://t.me/${botUsername}?start=p${publicationId}">Stake ${pct(pick.stakePct)} Odds ${pick.odds.toFixed(2)}</a>`,
+        `${ICON[status]} <a href="https://t.me/${botUsername}?start=p${publicationId}">Stake ${pct(pick.stakePct)} ${tx(l, 'Odds', 'Cuota')} ${pick.odds.toFixed(2)}</a>`,
     ),
     '',
-    `📊 <b>SUMMARY ${stats.wins}/${stats.total} ✅  HIT RATE ${stats.rate}% 📈</b>`,
+    tx(l, `📊 <b>SUMMARY ${stats.wins}/${stats.total} ✅  HIT RATE ${stats.rate}% 📈</b>`, `📊 <b>RESUMEN ${stats.wins}/${stats.total} ✅  ACIERTO ${stats.rate}% 📈</b>`),
   ].join('\n');
 }
 
-export function statsMessage(stats: Stats, last: Array<{ pick: Pick; status: Publication['status'] }>): string {
-  if (stats.total + stats.draws === 0) return '📊 No results yet. Your first picks are on the way.';
+export function statsMessage(stats: Stats, last: Array<{ pick: Pick; status: Publication['status'] }>, l: Lang = 'en'): string {
+  if (stats.total + stats.draws === 0) return tx(l, '📊 No results yet. Your first picks are on the way.', '📊 Aún no hay resultados. Tus primeros picks están en camino.');
   return [
-    '📊 <b>Latest stats</b>',
+    tx(l, '📊 <b>Latest stats</b>', '📊 <b>Tus estadísticas</b>'),
     '',
-    `Record: ${stats.wins}/${stats.total} ✅  (hit rate ${stats.rate}%)`,
-    `Current run: ${stats.run} win${stats.run === 1 ? '' : 's'} in a row`,
-    stats.draws ? `Draws: ${stats.draws} 🔵` : '',
+    tx(l, `Record: ${stats.wins}/${stats.total} ✅  (hit rate ${stats.rate}%)`, `Historial: ${stats.wins}/${stats.total} ✅  (acierto ${stats.rate}%)`),
+    tx(l, `Current run: ${stats.run} win${stats.run === 1 ? '' : 's'} in a row`, `Racha actual: ${stats.run} ${stats.run === 1 ? 'victoria' : 'victorias seguidas'}`),
+    stats.draws ? tx(l, `Draws: ${stats.draws} 🔵`, `Nulas: ${stats.draws} 🔵`) : '',
     '',
-    'Last results:',
+    tx(l, 'Last results:', 'Últimos resultados:'),
     ...last.map(({ pick, status }) => `${ICON[status]} ${esc(pick.homeTeam)} vs ${esc(pick.awayTeam)} @${pick.odds.toFixed(2)}`),
     '',
-    'Want every pick with full analysis? Go to Metrika 👇',
+    tx(l, 'Want every pick with full analysis? Go to Metrika 👇', '¿Quieres todos los picks con análisis completo? Entra en Metrika 👇'),
   ]
-    .filter((l, i, arr) => !(l === '' && arr[i - 1] === ''))
+    .filter((line, i, arr) => !(line === '' && arr[i - 1] === ''))
     .join('\n');
 }
 
-/** Premium plans message: what it includes, each plan with its price per day, one pay button per plan. */
-export function plansPost(view: PlansView): { text: string; keyboard: InlineKeyboard } {
+/** A plan's name as the member reads it. */
+export function planLabel(plan: { id: string; label: string }, l: Lang): string {
+  if (l !== 'es') return plan.label;
+  return plan.id === 'premium-week' ? 'Semanal' : plan.id === 'premium-month' ? 'Mensual' : plan.id === 'premium-day' ? 'Pase de 1 día' : plan.label;
+}
+
+/** Premium: the status when it is active (no buy buttons), otherwise the plans with one pay button each. */
+export function plansPost(view: PlansView, l: Lang = 'en'): { text: string; keyboard: InlineKeyboard } {
   const kb = new InlineKeyboard();
-  const date = (iso: string) => iso.slice(0, 16).replace('T', ' ');
   // Premium active: status only (no buy buttons, no checkout created).
   if (view.activeUntil) {
-    const days = Math.max(0, (Date.parse(view.activeUntil) - Date.now()) / 86_400_000);
-    const left = days < 1 ? '<b>less than a day</b>' : `<b>${Math.floor(days)} day${Math.floor(days) === 1 ? '' : 's'}</b>`;
+    const days = Math.floor(Math.max(0, (Date.parse(view.activeUntil) - Date.now()) / 86_400_000));
+    const left =
+      days < 1
+        ? tx(l, '<b>less than a day</b>', '<b>menos de un día</b>')
+        : tx(l, `<b>${days} day${days === 1 ? '' : 's'}</b>`, `<b>${days} día${days === 1 ? '' : 's'}</b>`);
     const r = view.renewing;
     const lines = r
       ? [
-          '💎 <b>YOU ARE PREMIUM</b>',
+          tx(l, '💎 <b>YOU ARE PREMIUM</b>', '💎 <b>ERES PREMIUM</b>'),
           '',
-          `🔁 <b>${r.plan.label}</b> · renews automatically`,
-          `📅 Next renewal: <b>${date(r.nextCharge)} UTC</b> · <b>${formatPrice(r.plan.price, r.plan.currency)}</b>`,
-          `⏳ ${left} left in this period`,
-          ...(r.pastDue ? ['', '⚠️ <b>The last renewal payment failed.</b> Kunfupay will try again.'] : []),
+          tx(l, `🔁 <b>${planLabel(r.plan, l)}</b> · renews automatically`, `🔁 <b>${planLabel(r.plan, l)}</b> · se renueva automáticamente`),
+          tx(l, '📅 Next renewal: ', '📅 Próxima renovación: ') + `<b>${fmtShort(r.nextCharge)}</b> · <b>${formatPrice(r.plan.price, r.plan.currency)}</b>`,
+          tx(l, `⏳ ${left} left in this period`, `⏳ Quedan ${left} de este periodo`),
+          ...(r.pastDue
+            ? ['', tx(l, '⚠️ <b>The last renewal payment failed.</b> Kunfupay will try again.', '⚠️ <b>El último pago de renovación ha fallado.</b> Kunfupay lo volverá a intentar.')]
+            : []),
           '',
-          '<i>Cancel the renewal anytime: you keep Premium until the end of the period you paid.</i>',
+          tx(
+            l,
+            '<i>Cancel the renewal anytime: you keep Premium until the end of the period you paid.</i>',
+            '<i>Cancela la renovación cuando quieras: mantienes Premium hasta el final del periodo pagado.</i>',
+          ),
         ]
-      : ['💎 <b>YOU ARE PREMIUM</b>', '', `📅 Active until <b>${date(view.activeUntil)} UTC</b>`, `⏳ ${left} left`, '', 'It will not renew by itself.'];
-    if (r) kb.text('🔕 Cancel auto-renewal', 'subcancel:ask');
-    else kb.text('💎 Keep Premium', 'plans:buy');
+      : [
+          tx(l, '💎 <b>YOU ARE PREMIUM</b>', '💎 <b>ERES PREMIUM</b>'),
+          '',
+          tx(l, '📅 Active until ', '📅 Activo hasta ') + `<b>${fmtShort(view.activeUntil)}</b>`,
+          tx(l, `⏳ ${left} left`, `⏳ Quedan ${left}`),
+          '',
+          tx(l, 'It will not renew by itself.', 'No se renueva solo.'),
+        ];
+    if (r) kb.text(tx(l, '🔕 Cancel auto-renewal', '🔕 Cancelar renovación'), 'subcancel:ask');
+    else kb.text(tx(l, '💎 Keep Premium', '💎 Seguir en Premium'), 'plans:buy');
     return { text: lines.join('\n'), keyboard: kb };
   }
   const head =
-    view.reason === 'ended' ? ['⌛ <b>YOUR PREMIUM HAS ENDED</b>', '', 'Keep the full experience:'] : [`💎 <b>${PREMIUM.name}</b>`];
-  const per = (days: number) => (days === 7 ? 'week' : days === 30 ? 'month' : `${days} days`);
+    view.reason === 'ended'
+      ? [tx(l, '⌛ <b>YOUR PREMIUM HAS ENDED</b>', '⌛ <b>TU PREMIUM HA TERMINADO</b>'), '', tx(l, 'Keep the full experience:', 'Sigue con la experiencia completa:')]
+      : [`💎 <b>${PREMIUM.name}</b>`];
+  const per = (days: number) => (days === 7 ? tx(l, 'week', 'semana') : days === 30 ? tx(l, 'month', 'mes') : tx(l, `${days} days`, `${days} días`));
   const text = [
     ...head,
     '',
-    `✅ <b>5–10 picks</b> every day`,
-    '✅ <b>1 STAKE 10</b> every day, included',
+    tx(l, '✅ <b>5–10 picks</b> every day', '✅ <b>5–10 picks</b> cada día'),
+    tx(l, '✅ <b>1 STAKE 10</b> every day, included', '✅ <b>1 STAKE 10</b> cada día, incluido'),
     '',
     ...view.plans.map(({ plan }) =>
       plan.recurring
-        ? `🔁 <b>${plan.label}</b> · <b>${formatPrice(plan.price, plan.currency)}</b>/${per(plan.days)}  <i>(${formatPrice(perDay(plan), plan.currency)}/day)</i>`
-        : `▪️ <b>${plan.label}</b> · <b>${formatPrice(plan.price, plan.currency)}</b>  <i>(one time)</i>`,
+        ? `🔁 <b>${planLabel(plan, l)}</b> · <b>${formatPrice(plan.price, plan.currency)}</b>/${per(plan.days)}  <i>(${formatPrice(perDay(plan), plan.currency)}/${tx(l, 'day', 'día')})</i>`
+        : `▪️ <b>${planLabel(plan, l)}</b> · <b>${formatPrice(plan.price, plan.currency)}</b>  <i>(${tx(l, 'one time', 'pago único')})</i>`,
     ),
     '',
-    '<i>Weekly and Monthly renew automatically. Cancel anytime with /subscription.</i>',
-    '🔞 <i>Play responsibly</i>',
+    tx(
+      l,
+      '<i>Weekly and Monthly renew automatically. Cancel anytime with /subscription.</i>',
+      '<i>Semanal y Mensual se renuevan automáticamente. Cancela cuando quieras con /subscription.</i>',
+    ),
+    RESPONSIBLE(l),
   ].join('\n');
   for (const { checkout } of view.plans) {
     if (checkout.url) kb.url(checkout.text, checkout.url).row();
@@ -287,11 +338,6 @@ export function plansPost(view: PlansView): { text: string; keyboard: InlineKeyb
 
 function truncate(s: string, max: number): string {
   return s.length <= max ? s : `${s.slice(0, max - 1)}…`;
-}
-
-function formatKickoff(iso: string): string {
-  const d = new Date(iso);
-  return d.toUTCString().slice(0, 22) + ' UTC';
 }
 
 /** Admin view of one account: everything we know, grouped. */

@@ -230,3 +230,22 @@ test('welcome: a newcomer gets the best open pick at once; the message shows the
   assert.ok(!welcomeMessage({ settled: 18, wins: 8, losses: 10, hitRate: 44, roiPct: -3.1 }, 3).includes('ROI'), 'a negative ROI is not advertised, the record still is');
   assert.ok(!welcomeMessage(null, 3).includes('Our last'));
 });
+
+test('spanish: a member who chose Español gets every core message in Spanish', async () => {
+  const T = await import('../src/telegram/templates.js');
+  const pick = mk('p', 1.82, 62, { market: 'Total de goles', selection: 'Más de 2.5' });
+  const stats = { wins: 7, losses: 2, draws: 0, total: 9, rate: 78, run: 3, best: 4 } as any;
+  const post = T.pickPost(pick, 'https://m', false, undefined, 'es');
+  assert.ok(post.text.includes('Cuota 1.82') && post.text.includes('Confianza 62%') && post.text.includes('Análisis'));
+  assert.ok(JSON.stringify(post.keyboard).includes('La juego'));
+  assert.ok(T.resultReply(pick, 'won', stats, 'https://m', undefined, 'es').text.includes('GANADA'));
+  assert.ok(T.resultReply(pick, 'lost', stats, 'https://m', undefined, 'es').text.includes('PERDIDA'));
+  assert.ok(T.statsMessage(stats, [], 'es').includes('Historial: 7/9'));
+  assert.ok(T.welcomeMessage({ settled: 18, wins: 13, losses: 5, hitRate: 72 }, 3, 'es').includes('13 ganados'));
+  const plans = T.plansPost({ reason: 'menu', plans: [{ plan: { id: 'premium-week', label: 'Weekly', days: 7, price: 19.99, currency: 'EUR', recurring: true }, offerId: 1, checkout: { text: 'x', data: 'y' } }] }, 'es');
+  assert.ok(plans.text.includes('<b>Semanal</b>') && plans.text.includes('/semana'));
+  // English is untouched, and unknown languages fall back to it.
+  assert.ok(T.pickPost(pick, 'https://m').text.includes('Odds 1.82'));
+  const { langOf } = await import('../src/core/i18n.js');
+  assert.deepEqual([langOf('es'), langOf('it'), langOf(null)], ['es', 'en', 'en']);
+});
