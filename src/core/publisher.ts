@@ -625,7 +625,8 @@ export class Publisher {
       }
     });
     const seconds = Math.round((Date.now() - started) / 1000);
-    if (bySub.size >= 500) console.log(`results broadcast: ${replies} sent, ${bySub.size} members, ${seconds} s`);
+    // Only when something went out: with losses on hold this runs every minute and sends nothing.
+    if (bySub.size >= 500 && replies > 0) console.log(`results broadcast: ${replies} sent, ${bySub.size} members, ${seconds} s`);
     if (replies > 0) this.repo.logEvent(null, 'system.broadcast', { kind: 'results', members: bySub.size, sent: replies, failed: 0, seconds });
     return { replies, summarySent };
   }
