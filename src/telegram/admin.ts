@@ -295,6 +295,7 @@ export function adminViews(deps: Pick<AdminDeps, 'repo' | 'stats' | 'runtime'>):
         '/broadcast &lt;text&gt; — message to every active user (asks to confirm)',
         '/activate — send the promo and 3 picks to imported members, wave by wave (asks to confirm)',
         '/funnel — members in each of the 10 funnel stages, and today\'s moves',
+        '/activity [hours] — what members did: who interacted, which buttons and commands (default: last 24 hours)',
         '/groups — the groups picks are sent by: members and record of each',
         '/simsub — test: play Kunfupay for your own subscription (renewal, failure, dispute…)',
         '',
@@ -312,6 +313,40 @@ export function adminViews(deps: Pick<AdminDeps, 'repo' | 'stats' | 'runtime'>):
 export function registerAdminPanel(bot: Bot, deps: AdminDeps): void {
   const { repo, publisher, sender } = deps;
   const show = adminViews(deps);
+
+  // What members did in the last hours: how many interacted, and with what.
+  bot.command('activity', async (ctx) => {
+    if (!isOwner(ctx.from?.id)) return;
+    const hours = Math.min(24 * 30, Math.max(1, Number(ctx.match.trim()) || 24));
+    const a = repo.activity(new Date(Date.now() - hours * 3600_000));
+    const n = (v: number) => v.toLocaleString('en-US');
+    const base = a.activated || 1;
+    const pct = (v: number) => (v ? ` (${((v / base) * 100).toFixed(v / base < 0.1 ? 1 : 0)}%)` : '');
+    const NAMES: Record<string, string> = {
+      like: '👍 La juego', skip: '👎 Paso', change_language: '🌍 Cambia tu idioma', language: 'Chose a language', won_too: '🙌 I won too',
+      share: '📣 Share your win', played_yes: '✅ Sí, los jugué', played_no: '👀 Todavía no', interest: 'Interested? (answered)', guarantee: 'Guarantee (answered)', country: 'Country',
+    };
+    const buttons = a.buttons.filter((b) => NAMES[b.label]).map((b) => `${NAMES[b.label]}: <b>${n(b.members)}</b>${pct(b.members)}`);
+    const commands = a.commands.filter((c) => c.command && !['admin', 'activate', 'activity', 'funnel', 'groups', 'tickets', 'users', 'user'].includes(c.command)).map((c) => `/${esc(c.command)} ${n(c.members)}`);
+    await ctx.reply(
+      [
+        `📈 <b>ACTIVITY</b> · last ${hours} h`,
+        '',
+        `Activated members: <b>${n(a.activated)}</b>` + (a.activatedSince ? ` (${n(a.activatedSince)} in this period)` : ''),
+        `Did something: <b>${n(a.interacted)}</b>${pct(a.interacted)}`,
+        '',
+        '<b>Buttons</b> (members who tapped)',
+        ...(buttons.length ? buttons : ['None yet.']),
+        '',
+        `<b>Commands</b>: ${commands.length ? commands.join(' · ') : 'none'}`,
+        `Wrote a message: <b>${n(a.wrote)}</b>`,
+        `Blocked the bot: <b>${n(a.blockedSince)}</b>`,
+        '',
+        '<i>Taps on links (Metrika, bookmakers) are not counted: Telegram does not tell the bot about them. Metrika’s analytics has them under the campaign with this bot’s username.</i>',
+      ].join('\n'),
+      { parse_mode: 'HTML' },
+    );
+  });
 
   // How the funnel is going: members in each stage, who left, and today's moves between stages.
   bot.command('funnel', async (ctx) => {

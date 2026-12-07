@@ -88,3 +88,26 @@ test('funnel: every member is placed from what the bot recorded, and moves are c
   assert.ok(text.includes('2→3: <b>1</b>'));
   assert.ok(funnelLine(again).includes('free winners <b>2</b>'));
 });
+
+test('activity: members who did something, by button and command (members, not taps)', () => {
+  const { repo, member } = setup();
+  const [a, b, c] = ['1', '2', '3'].map(member) as [number, number, number];
+  repo.importMembers([{ externalId: '900', username: null, firstName: 'X', lastName: null, joinedAt: null, lastSeenAt: null }], 'einstein', 'x_bot');
+  for (const id of [a, b, c]) repo.setActivated(id);
+  repo.logEvent(a, 'user.tap', { data: 'pick:like:p1' });
+  repo.logEvent(a, 'user.tap', { data: 'pick:like:p2' }); // the same member twice: one member
+  repo.logEvent(b, 'user.tap', { data: 'pick:dislike:p1' });
+  repo.logEvent(b, 'user.tap', { data: 'act:lang' });
+  repo.logEvent(b, 'user.command', { command: 'stats', args: '' });
+  repo.logEvent(c, 'user.message', { text: 'hola' });
+  const out = repo.activity(new Date(Date.now() - 3600_000));
+  assert.equal(out.activated, 3);
+  assert.equal(out.interacted, 3);
+  assert.deepEqual(out.buttons.find((x) => x.label === 'like'), { label: 'like', members: 1, taps: 2 });
+  assert.equal(out.buttons.find((x) => x.label === 'skip')!.members, 1);
+  assert.equal(out.buttons.find((x) => x.label === 'change_language')!.members, 1);
+  assert.deepEqual(out.commands, [{ command: 'stats', members: 1 }]);
+  assert.equal(out.wrote, 1);
+  // Nothing in a window that starts later.
+  assert.equal(repo.activity(new Date(Date.now() + 3600_000)).interacted, 0);
+});

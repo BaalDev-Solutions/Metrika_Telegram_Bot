@@ -327,6 +327,54 @@ export class Repo {
     return rows.map((r) => ({ from: r.from, to: r.to, n: r.n }));
   }
 
+  /**
+   * What members did since `since` (UTC): how many did anything at all, and how many used each
+   * button, command or wrote. Members, not taps: someone who taps three times counts once.
+   * Link buttons (Metrika, bookmakers) are not here: Telegram does not tell a bot about them.
+   */
+  activity(since: Date): {
+    activated: number;
+    activatedSince: number;
+    interacted: number;
+    buttons: Array<{ label: string; members: number; taps: number }>;
+    commands: Array<{ command: string; members: number }>;
+    wrote: number;
+    blockedSince: number;
+  } {
+    const at = since.toISOString().slice(0, 19).replace('T', ' ');
+    const one = (sql: string, ...params: Array<string | number>) => (this.db.prepare(sql).get(...params) as { n: number }).n ?? 0;
+    const buttons = this.db
+      .prepare(
+        `SELECT label, COUNT(DISTINCT sid) AS members, COUNT(*) AS taps FROM (
+           SELECT subscriber_id AS sid,
+                  CASE WHEN d LIKE 'pick:like:%' THEN 'like' WHEN d LIKE 'pick:dislike:%' THEN 'skip'
+                       WHEN d = 'act:lang' THEN 'change_language' WHEN d LIKE 'lang:%' THEN 'language'
+                       WHEN d LIKE 'won:%' THEN 'won_too' WHEN d LIKE 'share:%' THEN 'share'
+                       WHEN d LIKE 'bet:yes' THEN 'played_yes' WHEN d LIKE 'bet:no' THEN 'played_no'
+                       WHEN d LIKE 'interest:%' THEN 'interest' WHEN d LIKE 'guar:%' THEN 'guarantee'
+                       WHEN d LIKE 'country:%' THEN 'country' ELSE 'other' END AS label
+             FROM (SELECT subscriber_id, json_extract(data, '$.data') AS d FROM events
+                    WHERE type = 'user.tap' AND created_at >= ? AND subscriber_id IS NOT NULL))
+          GROUP BY label ORDER BY members DESC`,
+      )
+      .all(at) as Array<{ label: string; members: number; taps: number }>;
+    const commands = this.db
+      .prepare(
+        `SELECT json_extract(data, '$.command') AS command, COUNT(DISTINCT subscriber_id) AS members FROM events
+          WHERE type = 'user.command' AND created_at >= ? AND subscriber_id IS NOT NULL GROUP BY command ORDER BY members DESC LIMIT 12`,
+      )
+      .all(at) as Array<{ command: string; members: number }>;
+    return {
+      activated: one(`SELECT COUNT(*) AS n FROM subscribers WHERE activated_at IS NOT NULL`),
+      activatedSince: one(`SELECT COUNT(*) AS n FROM subscribers WHERE activated_at >= ?`, at),
+      interacted: one(`SELECT COUNT(DISTINCT subscriber_id) AS n FROM events WHERE type IN ('user.tap', 'user.command', 'user.message') AND created_at >= ? AND subscriber_id IS NOT NULL`, at),
+      buttons: buttons.map((b) => ({ label: b.label, members: b.members, taps: b.taps })),
+      commands: commands.map((c) => ({ command: c.command, members: c.members })),
+      wrote: one(`SELECT COUNT(DISTINCT subscriber_id) AS n FROM events WHERE type = 'user.message' AND created_at >= ? AND subscriber_id IS NOT NULL`, at),
+      blockedSince: one(`SELECT COUNT(*) AS n FROM subscribers WHERE status = 'blocked' AND blocked_at >= ?`, at),
+    };
+  }
+
   // Groups -----------------------------------------------------------------------------
 
   /**
