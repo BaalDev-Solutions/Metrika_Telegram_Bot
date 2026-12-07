@@ -121,7 +121,8 @@ export function welcomeMessage(record: EngineRecord | null, perBatch: number, l:
 }
 
 /**
- * The first message to members imported from ManyChat (owner's text, approved 2026-12-07): sent as
+ * The first message to members imported from ManyChat (owner's text, approved 2026-12-07; no /stop line,
+ * owner's decision): sent as
  * the caption of the intro clip, then 3 picks follow. The record lines come from Metrika's live
  * record at the moment of sending; without a record they are left out, and a ROI only when positive.
  * Every claim here must stay provable. At most 1,024 characters (a caption's limit).
@@ -168,7 +169,6 @@ export function activationPromo(record: EngineRecord | null, l: Lang = 'es'): st
     '',
     tx(l, '🎁 <b>To start, 3 free picks</b> 👇', '🎁 <b>Para empezar, 3 picks gratis</b> 👇'),
     '',
-    tx(l, '🔕 Not interested? /stop', '🔕 ¿No te interesa? /stop'),
     tx(l, '🇪🇸 ¿Español? /start', '🇬🇧 English? /start'),
     tx(l, '🔞 Over 18 only. Bet responsibly.', '🔞 Solo mayores de 18. Juega con responsabilidad.'),
   ].join('\n');

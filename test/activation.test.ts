@@ -84,6 +84,7 @@ test('activation promo: live record, positive ROI only, under the caption limit'
   const text = activationPromo({ settled: 18, wins: 11, losses: 7, hitRate: 61, roiPct: 20.3 }, 'es');
   assert.ok(text.includes('<b>18</b> picks: <b>11 ganados</b> · 7 perdidos'));
   assert.ok(text.includes('+20,3%'));
+  assert.ok(!text.includes('/stop'), 'the promo does not point at /stop (owner\'s decision)');
   assert.ok(!activationPromo({ settled: 18, wins: 8, losses: 10, hitRate: 44, roiPct: -3.1 }, 'es').includes('ROI'));
   assert.ok(!activationPromo(null, 'es').includes('📊'));
   const visible = text.replace(/<[^>]+>/g, '');
