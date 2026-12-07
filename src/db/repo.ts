@@ -197,7 +197,17 @@ export class Repo {
   /** Events logged while this is true are flagged as test data (kept out of learning and reports). */
   testMode = false;
 
-  constructor(private readonly db: DB) {}
+  constructor(private readonly db: DB) {
+    // One compiled statement per SQL text, reused: with tens of thousands of members the same few
+    // queries run hundreds of thousands of times, and compiling each time costs more than running it.
+    const prepare = db.prepare.bind(db);
+    const cache = new Map<string, ReturnType<typeof prepare>>();
+    db.prepare = ((sql: string) => {
+      let statement = cache.get(sql);
+      if (!statement) cache.set(sql, (statement = prepare(sql)));
+      return statement;
+    }) as typeof db.prepare;
+  }
 
   // Event log and profile ------------------------------------------------------------
 
@@ -230,17 +240,17 @@ export class Repo {
    * (no language, no user.joined), not activated, not blocked. Most recently active first.
    * `days` keeps those seen in the last N days (ManyChat's last interaction); null = everyone.
    */
-  pendingActivation(bot: string, days: number | null, limit = 1_000_000, now = new Date()): Subscriber[] {
+  pendingActivation(bot: string, days: number | null, limit = 1_000_000, now = new Date()): Array<{ id: number }> {
     const since = days === null ? '0000' : new Date(now.getTime() - days * 86_400_000).toISOString().replace('T', ' ').slice(0, 19);
     return this.db
       .prepare(
-        `SELECT s.* FROM subscribers s
+        `SELECT s.id FROM subscribers s
           WHERE s.channel = ? AND s.bot = ? AND s.language IS NULL AND s.activated_at IS NULL
             AND s.status = 'active' AND s.banned = 0 AND COALESCE(s.last_seen_at, s.created_at) >= ?
             AND NOT EXISTS (SELECT 1 FROM events e WHERE e.subscriber_id = s.id AND e.type = 'user.joined')
           ORDER BY COALESCE(s.last_seen_at, s.created_at) DESC LIMIT ?`,
       )
-      .all(DEST, bot.toLowerCase(), since, limit) as unknown as Subscriber[];
+      .all(DEST, bot.toLowerCase(), since, limit) as unknown as Array<{ id: number }>;
   }
 
   /** How many are waiting, by how recently ManyChat saw them: 30, 90, 365 days and everyone. */
@@ -519,8 +529,8 @@ export class Repo {
   }
 
   /**
-   * Active members with no action for `days` days (never seen counts from when they joined)
-   * who have not had a win-back message yet.
+   * Active members with no action for `days` days (never seen counts from when they joined;
+   * imported members from when they were activated) who have not had a win-back message yet.
    */
   silentSubscribers(days: number, now = new Date()): Subscriber[] {
     const cutoff = new Date(now.getTime() - days * 86_400_000).toISOString().slice(0, 19).replace('T', ' ');
@@ -528,7 +538,7 @@ export class Repo {
       .prepare(
         `SELECT s.* FROM subscribers s
          WHERE s.channel = ? AND s.status = 'active' AND s.language IS NOT NULL
-           AND COALESCE(s.last_seen_at, s.created_at) < ?
+           AND MAX(COALESCE(s.last_seen_at, s.created_at), COALESCE(s.activated_at, '')) < ?
            AND NOT EXISTS (SELECT 1 FROM events e WHERE e.subscriber_id = s.id AND e.type = 'winback.sent')
            AND (SELECT COUNT(*) FROM events e WHERE e.subscriber_id = s.id AND e.type = 'winback.failed') < 3`,
       )
@@ -713,10 +723,10 @@ export class Repo {
     free?: { maxOpen: number; waitForResults: boolean },
     /** Members without Premium get this many picks of each batch, chosen at random per member (see memberOrder). */
     randomPerBatch?: number,
-  ): Array<{ publication: Publication; subscriber: Subscriber }> {
+  ): Array<{ publication: Publication; subscriberId: number; seen: string }> {
     const rows = this.db
       .prepare(
-        `SELECT p.id AS pid, s.id AS sid, p.pick_id AS pick, p.batch_id AS batch, p.snapshot AS snapshot,
+        `SELECT p.id AS pid, s.id AS sid, COALESCE(s.last_seen_at, s.created_at) AS seen,
                 (p.audience = 'all' AND s.created_at <= p.published_at) AS basic
          FROM publications p JOIN subscribers s
            ON s.channel = p.destination AND s.status = 'active' AND s.language IS NOT NULL
@@ -727,9 +737,30 @@ export class Repo {
                            AND d.kind = 'pick' AND d.message_id IS NOT NULL)
            AND (SELECT COUNT(*) FROM deliveries d WHERE d.publication_id = p.id AND d.subscriber_id = s.id
                 AND d.kind = 'pick' AND d.message_id IS NULL) < 3
+           -- "No free pick while any is still open": between batches that is nearly every member, so they
+           -- are left out here and the catch-up that runs every minute stays light. Premium has no such limit.
+           AND (? = 0
+                OR EXISTS (SELECT 1 FROM subscriptions u WHERE u.subscriber_id = s.id AND u.ends_at > ?)
+                OR NOT EXISTS (SELECT 1 FROM publications po JOIN deliveries dd
+                                 ON dd.publication_id = po.id AND dd.subscriber_id = s.id AND dd.kind = 'pick' AND dd.message_id IS NOT NULL
+                               WHERE po.status = 'open'))
          ORDER BY p.id, s.id`,
       )
-      .all(now.toISOString()) as Array<{ pid: number; sid: number; pick: string; batch: string; snapshot: string; basic: number }>;
+      .all(now.toISOString(), free?.waitForResults ? 1 : 0, now.toISOString()) as Array<{ pid: number; sid: number; seen: string; basic: number }>;
+    // With tens of thousands of members there is a row per member and open pick: each publication
+    // (and its snapshot) is read once and shared, never copied per row, and members go out as ids
+    // (the sender reads each one fresh when their turn comes).
+    const pubs = new Map<number, { pub: Publication; deadline: number }>();
+    const pubOf = (pid: number) => {
+      let hit = pubs.get(pid);
+      if (!hit) {
+        const pub = this.getPublication(pid)!;
+        const p = JSON.parse(pub.snapshot) as Pick;
+        hit = { pub, deadline: Date.parse(p.expiresAt ?? p.kickoffAt) };
+        pubs.set(pid, hit);
+      }
+      return hit;
+    };
     // Random share: every pick of a batch is equally good, so each member without Premium gets
     // `randomPerBatch` of them, a different pair for each member. More spread = more members
     // whose picks all win. Picks that can no longer be bet on are not chosen.
@@ -740,23 +771,26 @@ export class Repo {
       const groups = new Map<string, typeof rows>();
       for (const r of rows) {
         if (!r.basic || isPremium(r.sid)) continue;
-        const p = JSON.parse(r.snapshot) as Pick;
-        if (Date.parse(p.expiresAt ?? p.kickoffAt) <= now.getTime()) continue;
-        const k = `${r.sid}|${r.batch}`;
-        groups.set(k, [...(groups.get(k) ?? []), r]);
+        const { pub, deadline } = pubOf(r.pid);
+        if (deadline <= now.getTime()) continue;
+        const k = `${r.sid}|${pub.batch_id}`;
+        const group = groups.get(k);
+        if (group) group.push(r);
+        else groups.set(k, [r]);
       }
       for (const group of groups.values()) {
-        const { sid, batch } = group[0]!;
-        const left = randomPerBatch - this.freePicksReceivedInBatch(sid, batch);
+        const sid = group[0]!.sid;
+        const left = randomPerBatch - this.freePicksReceivedInBatch(sid, pubOf(group[0]!.pid).pub.batch_id);
+        if (left <= 0) continue;
         group
-          .sort((a, b) => memberOrder(sid, a.pick) - memberOrder(sid, b.pick))
-          .slice(0, Math.max(0, left))
+          .sort((a, b) => memberOrder(sid, pubOf(a.pid).pub.pick_id) - memberOrder(sid, pubOf(b.pid).pub.pick_id))
+          .slice(0, left)
           .forEach((r) => chosen.add(`${r.sid}|${r.pid}`));
       }
     }
     // Premium extras count against the subscriber's daily cap.
     const sentToday = new Map<number, number>();
-    const out: Array<{ publication: Publication; subscriber: Subscriber }> = [];
+    const out: Array<{ publication: Publication; subscriberId: number; seen: string }> = [];
     // Free members: too much free content hurts sales, so free picks are rationed (see `free`).
     const room = new Map<number, number>(); // free picks this subscriber may still get in this round
     for (const r of rows) {
@@ -779,9 +813,27 @@ export class Repo {
         }
         room.set(r.sid, left - 1);
       }
-      out.push({ publication: this.getPublication(r.pid)!, subscriber: this.getSubscriberById(r.sid)! });
+      out.push({ publication: pubOf(r.pid).pub, subscriberId: r.sid, seen: r.seen });
     }
     return out;
+  }
+
+  /** True when this pick or result already reached the member (a successful delivery of that kind). */
+  hasDelivery(publicationId: number, subscriberId: number, kind: 'pick' | 'result'): boolean {
+    return !!this.db
+      .prepare(`SELECT 1 FROM deliveries WHERE publication_id = ? AND subscriber_id = ? AND kind = ? AND message_id IS NOT NULL LIMIT 1`)
+      .get(publicationId, subscriberId, kind);
+  }
+
+  /** Members with a command menu of their own: those who chose their language themselves. */
+  membersWithOwnMenu(): Subscriber[] {
+    return this.db
+      .prepare(
+        `SELECT s.* FROM subscribers s
+          WHERE s.channel = ? AND s.status = 'active' AND s.language IS NOT NULL
+            AND EXISTS (SELECT 1 FROM events e WHERE e.subscriber_id = s.id AND e.type = 'user.language')`,
+      )
+      .all(DEST) as unknown as Subscriber[];
   }
 
   /** Free picks of one batch that already reached this subscriber. */
@@ -972,7 +1024,10 @@ export class Repo {
          GROUP BY p.id, s.id ORDER BY p.id, s.id`,
       )
       .all(publicationId ?? null, publicationId ?? null, since) as Array<{ pid: number; sid: number; mid: number }>;
-    return rows.map((r) => ({ publication: this.getPublication(r.pid)!, subscriber: this.getSubscriberById(r.sid)!, messageId: r.mid }));
+    // One copy of each publication (and its snapshot), however many members it went to.
+    const pubs = new Map<number, Publication>();
+    const pubOf = (pid: number) => pubs.get(pid) ?? (pubs.set(pid, this.getPublication(pid)!), pubs.get(pid)!);
+    return rows.map((r) => ({ publication: pubOf(r.pid), subscriber: this.getSubscriberById(r.sid)!, messageId: r.mid }));
   }
 
   /** Lost results of the last day not yet told to the user (they may be waiting for a win or a pick to follow). */
@@ -987,7 +1042,10 @@ export class Repo {
          GROUP BY p.id, s.id ORDER BY p.id, s.id`,
       )
       .all(subscriberId ?? null, subscriberId ?? null) as Array<{ pid: number; sid: number; mid: number }>;
-    return rows.map((r) => ({ publication: this.getPublication(r.pid)!, subscriber: this.getSubscriberById(r.sid)!, messageId: r.mid }));
+    // One copy of each publication (and its snapshot), however many members it went to.
+    const pubs = new Map<number, Publication>();
+    const pubOf = (pid: number) => pubs.get(pid) ?? (pubs.set(pid, this.getPublication(pid)!), pubs.get(pid)!);
+    return rows.map((r) => ({ publication: pubOf(r.pid), subscriber: this.getSubscriberById(r.sid)!, messageId: r.mid }));
   }
 
   // Sale follow-ups ---------------------------------------------------------------

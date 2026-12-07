@@ -4,6 +4,7 @@ import type { Product } from './products.js';
 import type { Plan } from './plans.js';
 import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
 import { memberOrder, selectPicks } from './selection.js';
+import { pool } from './pool.js';
 import { computeStats, streakWindow, type Stats } from './stats.js';
 import { resultUnits } from './units.js';
 
@@ -122,6 +123,11 @@ export interface PublisherSettings {
    * Not set = the same top picks (by confidence) for everybody.
    */
   randomPerMember?: boolean;
+  /**
+   * Members served at the same time in a broadcast (picks, results). Telegram takes one message
+   * a second per chat, so speed comes from serving many members at once. Default 25.
+   */
+  concurrency?: number;
 }
 
 export interface PublishReport {
@@ -141,6 +147,13 @@ export class Publisher {
   ) {}
 
   private listener?: ResolutionListener;
+  /** Broadcasts run one after another: two at once would send the same pick or result twice. */
+  private picksQueue: Promise<unknown> = Promise.resolve();
+  private resultsQueue: Promise<unknown> = Promise.resolve();
+  /** Pick sends to one member go one at a time, whatever the path (broadcast, welcome picks), so the limits are checked on what really arrived. */
+  private memberLocks = new Map<number, Promise<unknown>>();
+  /** Result replies being sent right now ("publication:subscriber"), so no path sends one twice. */
+  private sendingResults = new Set<string>();
   private channel?: ChannelSender;
   /** After a failed channel post, nothing is tried again before this time. */
   private channelRetryAt = 0;
@@ -163,9 +176,9 @@ export class Publisher {
   /**
    * Publish the latest batch to every active subscriber. Safe to call repeatedly: the
    * picks are stored first, then sent; anything not sent (crash, restart, error) is
-   * picked up again by sendOwedPicks().
+   * picked up again by sendOwedPicks(). With `send: false` they are only stored.
    */
-  async publishLatest(opts: { count?: number } = {}): Promise<PublishReport> {
+  async publishLatest(opts: { count?: number; send?: boolean } = {}): Promise<PublishReport> {
     if (this.repo.flag('publishing_paused')) return { batchId: null, skipped: 'publishing is paused', selected: [], deliveries: 0, errors: 0 };
     const batch = await this.engine.getLatestBatch();
     if (!batch) return { batchId: null, skipped: 'no batch available', selected: [], deliveries: 0, errors: 0 };
@@ -186,7 +199,8 @@ export class Publisher {
       if (!this.repo.getPublicationByPick(pick.id)) this.repo.insertPublication(pick, batch.id, 'free', this.settings.randomPerMember || i < freeCount ? 'all' : 'premium');
     });
     this.repo.markBatchPublished(batch.id, this.engine.name, batch.generatedAt);
-    const { deliveries, errors } = await this.sendOwedPicks();
+    // `send: false` only stores the picks: the catch-up that runs every minute sends them.
+    const { deliveries, errors } = opts.send === false ? { deliveries: 0, errors: 0 } : await this.sendOwedPicks();
     return { batchId: batch.id, selected, deliveries, errors };
   }
 
@@ -196,7 +210,7 @@ export class Publisher {
    * batch: best first, to everybody until that batch has its free picks, the rest as
    * Premium extras. Run it after publishLatest(), never at the same time.
    */
-  async publishMissed(): Promise<{ published: Pick[]; deliveries: number; errors: number }> {
+  async publishMissed(opts: { send?: boolean } = {}): Promise<{ published: Pick[]; deliveries: number; errors: number }> {
     const none = { published: [], deliveries: 0, errors: 0 };
     if (!this.engine.getOpenPicks || this.repo.flag('publishing_paused')) return none;
     const open = await this.engine.getOpenPicks();
@@ -211,22 +225,88 @@ export class Publisher {
       const free = this.settings.randomPerMember || this.repo.freePicksInBatch(batchId) < this.settings.picksPerBatch;
       this.repo.insertPublication(pick, batchId, 'free', free ? 'all' : 'premium');
     }
-    return { published: missed, ...(await this.sendOwedPicks()) };
+    return { published: missed, ...(opts.send === false ? { deliveries: 0, errors: 0 } : await this.sendOwedPicks()) };
   }
 
-  /** Sends every broadcast pick still owed to a subscriber (skips picks that can no longer be bet on). */
-  async sendOwedPicks(): Promise<{ deliveries: number; errors: number }> {
+  /**
+   * Sends every broadcast pick still owed to a subscriber (skips picks that can no longer be bet on).
+   * One run at a time: a call made while another runs waits for it and then looks again, so a
+   * long broadcast and the catch-up never send the same pick twice.
+   */
+  sendOwedPicks(): Promise<{ deliveries: number; errors: number }> {
+    const run = this.picksQueue.then(() => this.sendOwedPicksNow());
+    this.picksQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async sendOwedPicksNow(): Promise<{ deliveries: number; errors: number }> {
     let deliveries = 0;
     let errors = 0;
     if (this.repo.flag('publishing_paused')) return { deliveries, errors }; // admin switch; results are still sent
-    for (const { publication, subscriber } of this.repo.owedPicks(this.settings.premiumDailyCap ?? 10, new Date(), this.settings.freeLimits, this.settings.randomPerMember ? this.settings.picksPerBatch : undefined)) {
-      const pick = JSON.parse(publication.snapshot) as Pick;
-      const deadline = Date.parse(pick.expiresAt ?? pick.kickoffAt);
-      if (deadline <= Date.now()) continue;
-      const ok = await this.deliver(subscriber, publication.id, 'pick', () => this.sender.sendPick(subscriber, pick), pickMeta(pick, 'free'));
-      ok ? deliveries++ : errors++;
+    const rows = this.repo.owedPicks(this.settings.premiumDailyCap ?? 10, new Date(), this.settings.freeLimits, this.settings.randomPerMember ? this.settings.picksPerBatch : undefined);
+    if (rows.length === 0) return { deliveries, errors };
+    // One list per member (their picks go one after another), many members at the same time.
+    const byMember = new Map<number, typeof rows>();
+    for (const r of rows) {
+      const list = byMember.get(r.subscriberId);
+      if (list) list.push(r);
+      else byMember.set(r.subscriberId, [r]);
     }
+    // A broadcast to tens of thousands takes a long time (Telegram allows about 30 messages a second),
+    // and whoever is last has the least time to bet: Premium first, then the most recently active.
+    const now = new Date();
+    const rank = new Map<number, number>();
+    for (const [id, list] of byMember) {
+      const seen = Date.parse(list[0]!.seen.replace(' ', 'T') + 'Z') || 0;
+      rank.set(id, (this.repo.activeSubscription(id, now) ? 1e15 : 0) + seen);
+    }
+    const order = [...byMember.entries()].sort((a, b) => rank.get(b[0])! - rank.get(a[0])!).map(([, list]) => list);
+    const snapshots = new Map<number, Pick>();
+    const started = Date.now();
+    await pool(order, this.settings.concurrency ?? 25, async (list) => {
+      for (const { publication, subscriberId } of list) {
+        let pick = snapshots.get(publication.id);
+        if (!pick) snapshots.set(publication.id, (pick = JSON.parse(publication.snapshot) as Pick));
+        if (Date.parse(pick.expiresAt ?? pick.kickoffAt) <= Date.now()) continue; // started while the broadcast was running
+        const ok = await this.locked(subscriberId, async () => {
+          const subscriber = this.stillOwed(publication, subscriberId);
+          return subscriber ? this.deliver(subscriber, publication.id, 'pick', () => this.sender.sendPick(subscriber, pick!), pickMeta(pick!, 'free')) : null;
+        });
+        if (ok === null) continue;
+        ok ? deliveries++ : errors++;
+      }
+    });
+    if (order.length >= 500) console.log(`picks broadcast: ${deliveries} sent, ${errors} failed, ${order.length} members, ${Math.round((Date.now() - started) / 1000)} s`);
     return { deliveries, errors };
+  }
+
+  /** Runs `fn` when no other pick send to this member is in progress. */
+  private async locked<T>(subscriberId: number, fn: () => Promise<T>): Promise<T> {
+    const run = (this.memberLocks.get(subscriberId) ?? Promise.resolve()).then(fn, fn);
+    const tail = run.catch(() => undefined);
+    this.memberLocks.set(subscriberId, tail);
+    try {
+      return await run;
+    } finally {
+      if (this.memberLocks.get(subscriberId) === tail) this.memberLocks.delete(subscriberId);
+    }
+  }
+
+  /**
+   * Checked again right before each send: the list was made when the broadcast started, and since
+   * then the member may have left, got this pick another way, or filled their open picks.
+   * Returns the member as they are now, or null when the pick is no longer owed.
+   */
+  private stillOwed(pub: Publication, subscriberId: number): Subscriber | null {
+    const fresh = this.repo.getSubscriberById(subscriberId);
+    if (!fresh || fresh.status !== 'active' || fresh.banned || !fresh.language) return null;
+    if (this.repo.hasDelivery(pub.id, subscriberId, 'pick')) return null;
+    const f = this.settings.freeLimits;
+    if (f && !this.repo.activeSubscription(subscriberId)) {
+      const open = this.repo.openPicksOf(subscriberId);
+      if (open.paid > 0 || open.free >= f.maxOpen) return null;
+    }
+    return fresh;
   }
 
   /** Catch-up after a crash or restart: picks and result replies that were never sent. */
@@ -354,7 +434,11 @@ export class Publisher {
    * (random share), skipping any they already have, and never past the open-pick limit. Published picks are reused, so results
    * reach them like everybody else. Stops if the member turns out to have blocked the bot.
    */
-  async sendWelcomePicks(sub: Subscriber, n: number, picks: Pick[], meta: Record<string, unknown> = {}): Promise<Pick[]> {
+  sendWelcomePicks(sub: Subscriber, n: number, picks: Pick[], meta: Record<string, unknown> = {}): Promise<Pick[]> {
+    return this.locked(sub.id, () => this.sendWelcomePicksNow(sub, n, picks, meta));
+  }
+
+  private async sendWelcomePicksNow(sub: Subscriber, n: number, picks: Pick[], meta: Record<string, unknown>): Promise<Pick[]> {
     // The free-pick limits hold here too: never more than `maxOpen` open picks (3), none while a paid one is pending.
     const f = this.settings.freeLimits;
     if (f && !this.repo.activeSubscription(sub.id)) {
@@ -470,7 +554,14 @@ export class Publisher {
    * and sale step. For each user losses go first, and a loss with nothing to follow it waits
    * (see lossHoldHours) for a win, a draw or the next pick.
    */
-  async sendOwedResults(publicationId?: number): Promise<{ replies: number; summarySent: boolean }> {
+  sendOwedResults(publicationId?: number): Promise<{ replies: number; summarySent: boolean }> {
+    // One run at a time, like the picks: a second run would find the same replies still unsent.
+    const run = this.resultsQueue.then(() => this.sendOwedResultsNow(publicationId));
+    this.resultsQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async sendOwedResultsNow(publicationId?: number): Promise<{ replies: number; summarySent: boolean }> {
     let replies = 0;
     let summarySent = false;
     const rows = new Map<string, OwedResult>();
@@ -478,17 +569,27 @@ export class Publisher {
       rows.set(`${r.publication.id}:${r.subscriber.id}`, r);
     }
     const bySub = new Map<number, OwedResult[]>();
-    for (const r of rows.values()) bySub.set(r.subscriber.id, [...(bySub.get(r.subscriber.id) ?? []), r]);
-    for (const list of bySub.values()) {
+    for (const r of rows.values()) {
+      const list = bySub.get(r.subscriber.id);
+      if (list) list.push(r);
+      else bySub.set(r.subscriber.id, [r]);
+    }
+    if (bySub.size === 0) return { replies, summarySent };
+    // The overall record is the same for every member of this run: worked out once, not per reply.
+    const overall = this.stats();
+    const started = Date.now();
+    // Each member's replies go in order (losses first); many members at the same time.
+    await pool([...bySub.values()], this.settings.concurrency ?? 25, async (list) => {
       const good = list.filter((r) => r.publication.status !== 'lost');
       const losses = list.filter((r) => r.publication.status === 'lost' && (good.length > 0 || this.holdExpired(r.publication)));
       for (const row of [...losses, ...good]) {
-        const r = await this.sendResultRow(row);
+        const r = await this.sendResultRow(row, overall);
         if (!r) continue; // retried by reconcile(), up to 3 attempts
         replies++;
         if (r.summarySent) summarySent = true;
       }
-    }
+    });
+    if (bySub.size >= 500) console.log(`results broadcast: ${replies} sent, ${bySub.size} members, ${Math.round((Date.now() - started) / 1000)} s`);
     return { replies, summarySent };
   }
 
@@ -497,7 +598,19 @@ export class Publisher {
     for (const row of this.repo.owedLosses(sub.id)) await this.sendResultRow(row);
   }
 
-  private async sendResultRow({ publication: pub, subscriber: sub, messageId }: OwedResult): Promise<{ summarySent: boolean } | null> {
+  private async sendResultRow({ publication: pub, subscriber: sub, messageId }: OwedResult, overall?: Stats): Promise<{ summarySent: boolean } | null> {
+    // Never twice: not while another path is sending this same reply, nor once it has arrived.
+    const key = `${pub.id}:${sub.id}`;
+    if (this.sendingResults.has(key) || this.repo.hasDelivery(pub.id, sub.id, 'result')) return null;
+    this.sendingResults.add(key);
+    try {
+      return await this.sendResultRowNow({ publication: pub, subscriber: sub, messageId }, overall);
+    } finally {
+      this.sendingResults.delete(key);
+    }
+  }
+
+  private async sendResultRowNow({ publication: pub, subscriber: sub, messageId }: OwedResult, overall?: Stats): Promise<{ summarySent: boolean } | null> {
     const status = pub.status as Resolution['status'];
     const pick = this.resolvedPick(pub);
     const product = pub.product === 'free' ? undefined : this.productOf(pub.product);
@@ -512,7 +625,7 @@ export class Publisher {
     });
     if (!ok) return null;
     const summarySent = await this.maybeSendUserSummary(sub);
-    await this.listener?.onResolved({ publication: pub, status, subscriberIds: [sub.id], stats: this.stats() });
+    await this.listener?.onResolved({ publication: pub, status, subscriberIds: [sub.id], stats: overall ?? this.stats() });
     return { summarySent };
   }
 

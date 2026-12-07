@@ -23,6 +23,7 @@ Required:
 - [ ] Confirm the Kunfupay webhook with that first real payment (registered; the dashboard's test button delivered nothing). Polling covers it meanwhile.
 
 Advised:
+- [ ] A bigger Render instance before tens of thousands of members are active (Starter has 512 MB and half a CPU; Standard has 2 GB and one CPU). Owner's decision: it costs more.
 - [ ] Automatic copy of the database off Render every few hours.
 - [ ] Render failure notifications to email or Slack.
 - [ ] Make the GitHub repository private: it is public (checked 2026-12-07). No secrets are in its history.

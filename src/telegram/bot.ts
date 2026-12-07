@@ -168,7 +168,9 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
   const inviteLink = (sub: { ref_code: string | null }) => `https://t.me/${bot.botInfo.username}?start=r${sub.ref_code ?? ''}`;
   // Pacing: stay inside Telegram's limits (about 30 messages/s overall, 1/s per chat) and
   // wait-and-retry when Telegram answers "too many requests" or the network hiccups.
-  bot.api.config.use(apiThrottler());
+  // 25 a second overall, not 30: a broadcast to tens of thousands runs at the limit for hours,
+  // and the margin keeps it clear of Telegram's "too many requests".
+  bot.api.config.use(apiThrottler({ global: { reservoir: 25, reservoirRefreshAmount: 25, reservoirRefreshInterval: 1000 } }));
   bot.api.config.use(autoRetry({ maxRetryAttempts: 3, maxDelaySeconds: 60 }));
 
   const media = new MediaCache(repo);

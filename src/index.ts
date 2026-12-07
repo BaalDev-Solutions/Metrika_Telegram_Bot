@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { config } from './config.js';
 import { openDb } from './db/index.js';
 import { ClaudeDrafter, supportAgentConfigured } from './core/supportAgent.js';
@@ -209,12 +210,20 @@ for (const [l, opts] of [['en', undefined], ['es', { language_code: 'es' }]] as 
   await bot.api.setMyDescription(botDescription(l), opts).catch((e) => console.warn('description not set', e instanceof Error ? e.message : e));
   await bot.api.setMyShortDescription(botShortDescription(l), opts).catch((e) => console.warn('short description not set', e instanceof Error ? e.message : e));
 }
-// Members who already chose a language have their own menu: refresh it too, so a change in the menu reaches them.
-for (const u of repo.allSubscribers()) {
-  if (!u.language || u.status !== 'active') continue;
-  await bot.api
-    .setMyCommands(commandMenu(u.language === 'es' ? 'es' : 'en', config.simulation), { scope: { type: 'chat', chat_id: Number(u.external_id) } })
-    .catch(() => undefined);
+// Members who chose a language themselves have a menu of their own: refresh it when the menu changes.
+// Only then, and in the background: one call per member at every start would keep a bot with
+// tens of thousands of members from starting for many minutes.
+const menuVersion = createHash('sha1').update(JSON.stringify([commandMenu('en', config.simulation), commandMenu('es', config.simulation)])).digest('hex');
+if (repo.getMeta('menu_version') !== menuVersion) {
+  void (async () => {
+    for (const u of repo.membersWithOwnMenu()) {
+      await bot.api
+        .setMyCommands(commandMenu(u.language === 'es' ? 'es' : 'en', config.simulation), { scope: { type: 'chat', chat_id: Number(u.external_id) } })
+        .catch(() => undefined);
+      await new Promise((r) => setTimeout(r, 50)); // at most 20 a second, behind everything else
+    }
+    repo.setMeta('menu_version', menuVersion);
+  })();
 }
 if (config.adminIds.length === 0) console.warn('ADMIN_IDS is empty: /admin is disabled and the test commands are open to everybody.');
 

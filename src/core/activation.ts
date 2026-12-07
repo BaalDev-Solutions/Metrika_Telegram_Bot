@@ -2,6 +2,7 @@ import type { Repo, Subscriber } from '../db/repo.js';
 import type { Pick, PredictionEngine } from '../engine/types.js';
 import type { Publisher } from './publisher.js';
 import { activationPromo } from '../telegram/templates.js';
+import { pool } from './pool.js';
 
 /** Picks each activated member gets right after the promo. */
 export const ACTIVATION_PICKS = 3;
@@ -45,6 +46,8 @@ export class Activation {
     private readonly engine: PredictionEngine,
     /** Sends the promo (clip + caption + buttons) to a member; returns the message id. */
     private readonly sendPromo: (sub: Subscriber, caption: string) => Promise<number>,
+    /** Members served at the same time (see pool). */
+    private readonly concurrency = 25,
   ) {}
 
   get running(): boolean {
@@ -66,6 +69,30 @@ export class Activation {
     return activationPromo((await this.engine.getRecord?.().catch(() => null)) ?? null, 'es');
   }
 
+  /** One member: the promo, then their picks. Counts the outcome in `report`. */
+  private async activate(id: number, caption: string, picks: Pick[], report: ActivationReport): Promise<void> {
+    const sub = this.repo.getSubscriberById(id);
+    // They may have pressed Start or blocked the bot since the wave began.
+    if (!sub || sub.language || sub.activated_at || sub.status !== 'active' || sub.banned) return;
+    this.repo.setActivated(sub.id); // before sending: a crash must never send the promo twice
+    const ok = await this.publisher.deliver(sub, null, 'text', () => this.sendPromo(sub, caption), { what: 'activation' });
+    if (!ok) {
+      const error = this.repo.userEvents(sub.id, 1)[0]?.data ?? ''; // the send.failed just logged
+      if (/chat not found|user is deactivated/i.test(error)) this.repo.setBlocked(sub.id);
+      if (this.repo.getSubscriberById(sub.id)?.status === 'blocked') report.blocked++;
+      else {
+        this.repo.setActivated(sub.id, false); // a passing failure: they stay pending
+        report.failed++;
+      }
+      return;
+    }
+    this.repo.setLanguage(sub.id, 'es');
+    const sent = await this.publisher.sendWelcomePicks(this.repo.getSubscriberById(sub.id)!, ACTIVATION_PICKS, picks, { activation: true });
+    this.repo.logEvent(sub.id, 'activation.sent', { picks: sent.length, source: sub.source });
+    report.sent++;
+    report.picks += sent.length;
+  }
+
   /** Sends the promo and 3 picks to every pending member of `bot` seen in the last `days` (null = all). */
   async run(bot: string, days: number | null, now: () => number = Date.now): Promise<ActivationReport> {
     if (this.running) throw new Error('A wave is already running');
@@ -77,51 +104,48 @@ export class Activation {
       console.log(`activation @${bot}: ${report.done}/${report.planned} · activated ${report.sent} · blocked ${report.blocked} · failed ${report.failed} · picks ${report.picks}${report.stopped ? ` · stopped: ${report.stopped}` : ''}`);
     console.log(`activation @${bot}: wave of ${members.length} started (${days === null ? 'everyone' : `seen in the last ${days} days`})`);
     try {
-      // New picks first become publications for everybody, so the activated get the same posts and results.
-      await this.publisher.publishLatest().catch(() => undefined);
-      await this.publisher.publishMissed().catch(() => undefined);
+      // New picks first become publications for everybody, so the activated get the same posts and
+      // results. Only stored here: the catch-up that runs every minute sends them to the others.
+      const register = async () => {
+        await this.publisher.publishLatest({ send: false }).catch(() => undefined);
+        await this.publisher.publishMissed({ send: false }).catch(() => undefined);
+      };
+      await register();
       let raw = await this.publisher.openPicks();
       let caption = await this.promo();
       let fetchedAt = now();
-      for (const m of members) {
-        if (report.done > 0 && report.done % LOG_EVERY === 0) log();
-        report.done++;
-        if (now() - fetchedAt > REFRESH_MS) {
-          // A batch that arrives mid-wave is first published for everybody, as the regular check does.
-          await this.publisher.publishLatest().catch(() => undefined);
-          await this.publisher.publishMissed().catch(() => undefined);
-          raw = await this.publisher.openPicks().catch(() => raw);
-          caption = await this.promo();
-          fetchedAt = now();
-        }
-        // Only picks already published for everybody: a pick first sent here would never reach the others.
-        const picks = this.publisher.eligible(raw, now()).filter((p) => this.repo.getPublicationByPick(p.id)?.audience === 'all');
-        if (picks.length < ACTIVATION_PICKS) {
-          report.done--; // this member was not reached
-          report.stopped = `only ${picks.length} pick${picks.length === 1 ? '' : 's'} can be bet on now; run it again after the next batch`;
-          break;
-        }
-        const sub = this.repo.getSubscriberById(m.id);
-        // They may have pressed Start or blocked the bot since the wave began.
-        if (!sub || sub.language || sub.activated_at || sub.status !== 'active' || sub.banned) continue;
-        this.repo.setActivated(sub.id); // before sending: a crash must never send the promo twice
-        const ok = await this.publisher.deliver(sub, null, 'text', () => this.sendPromo(sub, caption), { what: 'activation' });
-        if (!ok) {
-          const error = this.repo.userEvents(sub.id, 1)[0]?.data ?? ''; // the send.failed just logged
-          if (/chat not found|user is deactivated/i.test(error)) this.repo.setBlocked(sub.id);
-          if (this.repo.getSubscriberById(sub.id)?.status === 'blocked') report.blocked++;
-          else {
-            this.repo.setActivated(sub.id, false); // a passing failure: they stay pending
-            report.failed++;
+      let refreshing: Promise<void> | null = null;
+      const refresh = async () => {
+        await register(); // a batch that arrives mid-wave
+        raw = await this.publisher.openPicks().catch(() => raw);
+        caption = await this.promo();
+        fetchedAt = now();
+      };
+      // Many members at the same time: Telegram takes one message a second per chat, so one member
+      // at a time would mean about three seconds each, two days for 57,000.
+      await pool(
+        members,
+        this.concurrency,
+        async (m) => {
+          if (now() - fetchedAt > REFRESH_MS && !refreshing) {
+            refreshing = refresh().finally(() => {
+              refreshing = null;
+            });
           }
-          continue;
-        }
-        this.repo.setLanguage(sub.id, 'es');
-        const sent = await this.publisher.sendWelcomePicks(this.repo.getSubscriberById(sub.id)!, ACTIVATION_PICKS, picks, { activation: true });
-        this.repo.logEvent(sub.id, 'activation.sent', { picks: sent.length, source: sub.source });
-        report.sent++;
-        report.picks += sent.length;
-      }
+          if (refreshing) await refreshing;
+          if (report.stopped) return;
+          // Only picks already published for everybody: a pick first sent here would never reach the others.
+          const picks = this.publisher.eligible(raw, now()).filter((p) => this.repo.getPublicationByPick(p.id)?.audience === 'all');
+          if (picks.length < ACTIVATION_PICKS) {
+            report.stopped = `only ${picks.length} pick${picks.length === 1 ? '' : 's'} can be bet on now; run it again after the next batch`;
+            return;
+          }
+          await this.activate(m.id, caption, picks, report);
+          report.done++;
+          if (report.done % LOG_EVERY === 0) log();
+        },
+        () => !!report.stopped,
+      );
       log();
       const { done: _done, ...final } = report;
       return final;

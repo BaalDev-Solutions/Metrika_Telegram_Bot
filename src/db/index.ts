@@ -44,6 +44,10 @@ CREATE TABLE IF NOT EXISTS deliveries (
   error          TEXT,
   sent_at        TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- Every send looks deliveries up by publication and member; without these each lookup reads the whole table.
+CREATE INDEX IF NOT EXISTS deliveries_pub_sub ON deliveries (publication_id, subscriber_id, kind);
+CREATE INDEX IF NOT EXISTS deliveries_sub ON deliveries (subscriber_id, kind);
+CREATE INDEX IF NOT EXISTS publications_status ON publications (status, published_at);
 
 CREATE TABLE IF NOT EXISTS offers (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,

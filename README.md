@@ -130,6 +130,17 @@ Every link to metrika.tips the bot sends is tagged, so Metrika's analytics count
 
 Example: `https://www.metrika.tips/?utm_source=telegram&utm_medium=bot&utm_campaign=apuestas_deportivass_bot&utm_content=activation`
 
+## Sending to many members
+
+Telegram lets a bot send about 30 messages a second in all, and one a second to the same chat. Everything about big sends follows from that:
+
+- **Speed.** The bot sends 25 messages a second and serves 25 members at the same time (`src/core/pool.ts`); one member at a time would take about 3 seconds each. A batch of 2 picks for 50,000 members takes about 70 minutes, and so do its results. The activation (4 messages each) takes about 2.5 hours for 57,872.
+- **Order.** In a broadcast Premium members go first, then the most recently active: whoever is last has the least time to bet.
+- **Never a pick that has started.** Each pick is checked again right before it is sent; one that has kicked off is skipped. The activation only uses picks at least 30 minutes from kickoff.
+- **Never twice.** Broadcasts run one at a time (a second call waits and looks again), each send is checked against what already arrived, and pick sends to one member are serialised, so the 3-open-picks rule holds whatever runs at once.
+- **Light on the machine.** Deliveries are indexed, compiled queries are reused, and members who cannot get a free pick now are left out in SQL. Measured with 57,872 members: the every-minute catch-up takes about 0.25 s, a new batch about 1.4 s, the broadcast list 19 MB.
+- **Starting stays fast.** Per-member command menus are refreshed only when the menu changes, in the background.
+
 ## METRIKA picks feed (ENGINE=metrika)
 
 1. In `https://www.metrika.tips/admin?tab=api-integrations` → **Metrika Telegram Bot** → **Credentials** → **Generate token**.
