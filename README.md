@@ -130,6 +130,14 @@ Every link to metrika.tips the bot sends is tagged, so Metrika's analytics count
 
 Example: `https://www.metrika.tips/?utm_source=telegram&utm_medium=bot&utm_campaign=apuestas_deportivass_bot&utm_content=activation`
 
+## A newcomer's first minute
+
+1. `/start` → the intro clip with the language buttons.
+2. A language is chosen → **the welcome and the first pick, right away**. Nothing stands between a newcomer and a pick.
+3. Then the country question, which is optional ("Ahora no"). A reply that is not a country (numbers, a sentence) is not saved as one: the member gets an answer instead.
+
+A member who writes anything we did not ask for ("dame un pronóstico") always gets an answer: the next pick if the rules allow one, otherwise why not now and when the next comes. Welcomes cut short by the older flow (it waited for the country answer) are sent once after a start.
+
 ## Funnel stages
 
 Every member is in one of ten stages (owner's funnel, 2026-12-07; `src/core/funnel.ts`). The stage says what we should be doing with that member, and every sales or retention feature should name the stage it serves.

@@ -530,6 +530,18 @@ export class Repo {
       .get(subscriberId, type, field, value);
   }
 
+  /** Members who chose a language themselves in the last `days` but were never welcomed (not the imported ones: their promo was their welcome). */
+  unwelcomed(days: number): Subscriber[] {
+    return this.db
+      .prepare(
+        `SELECT s.* FROM subscribers s
+          WHERE s.channel = ? AND s.status = 'active' AND s.banned = 0 AND s.language IS NOT NULL AND s.activated_at IS NULL
+            AND EXISTS (SELECT 1 FROM events e WHERE e.subscriber_id = s.id AND e.type = 'user.language' AND e.created_at >= datetime('now', ?))
+            AND NOT EXISTS (SELECT 1 FROM events e WHERE e.subscriber_id = s.id AND e.type = 'user.welcomed')`,
+      )
+      .all(DEST, `-${days} days`) as unknown as Subscriber[];
+  }
+
   /** True when the member has ever shown they bet: "La juego" on a pick, "I won too", "yes, I played them", or a tap on the bookmaker button of a pick. */
   hasBet(subscriberId: number): boolean {
     return !!this.db

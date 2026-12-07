@@ -63,7 +63,7 @@ const publisher = new Publisher(repo, engine, placeholder, {
 });
 
 const adminStats = new AdminStats(db);
-const { bot, sender, channelSender, activation, setSales, setSubscriptions, setRetention } = createTelegramBot({
+const { bot, sender, channelSender, activation, welcomeOwed, setSales, setSubscriptions, setRetention } = createTelegramBot({
   token: config.telegramToken,
   stats: adminStats,
   runtime: { engine: engine.name, payments: config.payments, simulation: config.simulation, dbPath: config.dbPath, startedAt: Date.now() },
@@ -189,6 +189,8 @@ const funnel = () => {
 };
 setInterval(funnel, 10 * 60_000);
 setTimeout(funnel, 30_000);
+// Welcomes that were cut short (a flow that waited for an answer that never came): sent once, a minute after start.
+setTimeout(() => void welcomeOwed().then((n) => n && console.log(`owed welcomes sent: ${n}`)).catch((e) => console.error('owed welcomes failed', e)), 60_000);
 publisher.setListener(sales);
 if (kunfupay) {
   const kp = kunfupay;

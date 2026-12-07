@@ -525,8 +525,9 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     }
   };
 
-  // Asked right after the language. Free text: the list of countries is long, and the answers
-  // are standardised later. For a newcomer the welcome follows their answer (or the skip).
+  // Asked after the welcome and the first pick. Free text: the list of countries is long, and the
+  // answers are standardised later. ("country:welcome" is the older flow, where the welcome waited
+  // for this answer: still honoured for members who were in the middle of it.)
   const askCountry = async (chatId: number, subId: number, l: Lang, thenWelcome = false) => {
     repo.setAwaiting(subId, thenWelcome ? 'country:welcome' : 'country');
     await bot.api.sendMessage(
@@ -585,12 +586,15 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     if (!firstTime) {
       await settle(langSet);
       // Members from before the country question are asked the first time they pass through here.
-      if (!sub.country) await askCountry(ctx.chat!.id, sub.id, l).catch(() => undefined);
+      // Not again while the question is already waiting for them (a second tap on the language).
+      if (!sub.country && !sub.awaiting?.startsWith('country')) await askCountry(ctx.chat!.id, sub.id, l).catch(() => undefined);
       return;
     }
     await settle(langSet);
-    // First the country (they can skip it), then the welcome and the first pick.
-    await askCountry(ctx.chat!.id, sub.id, l, true).catch(() => sendWelcome(ctx.chat!.id, sub.id, l));
+    // A pick right away: the welcome and the first pick come first, whatever the member does next.
+    // The country question follows and is optional; it never stands between a newcomer and a pick.
+    await sendWelcome(ctx.chat!.id, sub.id, l).catch((e) => console.error('welcome failed', e instanceof Error ? e.message : e));
+    await askCountry(ctx.chat!.id, sub.id, l).catch(() => undefined);
   });
 
   bot.command('invite', async (ctx) => {
@@ -1039,12 +1043,62 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
   // Support tickets and owner answers (runs before the testimonial handler below).
   registerSupport(bot, repo, { drafter: supportDrafter, referralsPerGift: config.referralsPerGift });
 
-  // Free text: the answer to the country question, or a testimonial we asked for.
+  /**
+   * A member writes something we did not ask for ("dame un pronóstico", "hola"). Nobody is left
+   * without an answer, and the answer is a pick whenever the rules allow one:
+   *   no language yet → the language choice
+   *   never welcomed  → the welcome and the first pick (a flow that was cut short)
+   *   may get a pick  → the next open pick they do not have
+   *   otherwise       → why not now, and when the next one comes
+   * At most one answer every 30 seconds, so a burst of messages does not become a burst of replies.
+   */
+  const answerFreeText = async (chatId: number, sub: NonNullable<ReturnType<Repo['getSubscriber']>>) => {
+    if (sub.banned || sub.status === 'blocked') return;
+    if (repo.hasEventSince(sub.id, 'reply.free_text', new Date(Date.now() - 30_000))) return;
+    repo.logEvent(sub.id, 'reply.free_text', {});
+    if (!sub.language) {
+      await bot.api.sendMessage(chatId, '👋 Welcome to Metrika Picks!\n\nChoose your language · Elige tu idioma:', { reply_markup: languageKeyboard() });
+      return;
+    }
+    const l = langOf(sub.language);
+    if (sub.status !== 'active') {
+      await bot.api.sendMessage(chatId, tx(l, '🔕 Your picks are paused. Send /start to get them again.', '🔕 Tus picks están en pausa. Envía /start para volver a recibirlos.'));
+      return;
+    }
+    if (!sub.activated_at && !repo.hasEventType(sub.id, 'user.welcomed')) return sendWelcome(chatId, sub.id, l);
+    const pick = await publisher.sendFirstPick(sub).catch(() => null);
+    if (pick) return;
+    const open = repo.openPicksOf(sub.id);
+    const waiting = open.free + open.paid;
+    const next = await publisher.nextBatchAt();
+    const at = next && Date.parse(next) > Date.now() ? ` (${new Date(next).toISOString().slice(11, 16)} UTC)` : '';
+    await bot.api.sendMessage(
+      chatId,
+      [
+        waiting
+          ? tx(l, `⏳ You have <b>${waiting} pick${waiting === 1 ? '' : 's'}</b> still open. The next ones come when they finish.`, `⏳ Tienes <b>${waiting} pick${waiting === 1 ? '' : 's'}</b> todavía en juego. Los siguientes llegan cuando terminen.`)
+          : tx(l, `⏳ No open pick right now. The next ones arrive with the next batch${at}.`, `⏳ Ahora no hay picks abiertos. Los siguientes llegan con la próxima tanda${at}.`),
+        tx(l, '📈 Your record: /stats · 🆘 Anything else: /support', '📈 Tu historial: /stats · 🆘 Otra cosa: /support'),
+      ].join('\n'),
+      { parse_mode: 'HTML' },
+    );
+  };
+
+  // Free text: the answer to the country question, a testimonial we asked for, or anything else.
   bot.on('message:text', async (ctx) => {
     const sub = repo.getSubscriber(String(ctx.chat.id));
     const awaiting = sub?.awaiting ?? '';
+    // A country is a few words without numbers. Anything else ("dame un pronóstico cuota 1,50") is
+    // the member talking to us: the question is dropped and they get an answer instead.
+    const said = ctx.message.text.trim().replace(/\s+/g, ' ');
+    const looksLikeCountry = said.length <= 40 && !/\d/.test(said) && said.split(' ').length <= 4;
+    if (sub && awaiting.startsWith('country') && !looksLikeCountry && !said.startsWith('/')) {
+      repo.setAwaiting(sub.id, null);
+      if (awaiting === 'country:welcome') return sendWelcome(ctx.chat.id, sub.id, langOf(sub.language));
+      return answerFreeText(ctx.chat.id, sub);
+    }
     if (sub && awaiting.startsWith('country')) {
-      const country = ctx.message.text.trim().replace(/\s+/g, ' ').slice(0, 60);
+      const country = said.slice(0, 60);
       if (!country || country.startsWith('/')) return;
       repo.setCountry(sub.id, country);
       repo.setAwaiting(sub.id, null);
@@ -1054,6 +1108,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       if (awaiting === 'country:welcome') await sendWelcome(ctx.chat.id, sub.id, l);
       return;
     }
+    if (sub && !awaiting.startsWith('testimonial:')) return answerFreeText(ctx.chat.id, sub);
     if (!sub || !awaiting.startsWith('testimonial:')) return;
     repo.insertTestimonial({
       subscriberId: sub.id,
@@ -1070,7 +1125,20 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     console.error('Bot error:', e instanceof GrammyError ? e.description : e);
   });
 
-  return { bot, sender, channelSender, activation, setSales: (s: Sales) => (sales = s), setSubscriptions: (m: SubscriptionManager) => (subscriptions = m), setRetention: (r: Retention) => (retention = r) };
+  /**
+   * Members who chose a language in the last days but never got the welcome and first pick (the
+   * older flow waited for the country answer, and many never gave it): they get them now. Once.
+   */
+  const welcomeOwed = async (): Promise<number> => {
+    let n = 0;
+    for (const sub of repo.unwelcomed(7)) {
+      await sendWelcome(Number(sub.external_id), sub.id, langOf(sub.language)).catch((e) => console.error('owed welcome failed', e instanceof Error ? e.message : e));
+      n++;
+    }
+    return n;
+  };
+
+  return { bot, sender, channelSender, activation, welcomeOwed, setSales: (s: Sales) => (sales = s), setSubscriptions: (m: SubscriptionManager) => (subscriptions = m), setRetention: (r: Retention) => (retention = r) };
 }
 
 export type ResolvedRow = { pick: Pick; status: Publication['status'] };

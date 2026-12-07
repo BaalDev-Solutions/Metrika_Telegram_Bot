@@ -16,7 +16,7 @@ function setup() {
   const repo = new Repo(db);
   const engine = { name: 'fake', getLatestBatch: async () => null, getPick: async () => null, getOpenPicks: async () => [] } as any;
   const publisher = new Publisher(repo, engine, placeholder, { minOdds: 1.4, picksPerBatch: 3, minLeadMinutes: 30, summaryMinRun: 99, summaryWindow: 18 });
-  const { bot } = createTelegramBot({
+  const { bot, welcomeOwed } = createTelegramBot({
     token: '1:test',
     stats: new AdminStats(db),
     runtime: { engine: 'fake', payments: 'simulated', simulation: false, dbPath: ':memory:', startedAt: 0 },
@@ -41,8 +41,9 @@ function setup() {
   let u = 0;
   const start = () =>
     bot.handleUpdate({ update_id: ++u, message: { message_id: ++id, date: 0, chat, from, text: '/start', entities: [{ type: 'bot_command', offset: 0, length: 6 }] } } as any);
+  const say = (text: string) => bot.handleUpdate({ update_id: ++u, message: { message_id: ++id, date: 0, chat, from, text } } as any);
   const tap = (data: string, message: object) => bot.handleUpdate({ update_id: ++u, callback_query: { id: String(++id), from, chat_instance: 'x', data, message: { date: 0, chat, ...message } } } as any);
-  return { repo, calls, start, tap };
+  return { repo, calls, start, tap, say, welcomeOwed };
 }
 
 test('start: the first /start plays the intro clip with the language buttons; later ones get text only', async () => {
@@ -88,4 +89,57 @@ test('start: "Cambia tu idioma" under the promo shows the language choice', asyn
   const picker = calls.find((c) => c.method === 'sendMessage');
   assert.ok(picker && /Elige tu idioma/.test(picker.payload.text));
   assert.equal(picker.payload.reply_markup.inline_keyboard.flat().length, 4);
+});
+
+test('start: the welcome and first pick come right after the language, before the country question', async () => {
+  const { repo, calls, start, tap } = setup();
+  await start();
+  calls.length = 0;
+  await tap('lang:es', { message_id: 101, caption: 'welcome', animation: { file_id: 'CLIP_ID' } });
+  const texts = calls.filter((c) => c.method === 'sendMessage').map((c) => String(c.payload.text));
+  const welcome = texts.findIndex((t) => t.includes('BIENVENIDO A METRIKA'));
+  const country = texts.findIndex((t) => t.includes('¿De dónde eres?'));
+  assert.ok(welcome >= 0, 'the welcome is sent without waiting for anything');
+  assert.ok(country > welcome, 'the country question comes after it');
+  assert.ok(repo.hasEventType(repo.getSubscriber(String(MEMBER))!.id, 'user.welcomed'));
+
+  // A second tap on the language does not ask the country again, nor welcome again.
+  calls.length = 0;
+  await tap('lang:es', { message_id: 101, caption: '✅ Idioma', animation: { file_id: 'CLIP_ID' } });
+  const again = calls.filter((c) => c.method === 'sendMessage').map((c) => String(c.payload.text));
+  assert.ok(!again.some((t) => t.includes('¿De dónde eres?')), 'not asked twice');
+  assert.ok(!again.some((t) => t.includes('BIENVENIDO')), 'not welcomed twice');
+});
+
+test('start: a member who writes instead of answering the country question gets an answer, not a saved country', async () => {
+  const { repo, calls, start, tap, say } = setup();
+  await start();
+  await tap('lang:es', { message_id: 101, caption: 'welcome', animation: { file_id: 'CLIP_ID' } });
+  calls.length = 0;
+  await say('Dame un pronóstico para hoy cuota 1,50 o más');
+  const m = repo.getSubscriber(String(MEMBER))!;
+  assert.equal(m.country ?? null, null, 'that is not a country');
+  const reply = calls.filter((c) => c.method === 'sendMessage').map((c) => String(c.payload.text));
+  assert.ok(reply.some((t) => t.includes('próxima tanda') || t.includes('en juego')), 'they are told when the next pick comes (none is open in this test)');
+  // A real country is still saved.
+  await tap('lang:es', { message_id: 101, caption: 'x', animation: { file_id: 'CLIP_ID' } });
+  repo.setAwaiting(m.id, 'country');
+  await say('España');
+  assert.equal(repo.getSubscriber(String(MEMBER))!.country, 'España');
+});
+
+test('start: a welcome that was cut short is sent once, and not to imported members', async () => {
+  const { repo, calls, welcomeOwed } = setup();
+  const cut = repo.upsertSubscriber('333', null);
+  repo.setLanguage(cut.id, 'es');
+  repo.logEvent(cut.id, 'user.language', { language: 'es' });
+  repo.importMembers([{ externalId: '444', username: null, firstName: 'A', lastName: null, joinedAt: null, lastSeenAt: null }], 'einstein', 'x_bot');
+  const imported = repo.getSubscriber('444')!;
+  repo.setActivated(imported.id);
+  repo.setLanguage(imported.id, 'es');
+  repo.logEvent(imported.id, 'user.language', { language: 'es' });
+  assert.equal(await welcomeOwed(), 1);
+  assert.ok(calls.some((c) => c.method === 'sendMessage' && c.payload.chat_id === 333 && String(c.payload.text).includes('BIENVENIDO')));
+  assert.ok(!calls.some((c) => c.payload.chat_id === 444));
+  assert.equal(await welcomeOwed(), 0, 'only once');
 });
