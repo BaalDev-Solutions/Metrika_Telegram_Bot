@@ -117,6 +117,19 @@ Imported members stay silent until an owner activates them, wave by wave, with *
 - A wave needs 3 picks that can be bet on, and stops if they run out (run it again after the next batch). Each member is activated once; a restart in the middle never sends anyone the promo twice. Members who blocked the bot are marked and never tried again.
 - About 4 messages per member: 2,790 members take about 8 minutes, all 57,874 about 2.5 hours.
 
+## Links to metrika.tips (analytics)
+
+Every link to metrika.tips the bot sends is tagged, so Metrika's analytics count the visits and signups each bot brings, and from which message. Links to bookmakers are never changed. No personal data goes in a link.
+
+| Tag | Value |
+| --- | --- |
+| `utm_source` | `telegram` |
+| `utm_medium` | `bot` |
+| `utm_campaign` | the username of the bot that sent it, e.g. `apuestas_deportivass_bot` (set at start from Telegram; tells bots apart) |
+| `utm_content` | where in the bot: `activation` (promo button), `pick` (button under a pick), … |
+
+Example: `https://www.metrika.tips/?utm_source=telegram&utm_medium=bot&utm_campaign=apuestas_deportivass_bot&utm_content=activation`
+
 ## METRIKA picks feed (ENGINE=metrika)
 
 1. In `https://www.metrika.tips/admin?tab=api-integrations` → **Metrika Telegram Bot** → **Credentials** → **Generate token**.

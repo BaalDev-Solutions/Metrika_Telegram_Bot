@@ -182,9 +182,16 @@ export function activationButtons(l: Lang = 'es'): { text: string; url?: string;
   ];
 }
 
+/** The campaign tag of every metrika.tips link: the running bot's username, set once it is known. */
+let utmCampaign = 'metrika_publisher';
+export function setUtmBot(username: string | undefined): void {
+  if (username) utmCampaign = username.toLowerCase();
+}
+
 /**
  * Tags links to metrika.tips so Metrika's analytics can count visits and signups that come
- * from the bot, and from which kind of message. No personal data goes in the link.
+ * from the bot: utm_source=telegram, utm_medium=bot, utm_campaign=<the bot's username> (which
+ * bot), utm_content=<which kind of message>. No personal data goes in the link.
  */
 export function utm(url: string, content: string): string {
   try {
@@ -192,7 +199,7 @@ export function utm(url: string, content: string): string {
     if (!/(^|\.)metrika\.tips$/.test(u.hostname) || u.searchParams.has('utm_source')) return url;
     u.searchParams.set('utm_source', 'telegram');
     u.searchParams.set('utm_medium', 'bot');
-    u.searchParams.set('utm_campaign', 'metrika_publisher');
+    u.searchParams.set('utm_campaign', utmCampaign);
     u.searchParams.set('utm_content', content);
     return u.toString();
   } catch {

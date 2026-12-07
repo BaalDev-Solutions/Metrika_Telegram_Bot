@@ -328,8 +328,12 @@ test('block: a member blocked by an owner cannot come back with /start; /stop ca
 });
 
 test('links: metrika.tips links are tagged for analytics; bookmaker affiliate links are left untouched', async () => {
-  const { utm, pickPost } = await import('../src/telegram/templates.js');
+  const { utm, pickPost, setUtmBot } = await import('../src/telegram/templates.js');
   assert.equal(utm('https://www.metrika.tips/dashboard/picks-explorer', 'pick'), 'https://www.metrika.tips/dashboard/picks-explorer?utm_source=telegram&utm_medium=bot&utm_campaign=metrika_publisher&utm_content=pick');
+  // Once the bot knows who it is, its username tells it apart from any other bot in Metrika's analytics.
+  setUtmBot('Apuestas_Deportivass_Bot');
+  assert.equal(utm('https://www.metrika.tips', 'activation'), 'https://www.metrika.tips/?utm_source=telegram&utm_medium=bot&utm_campaign=apuestas_deportivass_bot&utm_content=activation');
+  setUtmBot('metrika_publisher');
   assert.equal(utm('https://aff.betano.com/x?id=1', 'pick'), 'https://aff.betano.com/x?id=1');
   assert.equal(utm('https://www.metrika.tips/a?utm_source=x', 'pick'), 'https://www.metrika.tips/a?utm_source=x', 'never tagged twice');
   assert.equal(utm('', 'pick'), '');

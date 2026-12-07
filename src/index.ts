@@ -4,7 +4,7 @@ import { ClaudeDrafter, supportAgentConfigured } from './core/supportAgent.js';
 import { SubscriptionManager } from './core/subscriptions.js';
 import { Retention } from './core/retention.js';
 import { Ops } from './core/ops.js';
-import { botDescription, botShortDescription, commandMenu } from './telegram/templates.js';
+import { botDescription, botShortDescription, commandMenu, setUtmBot } from './telegram/templates.js';
 import { recapCardPng } from './images/recapCard.js';
 import { getPlan } from './core/plans.js';
 import { Repo } from './db/repo.js';
@@ -198,6 +198,10 @@ setSales(sales);
 
 // Command menu: English by default, Spanish for Telegram apps in Spanish; a member's own choice
 // of language overrides both for their chat (set when they choose it).
+// Who the bot is (getMe): its username tags every metrika.tips link (utm_campaign), so Metrika's
+// analytics tell this bot's visits and signups from any other bot's.
+await bot.init();
+setUtmBot(bot.botInfo.username);
 await bot.api.setMyCommands(commandMenu('en', config.simulation));
 await bot.api.setMyCommands(commandMenu('es', config.simulation), { language_code: 'es' });
 // What visitors see before pressing Start, and on the bot's profile. Not fatal if Telegram refuses.
