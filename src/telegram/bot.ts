@@ -17,6 +17,11 @@ const INTRO_CLIPS: Record<'en' | 'es', string> = {
   en: fileURLToPath(new URL('../../media/bot-intro.mp4', import.meta.url)),
   es: fileURLToPath(new URL('../../media/bot-intro-es.mp4', import.meta.url)),
 };
+// The clip that presents Metrika's AI (scripts/ai-video.ts): sent when a member writes to the bot.
+const AI_CLIPS: Record<'en' | 'es', string> = {
+  en: fileURLToPath(new URL('../../media/metrika-ai.mp4', import.meta.url)),
+  es: fileURLToPath(new URL('../../media/metrika-ai-es.mp4', import.meta.url)),
+};
 const introVideoPath = (l: string): string | null => {
   for (const name of [`intro-${l}.mp4`, 'intro.mp4']) {
     const p = fileURLToPath(new URL(`../../assets/${name}`, import.meta.url));
@@ -51,6 +56,8 @@ import { PRODUCTS, formatPrice } from '../core/products.js';
 import {
   LANGUAGES,
   activationButtons,
+  metrikaReply,
+  metrikaReplyButtons,
   commandMenu,
   utm,
   planLabel,
@@ -133,17 +140,19 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
   };
 
   /**
-   * Sends the intro clip with a caption and buttons. Uploaded once, then reused by file id; a file
-   * id belongs to one bot, so it is cached per bot and language, and uploaded again if refused.
+   * Sends a clip (the intro, or the one about Metrika's AI) with a caption and buttons. Uploaded once,
+   * then reused by file id; a file id belongs to one bot, so it is cached per bot and language, and
+   * uploaded again if refused.
    */
   const sendClip = async (
     chatId: number | string,
     l: 'en' | 'es',
     other: { caption: string; parse_mode?: 'HTML'; reply_markup?: InlineKeyboard | { inline_keyboard: { text: string; url?: string; callback_data?: string }[][] } },
+    clip: 'intro' | 'ai' = 'intro',
   ) => {
-    const file = INTRO_CLIPS[l];
-    if (!existsSync(file)) throw new Error(`intro clip missing: ${file}`);
-    const key = `intro-clip:${l}:${bot.botInfo.username}`;
+    const file = (clip === 'ai' ? AI_CLIPS : INTRO_CLIPS)[l];
+    if (!existsSync(file)) throw new Error(`${clip} clip missing: ${file}`);
+    const key = `${clip}-clip:${l}:${bot.botInfo.username}`;
     const send = (clip: string | InputFile) => bot.api.sendAnimation(chatId, clip, other as never);
     const cached = repo.getMedia(key);
     const sent = cached
@@ -1044,13 +1053,13 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
   registerSupport(bot, repo, { drafter: supportDrafter, referralsPerGift: config.referralsPerGift });
 
   /**
-   * A member writes something we did not ask for ("dame un pronóstico", "hola"). Nobody is left
-   * without an answer, and the answer is a pick whenever the rules allow one:
+   * A member writes something we did not ask for ("dame un pronóstico", "hola"). The bot does not
+   * chat (owner, 2026-12-07): it says so and points to Metrika's AI, with one button.
    *   no language yet → the language choice
    *   never welcomed  → the welcome and the first pick (a flow that was cut short)
-   *   may get a pick  → the next open pick they do not have
-   *   otherwise       → why not now, and when the next one comes
-   * At most one answer every 30 seconds, so a burst of messages does not become a burst of replies.
+   *   anyone else     → the Metrika reply: with its clip once a day, as a short text otherwise
+   * At most one answer every 30 seconds, and the short text at most every 5 minutes, so a burst of
+   * messages does not become a burst of replies (and the same post is never sent twice in a row).
    */
   const answerFreeText = async (chatId: number, sub: NonNullable<ReturnType<Repo['getSubscriber']>>) => {
     if (sub.banned || sub.status === 'blocked') return;
@@ -1061,27 +1070,20 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       return;
     }
     const l = langOf(sub.language);
-    if (sub.status !== 'active') {
-      await bot.api.sendMessage(chatId, tx(l, '🔕 Your picks are paused. Send /start to get them again.', '🔕 Tus picks están en pausa. Envía /start para volver a recibirlos.'));
-      return;
-    }
-    if (!sub.activated_at && !repo.hasEventType(sub.id, 'user.welcomed')) return sendWelcome(chatId, sub.id, l);
-    const pick = await publisher.sendFirstPick(sub).catch(() => null);
-    if (pick) return;
-    const open = repo.openPicksOf(sub.id);
-    const waiting = open.free + open.paid;
-    const next = await publisher.nextBatchAt();
-    const at = next && Date.parse(next) > Date.now() ? ` (${new Date(next).toISOString().slice(11, 16)} UTC)` : '';
-    await bot.api.sendMessage(
-      chatId,
-      [
-        waiting
-          ? tx(l, `⏳ You have <b>${waiting} pick${waiting === 1 ? '' : 's'}</b> still open. The next ones come when they finish.`, `⏳ Tienes <b>${waiting} pick${waiting === 1 ? '' : 's'}</b> todavía en juego. Los siguientes llegan cuando terminen.`)
-          : tx(l, `⏳ No open pick right now. The next ones arrive with the next batch${at}.`, `⏳ Ahora no hay picks abiertos. Los siguientes llegan con la próxima tanda${at}.`),
-        tx(l, '📈 Your record: /stats · 🆘 Anything else: /support', '📈 Tu historial: /stats · 🆘 Otra cosa: /support'),
-      ].join('\n'),
-      { parse_mode: 'HTML' },
+    if (sub.status === 'active' && !sub.activated_at && !repo.hasEventType(sub.id, 'user.welcomed')) return sendWelcome(chatId, sub.id, l);
+    const withClip = !repo.hasEventSince(sub.id, 'reply.metrika', new Date(Date.now() - 86_400_000));
+    if (!withClip && repo.hasEventSince(sub.id, 'reply.metrika.text', new Date(Date.now() - 5 * 60_000))) return;
+    const html = metrikaReply(l);
+    const reply_markup = track(sub, { inline_keyboard: metrikaReplyButtons(l) });
+    const asText = async () => (await bot.api.sendMessage(chatId, html, { parse_mode: 'HTML', reply_markup, link_preview_options: { is_disabled: true } })).message_id;
+    const ok = await publisher.deliver(
+      sub,
+      null,
+      'text',
+      async () => (withClip ? await sendClip(chatId, l, { caption: html, parse_mode: 'HTML', reply_markup }, 'ai').then((m) => m.message_id, asText) : asText()),
+      { what: 'reply.metrika', clip: withClip },
     );
+    if (ok) repo.logEvent(sub.id, withClip ? 'reply.metrika' : 'reply.metrika.text', {});
   };
 
   // Free text: the answer to the country question, a testimonial we asked for, or anything else.

@@ -136,7 +136,11 @@ Example: `https://www.metrika.tips/?utm_source=telegram&utm_medium=bot&utm_campa
 2. A language is chosen → **the welcome and the first pick, right away**. Nothing stands between a newcomer and a pick.
 3. Then the country question, which is optional ("Ahora no"). A reply that is not a country (numbers, a sentence) is not saved as one: the member gets an answer instead.
 
-A member who writes anything we did not ask for ("dame un pronóstico") always gets an answer: the next pick if the rules allow one, otherwise why not now and when the next comes. Welcomes cut short by the older flow (it waited for the country answer) are sent once after a start.
+**When a member writes to the bot** (anything we did not ask for, such as "dame un pronóstico"), the bot does not chat (owner, 2026-12-07). It answers: "Aquí no respondo a mensajes. Si quieres hablar con una IA experta en apuestas deportivas, entra en metrika.tips", with the **Metrika Intelligence clip** and one button, **🚀 IR A METRIKA** (link tagged `chat_reply`), plus a line pointing to `/support` for problems. The clip goes at most once a day per member; later messages that day get the short text, at most every 5 minutes. Text in `metrikaReply` (`src/telegram/templates.ts`).
+
+The clip (`media/metrika-ai-es.mp4`, `media/metrika-ai.mp4`; 720 × 720, 11 s) shows the product's own splash and start screen: "METRIKA Intelligence 4.0", "¿Qué analizamos hoy?" with its three tools (EV+ Scanner, Live Pulse, Your Edge), then the button. `pnpm exec tsx scripts/ai-video.ts` renders it again (`stills` for one image per slide).
+
+Welcomes cut short by the older flow (it waited for the country answer) are sent once after a start.
 
 ## Funnel stages
 

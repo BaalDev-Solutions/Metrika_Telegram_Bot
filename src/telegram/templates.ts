@@ -182,6 +182,29 @@ export function activationButtons(l: Lang = 'es'): { text: string; url?: string;
   ];
 }
 
+/**
+ * The answer to anything a member writes that we did not ask for (owner's text, 2026-12-07): the bot
+ * does not chat; Metrika's AI at metrika.tips does. Sent with the Metrika Intelligence clip and one
+ * button. The support line is ours: someone with a payment problem must still find where to write.
+ */
+export function metrikaReply(l: Lang): string {
+  return [
+    tx(l, '🤖 <b>I don’t reply to messages here.</b>', '🤖 <b>Aquí no respondo a mensajes.</b>'),
+    '',
+    tx(
+      l,
+      'To talk with an <b>AI expert in sports betting</b>, go to <b>metrika.tips</b>',
+      'Si quieres hablar con una <b>IA experta en apuestas deportivas</b>, entra en <b>metrika.tips</b>',
+    ),
+    '',
+    tx(l, '🆘 A problem with the bot? /support', '🆘 ¿Un problema con el bot? /support'),
+  ].join('\n');
+}
+
+export function metrikaReplyButtons(l: Lang): { text: string; url: string }[][] {
+  return [[{ text: tx(l, '🚀 GO TO METRIKA', '🚀 IR A METRIKA'), url: utm('https://www.metrika.tips', 'chat_reply') }]];
+}
+
 /** The campaign tag of every metrika.tips link: the running bot's username, set once it is known. */
 let utmCampaign = 'metrika_publisher';
 export function setUtmBot(username: string | undefined): void {

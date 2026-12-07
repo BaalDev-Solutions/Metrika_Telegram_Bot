@@ -119,8 +119,22 @@ test('start: a member who writes instead of answering the country question gets 
   await say('Dame un pronóstico para hoy cuota 1,50 o más');
   const m = repo.getSubscriber(String(MEMBER))!;
   assert.equal(m.country ?? null, null, 'that is not a country');
-  const reply = calls.filter((c) => c.method === 'sendMessage').map((c) => String(c.payload.text));
-  assert.ok(reply.some((t) => t.includes('próxima tanda') || t.includes('en juego')), 'they are told when the next pick comes (none is open in this test)');
+  // The bot does not chat: it says so and points to Metrika's AI, with its clip and one button.
+  const reply = calls.find((c) => c.method === 'sendAnimation')!;
+  assert.ok(reply, 'the Metrika clip is sent');
+  assert.ok(String(reply.payload.caption).includes('Aquí no respondo a mensajes') && String(reply.payload.caption).includes('metrika.tips'));
+  const button = reply.payload.reply_markup.inline_keyboard[0][0];
+  assert.equal(button.text, '🚀 IR A METRIKA');
+  assert.ok(String(button.url).startsWith('https://www.metrika.tips/') && String(button.url).includes('utm_content=chat_reply'));
+  assert.equal(repo.getMedia('ai-clip:es:Metrika_Test_Bot'), 'CLIP_ID');
+  // Again within 30 seconds: no second reply. Later the same day: the short text, not the clip again.
+  calls.length = 0;
+  await say('hola?');
+  assert.equal(calls.filter((c) => c.method.startsWith('send')).length, 0);
+  (repo as any).db.exec(`UPDATE events SET created_at = datetime('now', '-10 minutes') WHERE type IN ('reply.free_text', 'reply.metrika')`);
+  await say('hola?');
+  assert.ok(!calls.some((c) => c.method === 'sendAnimation'), 'the clip only once a day');
+  assert.ok(calls.some((c) => c.method === 'sendMessage' && String(c.payload.text).includes('metrika.tips')));
   // A real country is still saved.
   await tap('lang:es', { message_id: 101, caption: 'x', animation: { file_id: 'CLIP_ID' } });
   repo.setAwaiting(m.id, 'country');
