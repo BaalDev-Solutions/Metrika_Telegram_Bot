@@ -509,3 +509,9 @@ test('random share: each member gets 2 picks of the batch, a different pair per 
   await publisher.sendOwedPicks();
   assert.equal(got.get('1')!.length, 2, 'still two from this batch');
 });
+
+test('pick post: no confidence line when the confidence is 0', async () => {
+  const { pickPost } = await import('../src/telegram/templates.js');
+  assert.ok(!pickPost(mk('z', 2, 0), 'https://www.metrika.tips', false, undefined, 'es').text.includes('Confianza'));
+  assert.ok(pickPost(mk('c', 2, 62), 'https://www.metrika.tips', false, undefined, 'es').text.includes('Confianza 62%'));
+});

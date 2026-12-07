@@ -259,7 +259,8 @@ export function pickPost(
   const lines = [
     ...(product ? [`⭐ <b>${esc(product.name)}</b>`, ''] : []),
     tx(l, `🚨 <b>Stake ${stakeLabel(pick, product?.kind === 'single')} | Odds ${pick.odds.toFixed(2)}</b>`, `🚨 <b>Stake ${stakeLabel(pick, product?.kind === 'single')} | Cuota ${pick.odds.toFixed(2)}</b>`),
-    tx(l, `📚 <b>Confidence ${pick.confidence}%</b>`, `📚 <b>Confianza ${pick.confidence}%</b>`),
+    // Never "Confianza 0%" (owner): without a confidence the line is left out.
+    ...(pick.confidence > 0 ? [tx(l, `📚 <b>Confidence ${pick.confidence}%</b>`, `📚 <b>Confianza ${pick.confidence}%</b>`)] : []),
     '',
     `👉 ${esc(pick.homeTeam)} vs ${esc(pick.awayTeam)} — ${esc(pick.market)}: ${esc(pick.selection)}`,
     `<i>${esc(pick.league)} · ${fmtDateTime(pick.kickoffAt, l)}</i>`,
