@@ -374,11 +374,13 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
 
   bot.command('start', async (ctx) => {
     if (!ctx.from) return;
-    const isNew = !repo.getSubscriber(String(ctx.chat.id));
+    const known = repo.getSubscriber(String(ctx.chat.id));
     const sub = repo.upsertSubscriber(String(ctx.chat.id), ctx.from.username ?? null);
     if (sub.banned) return; // blocked by an owner: no way back in
     const payload = ctx.match.trim();
-    if (isNew) {
+    // First /start here: a brand-new member, or one imported from ManyChat who has not been here yet.
+    const firstStart = !known || !repo.hasEventType(sub.id, 'user.joined');
+    if (firstStart) {
       repo.touchSubscriber(sub.id, {
         firstName: ctx.from.first_name,
         lastName: ctx.from.last_name,
@@ -388,7 +390,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       });
       // Where they came from: an invite link, a campaign tag (t.me/<bot>?start=<tag>), or directly.
       repo.setSource(sub.id, /^r[0-9a-f]+$/.test(payload) ? 'referral' : payload && !/^p\d+$/.test(payload) ? payload : 'direct');
-      repo.logEvent(sub.id, 'user.joined', { payload, tgLanguage: ctx.from.language_code });
+      repo.logEvent(sub.id, 'user.joined', { payload, tgLanguage: ctx.from.language_code, ...(known ? { source: sub.source } : {}) });
     }
     // Deep link from a summary line: /start p<publicationId> → point at the original pick.
     // Invite link: /start r<code> → remember who invited this user (counted once they choose a language).

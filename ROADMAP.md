@@ -14,7 +14,10 @@ What is left to do, in order. Updated 2026-12-07.
 Required:
 - [ ] Production bot in BotFather, following README → "Create the bot (BotFather)": name, username, picture and the intro clip `media/bot-intro.gif` by hand (description and bio set themselves); set `TELEGRAM_BOT_TOKEN` and `KUNFUPAY_SUCCESS_URL` in Render.
 - [ ] New Kunfupay API key in Render; delete the old one (it was shared in a chat).
-- [ ] `EXPORT_TOKEN` in Render, the same value as in the local `.env`, for the daily ticket review (`pnpm tickets`).
+- [ ] `EXPORT_TOKEN` in Render, the same value as in the local `.env`, for the daily ticket review (`pnpm tickets`) and the member import.
+- [ ] Run the service on the Einstein bot: disconnect Telegram in ManyChat, new token with `/revoke` in BotFather, token in Render.
+- [ ] Import the Einstein bot's 57,874 ManyChat members (`pnpm import:members`), silently: no language, nothing sent.
+- [ ] Invitation to the imported members (choose a language): the owner's text and go-ahead, after the legal texts. First to the 2,790 active in the last 30 days, then wider.
 - [ ] Legal texts: terms, privacy, 18+, responsible gambling; link them from the welcome and `/help`.
 - [ ] One full run on Render: `/start`, pick, result, a real purchase, `/admin`.
 - [ ] Confirm the Kunfupay webhook with that first real payment (registered; the dashboard's test button delivered nothing). Polling covers it meanwhile.

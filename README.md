@@ -94,6 +94,17 @@ Every day the owners read the new tickets with Claude Code, to find problems tha
 - Each ticket comes with its topic, status, answer and the member's context: language, join date, paid purchases and Premium. It never includes names, usernames or Telegram ids. Tickets from the owners' own accounts are marked `admin`.
 - The bot serves them at `GET /export/tickets`, only with `Authorization: Bearer <EXPORT_TOKEN>`. Without `EXPORT_TOKEN` in Render the route does not exist. The same value goes in the local `.env`; `BOT_URL` changes where it reads from.
 
+## Importing members (ManyChat)
+
+Members who started this same Telegram bot under ManyChat can be added to the bot's database. Only the bot a person started can message them, so this is useful only when the service runs on that bot's token.
+
+- Download the ManyChat export as CSV, outside the repository: it is members' personal data, and the repository is public.
+- `pnpm import:members <file.csv> --source einstein --dry-run` checks the file; without `--dry-run` it sends it to the live bot in batches of 2,000.
+- Columns used: `telegram_user_id` (required), `first_name`, `last_name`, `username`, `subscribed_at` (becomes the join date), `last_interaction` (last seen).
+- Imported members get **no language**, so the bot sends them nothing: no picks, broadcasts, recaps or win-backs. When one presses Start, the bot shows the language choice, then the welcome and a first pick, as for anyone new. Their first Start is logged as `user.joined`; their source stays the import tag.
+- Members already in the bot are left untouched, and running it again adds nobody twice.
+- The bot accepts it at `POST /import/members`, only with `Authorization: Bearer <EXPORT_TOKEN>`.
+
 ## METRIKA picks feed (ENGINE=metrika)
 
 1. In `https://www.metrika.tips/admin?tab=api-integrations` → **Metrika Telegram Bot** → **Credentials** → **Generate token**.

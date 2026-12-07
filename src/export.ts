@@ -30,7 +30,7 @@ export function ticketExportHandler(token: string, repo: Repo, adminIds: number[
 }
 
 /** Constant-time check of the bearer token (hashing first makes both sides the same length). */
-function authorized(headers: IncomingHttpHeaders, token: string): boolean {
+export function authorized(headers: IncomingHttpHeaders, token: string): boolean {
   if (!token) return false;
   const given = /^Bearer (.+)$/.exec(headers.authorization ?? '')?.[1] ?? '';
   const hash = (s: string) => createHash('sha256').update(s).digest();

@@ -99,6 +99,15 @@ export interface Job {
   attempts: number;
 }
 
+export interface ImportedMember {
+  externalId: string;
+  username: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  joinedAt: string | null; // 'YYYY-MM-DD HH:MM:SS'
+  lastSeenAt: string | null;
+}
+
 export interface TicketForReview {
   id: number;
   created_at: string;
@@ -288,6 +297,31 @@ export class Repo {
   }
 
   // Subscribers -------------------------------------------------------------
+
+  /**
+   * Adds members who started this Telegram bot elsewhere (a ManyChat export), in one transaction.
+   * They get no language, so nothing is sent to them until they press Start and choose one.
+   * Members already here are left untouched. Returns how many were added.
+   */
+  importMembers(rows: ImportedMember[], source: string): number {
+    const insert = this.db.prepare(
+      `INSERT INTO subscribers (external_id, username, first_name, last_name, source, created_at, last_seen_at, ref_code)
+       VALUES (?, ?, ?, ?, ?, COALESCE(?, datetime('now')), ?, lower(hex(randomblob(4))))
+       ON CONFLICT (channel, external_id) DO NOTHING`,
+    );
+    let added = 0;
+    this.db.exec('BEGIN');
+    try {
+      for (const r of rows) {
+        added += Number(insert.run(r.externalId, r.username, r.firstName, r.lastName, source, r.joinedAt, r.lastSeenAt).changes);
+      }
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+    return added;
+  }
 
   upsertSubscriber(externalId: string, username: string | null): Subscriber {
     this.db
