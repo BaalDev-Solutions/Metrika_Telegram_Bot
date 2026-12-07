@@ -41,6 +41,8 @@ export const config = {
   summaryMinRun: num('SUMMARY_MIN_RUN', 4),
   /** The user's own win run that starts a sale. */
   saleTriggerRun: num('SALE_TRIGGER_RUN', 3),
+  /** The sale goes only to members who have shown they bet; the others get a push to bet first. */
+  sellToBettorsOnly: (process.env.SELL_TO_BETTORS_ONLY ?? 'true') === 'true',
   summaryWindow: num('SUMMARY_WINDOW', 18),
   /** Free members never hold more than this many free picks without a result. */
   freePicksMaxOpen: num('FREE_PICKS_MAX_OPEN', 3),

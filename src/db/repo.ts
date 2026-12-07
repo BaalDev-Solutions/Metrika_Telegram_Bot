@@ -265,7 +265,7 @@ export class Repo {
       )
       .all(DEST) as Array<{ sid: number; bets: number; wins: number }>)
       bets.set(r.sid, { bets: r.bets, wins: r.wins });
-    const wonToo = new Set((this.db.prepare(`SELECT DISTINCT subscriber_id AS sid FROM events WHERE type = 'pick.won_too' AND subscriber_id IS NOT NULL`).all() as Array<{ sid: number }>).map((r) => r.sid));
+    const wonToo = new Set((this.db.prepare(`SELECT DISTINCT subscriber_id AS sid FROM events WHERE type IN ('pick.won_too', 'bet.confirmed') AND subscriber_id IS NOT NULL`).all() as Array<{ sid: number }>).map((r) => r.sid));
     // One-off products, plus every paid Premium period (a granted one, amount 0, is not a purchase).
     const purchases = new Map<number, number>();
     for (const r of this.db.prepare(`SELECT subscriber_id AS sid, COUNT(*) AS n FROM purchases WHERE status = 'paid' GROUP BY subscriber_id`).all() as Array<{ sid: number; n: number }>) purchases.set(r.sid, r.n);
@@ -290,7 +290,7 @@ export class Repo {
     return { members, bets, wonToo, purchases, premium, paidResults };
   }
 
-  /** Stores the members whose stage changed, and counts each move (from → to) for the day. */
+  /** Stores the members whose stage changed, counts each move (from → to) for the day, and logs it per member. */
   applyStages(changes: Array<{ id: number; from: number | null; to: number }>, day: string): void {
     if (changes.length === 0) return;
     const set = this.db.prepare(`UPDATE subscribers SET stage = ? WHERE id = ?`);
@@ -303,7 +303,10 @@ export class Repo {
     try {
       for (const c of changes) {
         set.run(c.to, c.id);
-        if (c.from !== null) moves.set(`${c.from}>${c.to}`, (moves.get(`${c.from}>${c.to}`) ?? 0) + 1); // the first time is not a move
+        if (c.from === null) continue; // the first placement is not a move
+        moves.set(`${c.from}>${c.to}`, (moves.get(`${c.from}>${c.to}`) ?? 0) + 1);
+        // A move inside the funnel is also kept per member, with its time: what the sales agent learns from.
+        if (c.from >= 1) this.logEvent(c.id, 'funnel.moved', { from: c.from, to: c.to });
       }
       for (const [k, n] of moves) {
         const [from, to] = k.split('>').map(Number);
@@ -444,6 +447,16 @@ export class Repo {
     return !!this.db
       .prepare(`SELECT 1 FROM events WHERE subscriber_id = ? AND type = ? AND json_extract(data, '$.' || ?) = ? LIMIT 1`)
       .get(subscriberId, type, field, value);
+  }
+
+  /** True when the member has ever told us they bet: "La juego" on a pick, "I won too", or "yes, I played them". */
+  hasBet(subscriberId: number): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM events WHERE subscriber_id = ?
+            AND (type IN ('pick.won_too', 'bet.confirmed') OR (type = 'pick.vote' AND json_extract(data, '$.vote') = 'like')) LIMIT 1`,
+      )
+      .get(subscriberId);
   }
 
   /** True when the member has an event of this type since `since`. */

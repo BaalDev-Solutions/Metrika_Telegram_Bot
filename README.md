@@ -152,7 +152,8 @@ Every member is in one of ten stages (owner's funnel, 2026-12-07; `src/core/funn
 - **`/funnel`** (owners): members in each stage, how many are not activated, how many left (and how many of those were buyers: lost clients), and today's moves between stages (for example `2→3`). The daily report carries a one-line summary. `/user` shows each member's stage.
 - Moves are counted per day (`funnel_moves`), so the funnel can be followed over time. A member's first placement is not a move.
 - A purchase is a paid one-off product or a paid Premium period; Premium granted by an owner is not. The thresholds are in `stageOf`.
-- Not built yet: acting differently per stage. Today the sale still starts after 3 wins in a row, whatever the stage.
+- **Acting by stage, so far** (`SELL_TO_BETTORS_ONLY`, default on): the sale after 3 wins in a row goes only to members who have shown they bet (the free winner, stage 3). A member who only watches gets one push to bet instead: their run and "Did you play them?" with **✅ Sí, los jugué** / **👀 Todavía no**, at most once every 3 days. "Yes" makes them a free winner and starts the sale if the run still holds; "Not yet" tells them to tap **👍 La juego** next time. The other stages still follow the older rules (see the table of actions in the blueprint).
+- **What the sales agent learns from.** The agent's job is to choose, for each member, the action most likely to move them to the next stage. So the bot records both sides from now on: every push carries the member's stage at that moment (`stage` in each `sent.*` event), and every move inside the funnel is logged per member with its time (`funnel.moved`, from and to).
 
 ## Groups
 

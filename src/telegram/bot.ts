@@ -410,6 +410,14 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     }
   });
 
+  // "Did you play them?" (the push to bet): the answer replaces the buttons.
+  bot.callbackQuery(/^bet:(yes|no)$/, async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat!.id));
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+    if (sub) await sales.answerBet(sub, ctx.match[1] === 'yes');
+  });
+
   bot.callbackQuery(/^interest:(\d+):(yes|no)$/, async (ctx) => {
     const sub = repo.getSubscriber(String(ctx.chat!.id));
     await ctx.answerCallbackQuery();

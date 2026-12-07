@@ -475,3 +475,58 @@ test('learning: decisions of the owners\' own accounts are ignored by the sales 
   repo.learningExcluded = ['999'];
   assert.equal(repo.armStats('product')[0]!.shown, 1);
 });
+
+test('sales: with bettors only, a watcher on a run gets a push to bet, and the sale starts when they say they play', async () => {
+  const { engine, publisher, repo, sub, log } = setup();
+  const sold: Sales = new Sales(repo, publisher, (publisher as any).sender, new SimulatedPayments(repo), () => Promise.resolve([mk(1.8, 75), mk(1.9, 74)]), {
+    triggerRun: 3, bettorsOnly: true, offerCap: 100, offerMinutes: 120, warmupDelayMs: 0, timeUnitMs: 60_000, experiments: TEST_EXPERIMENTS,
+  });
+  publisher.setListener(sold);
+  const win = async () => {
+    engine.generateBatch(10);
+    const [pick] = (await publisher.publishLatest()).selected;
+    await publisher.resolve({ pickId: pick!.id, status: 'won' });
+    await sold.processJobs(new Date(Date.now() + 1000));
+  };
+  for (let i = 0; i < 3; i++) await win();
+  assert.ok(!log.some((x) => x.startsWith('offer')), 'no sale to someone who has not shown they bet');
+  assert.ok(repo.hasEventSince(sub.id, 'nudge.bet', new Date(Date.now() - 60_000)), 'the push to bet went out');
+  assert.equal(repo.getSubscriberById(sub.id)!.state, 'free');
+  // A fourth win does not repeat the push (once every 3 days).
+  const texts = log.filter((x) => x === 'text').length;
+  await win();
+  assert.equal(log.filter((x) => x === 'text').length, texts, 'not repeated on the next win');
+
+  // "Not yet": told how to say it next time, still no sale.
+  await sold.answerBet(sub, false);
+  assert.ok(!log.some((x) => x.startsWith('offer')));
+  assert.equal(repo.hasBet(sub.id), false);
+
+  // "Yes, I played them": a free winner, and the run still holds → the sale starts.
+  await sold.answerBet(sub, true);
+  await sold.processJobs(new Date(Date.now() + 1000));
+  assert.equal(repo.hasBet(sub.id), true);
+  assert.ok(log.some((x) => x.startsWith('offer streak')), 'warm-up and offer');
+  await sold.answerBet(sub, true); // a second tap changes nothing
+  assert.equal(log.filter((x) => x.startsWith('offer')).length, 1);
+});
+
+test('sales: with bettors only, a member who tapped "La juego" goes straight to the sale', async () => {
+  const { engine, publisher, repo, sub, log } = setup();
+  const sold: Sales = new Sales(repo, publisher, (publisher as any).sender, new SimulatedPayments(repo), () => Promise.resolve([mk(1.8, 75), mk(1.9, 74)]), {
+    triggerRun: 3, bettorsOnly: true, offerCap: 100, offerMinutes: 120, warmupDelayMs: 0, timeUnitMs: 60_000, experiments: TEST_EXPERIMENTS,
+  });
+  publisher.setListener(sold);
+  for (let i = 0; i < 3; i++) {
+    engine.generateBatch(10);
+    const [pick] = (await publisher.publishLatest()).selected;
+    if (i === 0) repo.logEvent(sub.id, 'pick.vote', { pickId: pick!.id, vote: 'like' });
+    await publisher.resolve({ pickId: pick!.id, status: 'won' });
+    await sold.processJobs(new Date(Date.now() + 1000));
+  }
+  assert.ok(log.some((x) => x.startsWith('offer streak')));
+  assert.ok(!repo.hasEventSince(sub.id, 'nudge.bet', new Date(Date.now() - 60_000)));
+  // The offer is recorded with the member's stage at that moment.
+  const offer = repo.userEvents(sub.id).find((e) => e.type === 'sent.offer')!;
+  assert.ok('stage' in JSON.parse(offer.data));
+});

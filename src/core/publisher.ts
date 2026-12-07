@@ -746,7 +746,9 @@ export class Publisher {
     try {
       const messageId = await send();
       this.repo.insertDelivery({ publication_id: publicationId, subscriber_id: sub.id, kind, message_id: messageId });
-      if (kind !== 'text' || meta.what) this.repo.logEvent(sub.id, `sent.${kind}`, { publicationId, messageId, ...meta });
+      // Each push is recorded with the member's funnel stage at that moment: together with the stage
+      // changes (funnel.moved) it is what the sales agent learns from (which action moved whom).
+      if (kind !== 'text' || meta.what) this.repo.logEvent(sub.id, `sent.${kind}`, { publicationId, messageId, ...meta, stage: sub.stage ?? null });
       return true;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

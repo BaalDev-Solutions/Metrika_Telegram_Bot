@@ -37,6 +37,8 @@ Advised:
 
 ## Phase 3 — agent team (with Norman)
 
+Objective (owner, 2026-12-07): the sales agent is trained to choose, for each member, the best action to move them forward in the funnel (the 10 stages, README → Funnel stages). Its training data is recorded from now on: each push with the member's stage, each stage change per member.
+
 Blueprint: https://claude.ai/artifact/5Nofx7ht8Ky9WSdxHeSEFU (tab "Sales agent" for the per-member seller, tab "Agent team" for the whole team, harness, tools, rules and costs)
 
 - [ ] Team of five narrow agents on one affordable model: Sales, Retention, Creative, Analyst, Support. Models propose, code checks, only code reaches members.
@@ -56,7 +58,7 @@ Blueprint: https://claude.ai/artifact/5Nofx7ht8Ky9WSdxHeSEFU (tab "Sales agent" 
 
 ## Later, once the bot is optimised
 
-- [ ] Act by funnel stage (the 10 stages are worked out and shown in `/funnel`; the sales and retention rules do not use them yet).
+- [ ] Act by funnel stage. Done: the sale only for members who bet, and a push to bet for watchers. Missing: actions of their own for stage 2 (keeps betting), 9 (super buyer) and 10 (super disappointed), and stage-aware win-back and recap.
 - [ ] Engagement levels (Hot, Warm, …) are worked out member by member for the daily report: about 1 s with 45,000 members today, and it grows with each member's history. Move it to SQL like the funnel.
 
 - [ ] Several bots at once from one service. Every member already carries the bot they started (`subscribers.bot`); still to do: one poller per token, the member key per bot (one person can start two bots), and each pick, result and payment sent through the member's own bot.

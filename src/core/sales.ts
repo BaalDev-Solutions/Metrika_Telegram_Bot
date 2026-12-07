@@ -16,6 +16,11 @@ import { PAID_PRODUCTS, PRODUCTS, comboCandidates, formatPrice, getProduct, prod
 export interface SalesSettings {
   /** The user's own win run that triggers a sale (3 = after 3 wins in a row). */
   triggerRun: number;
+  /**
+   * Sell only to members who have shown they bet (funnel stage 3, the free winner). A member who
+   * only watches gets one push to bet when their run is long enough, not the sale. Default: off.
+   */
+  bettorsOnly?: boolean;
   /** Friends who must join with a user's link for one free STAKE 10. */
   referralsPerGift?: number;
   /** Real cap: the offer closes after this many purchases. */
@@ -234,8 +239,64 @@ export class Sales implements ResolutionListener {
       if (status !== 'won' || ['warming', 'recovery'].includes(sub.state) || this.repo.hasOpenOffer(sub.id)) continue;
       const run = this.publisher.userStats(sub.id).run;
       if (run < this.settings.triggerRun) continue;
+      // The sale is for the free winner (stage 3): someone who bets and is winning. A member who
+      // only watches (stage 1) is first pushed to bet; selling comes once they say they play.
+      if (this.settings.bettorsOnly && !this.repo.hasBet(sub.id)) {
+        await this.nudgeToBet(sub, run);
+        continue;
+      }
       this.startWarmUp(sub, run);
     }
+  }
+
+  // --- Stage 1 → 2: the push to bet -------------------------------------------------------
+
+  /**
+   * To a member on a winning run who has never said they bet: their run and one question,
+   * "did you play them?". At most once every 3 days, so a longer run does not repeat it.
+   */
+  private async nudgeToBet(sub: Subscriber, run: number): Promise<void> {
+    if (this.repo.hasEventSince(sub.id, 'nudge.bet', new Date(Date.now() - 3 * 86_400_000))) return;
+    const l = langOf(sub.language);
+    const html = [
+      tx(l, `🔥 <b>${run} WINS IN A ROW</b>`, `🔥 <b>${run} VICTORIAS SEGUIDAS</b>`),
+      tx(l, `Your last <b>${run} picks</b> won.`, `Tus últimos <b>${run} picks</b> han ganado.`),
+      '',
+      tx(l, '<b>Did you play them?</b>', '<b>¿Los jugaste?</b>'),
+    ].join('\n');
+    const ok = await this.publisher.deliver(
+      sub,
+      null,
+      'text',
+      () =>
+        this.sender.sendText(sub, html, [
+          { text: tx(l, '✅ Yes, I played them', '✅ Sí, los jugué'), data: 'bet:yes' },
+          { text: tx(l, '👀 Not yet', '👀 Todavía no'), data: 'bet:no' },
+        ]),
+      { what: 'nudge.bet', run },
+    );
+    if (ok) this.repo.logEvent(sub.id, 'nudge.bet', { run });
+  }
+
+  /**
+   * Answer to "did you play them?". Yes → they are a free winner: if the run still holds, this
+   * is the moment to sell. Not yet → how to tell us next time; no selling.
+   */
+  async answerBet(sub: Subscriber, yes: boolean): Promise<void> {
+    const l = langOf(sub.language);
+    const send = (html: string) => this.publisher.deliver(sub, null, 'text', () => this.sender.sendText(sub, html));
+    if (!yes) {
+      this.repo.logEvent(sub.id, 'bet.not_yet', {});
+      await send(tx(l, '👍 The next pick is on its way. When you play it, tap <b>👍 I’m in</b>.', '👍 El próximo pick está en camino. Cuando lo apuestes, pulsa <b>👍 La juego</b>.'));
+      return;
+    }
+    if (this.repo.hasEventSince(sub.id, 'bet.confirmed', new Date(Date.now() - 60_000))) return; // a second tap
+    this.repo.logEvent(sub.id, 'bet.confirmed', {});
+    const run = this.publisher.userStats(sub.id).run;
+    const fresh = this.repo.getSubscriberById(sub.id) ?? sub;
+    const canSell = run >= this.settings.triggerRun && !this.isPremium(fresh) && !this.repo.flag('sales_paused') && !['warming', 'recovery'].includes(fresh.state) && !this.repo.hasOpenOffer(fresh.id);
+    if (canSell) this.startWarmUp(fresh, run);
+    else await send(tx(l, '🙌 <b>Well played!</b> On to the next one.', '🙌 <b>¡Bien jugado!</b> Vamos a por el siguiente.'));
   }
 
   // --- Premium subscription ------------------------------------------------------------
