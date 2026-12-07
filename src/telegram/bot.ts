@@ -378,6 +378,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     const sub = repo.upsertSubscriber(String(ctx.chat.id), ctx.from.username ?? null);
     if (sub.banned) return; // blocked by an owner: no way back in
     const payload = ctx.match.trim();
+    if (ctx.me.username) repo.setBot(sub.id, ctx.me.username); // the bot they started, set once (imported members keep theirs)
     // First /start here: a brand-new member, or one imported from ManyChat who has not been here yet.
     const firstStart = !known || !repo.hasEventType(sub.id, 'user.joined');
     if (firstStart) {

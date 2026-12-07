@@ -7,15 +7,17 @@ export const IMPORT_BATCH_MAX = 10_000;
 
 /**
  * POST /import/members — adds members who started this Telegram bot before (a ManyChat export).
- * Only with `Authorization: Bearer <EXPORT_TOKEN>`. Body: { source, members: [{ telegram_user_id,
+ * Only with `Authorization: Bearer <EXPORT_TOKEN>`. Body: { source, bot, members: [{ telegram_user_id,
  * first_name, last_name, username, subscribed_at, last_interaction }] }.
  * Imported members get no language, so the bot sends them nothing until they press Start.
- * Members already in the bot are left as they are; running it twice adds nobody twice.
+ * `bot` is the username of the bot they started, kept on each member: with several bots running,
+ * it says which one can reach them. Members already in the bot are left as they are (their label
+ * too); running it twice adds nobody twice.
  */
 export function memberImportHandler(token: string, repo: Repo): WebhookHandler {
   return async (raw, headers) => {
     if (!authorized(headers, token)) return { status: 401, body: { error: 'Unauthorized' } };
-    let body: { source?: unknown; members?: unknown };
+    let body: { source?: unknown; bot?: unknown; members?: unknown };
     try {
       body = JSON.parse(raw.toString('utf8'));
     } catch {
@@ -23,6 +25,9 @@ export function memberImportHandler(token: string, repo: Repo): WebhookHandler {
     }
     const source = typeof body.source === 'string' && /^[a-z0-9_-]{1,32}$/.test(body.source) ? body.source : null;
     if (!source) return { status: 400, body: { error: 'source must be a short tag such as einstein' } };
+    // The bot these members started: only it can message them, so every imported member carries it.
+    const bot = typeof body.bot === 'string' && /^@?[a-z][a-z0-9_]{3,31}$/i.test(body.bot) ? body.bot.replace(/^@/, '').toLowerCase() : null;
+    if (!bot) return { status: 400, body: { error: "bot must be the username of the bot the members started, such as einstein_bot" } };
     if (!Array.isArray(body.members)) return { status: 400, body: { error: 'members must be a list' } };
     if (body.members.length > IMPORT_BATCH_MAX) return { status: 413, body: { error: `At most ${IMPORT_BATCH_MAX} members per request` } };
 
@@ -33,8 +38,8 @@ export function memberImportHandler(token: string, repo: Repo): WebhookHandler {
       if (row) rows.push(row);
       else invalid++;
     }
-    const added = repo.importMembers(rows, source);
-    return { status: 200, body: { received: body.members.length, added, existing: rows.length - added, invalid } };
+    const added = repo.importMembers(rows, source, bot);
+    return { status: 200, body: { bot, received: body.members.length, added, existing: rows.length - added, invalid } };
   };
 }
 

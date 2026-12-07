@@ -99,7 +99,8 @@ Every day the owners read the new tickets with Claude Code, to find problems tha
 Members who started this same Telegram bot under ManyChat can be added to the bot's database. Only the bot a person started can message them, so this is useful only when the service runs on that bot's token.
 
 - Download the ManyChat export as CSV, outside the repository: it is members' personal data, and the repository is public.
-- `pnpm import:members <file.csv> --source einstein --dry-run` checks the file; without `--dry-run` it sends it to the live bot in batches of 2,000.
+- `pnpm import:members <file.csv> --source einstein --bot <username> --dry-run` checks the file; without `--dry-run` it sends it to the live bot in batches of 2,000.
+- `--bot` is the username of the bot the members started. Each member keeps it in `subscribers.bot`, because only that bot can message them. The running bot stamps its own username on everyone who presses Start, once: a member's label never changes, so with several bots running at once each member stays tied to the bot they started.
 - Columns used: `telegram_user_id` (required), `first_name`, `last_name`, `username`, `subscribed_at` (becomes the join date), `last_interaction` (last seen).
 - Imported members get **no language**, so the bot sends them nothing: no picks, broadcasts, recaps or win-backs. When one presses Start, the bot shows the language choice, then the welcome and a first pick, as for anyone new. Their first Start is logged as `user.joined`; their source stays the import tag.
 - Members already in the bot are left untouched, and running it again adds nobody twice.

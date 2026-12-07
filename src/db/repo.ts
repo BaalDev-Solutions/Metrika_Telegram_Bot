@@ -10,6 +10,8 @@ export interface Subscriber {
   language: string | null;
   /** 1 = blocked by an owner; /start does not bring them back. */
   banned: number;
+  /** Username of the Telegram bot the member first started (only that bot can message them). */
+  bot?: string | null;
   status: 'active' | 'blocked';
   state: string;
   awaiting: string | null;
@@ -120,6 +122,7 @@ export interface TicketForReview {
   answered_at: string | null;
   member_id: number;
   external_id: string | null;
+  bot: string | null;
   language: string | null;
   member_since: string | null;
   purchases: number;
@@ -218,6 +221,11 @@ export class Repo {
   }
 
   /** Where the user came from; set once. */
+  /** Records the bot (username) the member first started. Set once: later bots never overwrite it. */
+  setBot(id: number, bot: string): void {
+    this.db.prepare(`UPDATE subscribers SET bot = ? WHERE id = ? AND bot IS NULL`).run(bot.toLowerCase(), id);
+  }
+
   setSource(id: number, source: string): void {
     this.db.prepare(`UPDATE subscribers SET source = ? WHERE id = ? AND source IS NULL`).run(source.slice(0, 64), id);
   }
@@ -299,21 +307,22 @@ export class Repo {
   // Subscribers -------------------------------------------------------------
 
   /**
-   * Adds members who started this Telegram bot elsewhere (a ManyChat export), in one transaction.
+   * Adds members who started a Telegram bot elsewhere (a ManyChat export), in one transaction,
+   * labelled with that bot (`bot`: its username), since only that bot can message them.
    * They get no language, so nothing is sent to them until they press Start and choose one.
    * Members already here are left untouched. Returns how many were added.
    */
-  importMembers(rows: ImportedMember[], source: string): number {
+  importMembers(rows: ImportedMember[], source: string, bot: string): number {
     const insert = this.db.prepare(
-      `INSERT INTO subscribers (external_id, username, first_name, last_name, source, created_at, last_seen_at, ref_code)
-       VALUES (?, ?, ?, ?, ?, COALESCE(?, datetime('now')), ?, lower(hex(randomblob(4))))
+      `INSERT INTO subscribers (external_id, username, first_name, last_name, source, bot, created_at, last_seen_at, ref_code)
+       VALUES (?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), ?, lower(hex(randomblob(4))))
        ON CONFLICT (channel, external_id) DO NOTHING`,
     );
     let added = 0;
     this.db.exec('BEGIN');
     try {
       for (const r of rows) {
-        added += Number(insert.run(r.externalId, r.username, r.firstName, r.lastName, source, r.joinedAt, r.lastSeenAt).changes);
+        added += Number(insert.run(r.externalId, r.username, r.firstName, r.lastName, source, bot, r.joinedAt, r.lastSeenAt).changes);
       }
       this.db.exec('COMMIT');
     } catch (e) {
@@ -1305,7 +1314,7 @@ export class Repo {
     return this.db
       .prepare(
         `SELECT t.id, t.created_at, t.category, t.text, t.has_media, t.status, t.answer, t.answered_by, t.answered_at,
-                t.subscriber_id AS member_id, s.external_id, s.language, s.created_at AS member_since,
+                t.subscriber_id AS member_id, s.external_id, s.bot, s.language, s.created_at AS member_since,
                 (SELECT COUNT(*) FROM purchases p WHERE p.subscriber_id = t.subscriber_id AND p.status = 'paid') AS purchases,
                 EXISTS (SELECT 1 FROM subscriptions u WHERE u.subscriber_id = t.subscriber_id AND u.ends_at > ?) AS premium
            FROM support_tickets t LEFT JOIN subscribers s ON s.id = t.subscriber_id

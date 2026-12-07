@@ -16,7 +16,7 @@ Required:
 - [ ] New Kunfupay API key in Render; delete the old one (it was shared in a chat).
 - [ ] `EXPORT_TOKEN` in Render, the same value as in the local `.env`, for the daily ticket review (`pnpm tickets`) and the member import.
 - [ ] Run the service on the Einstein bot: disconnect Telegram in ManyChat, new token with `/revoke` in BotFather, token in Render.
-- [ ] Import the Einstein bot's 57,874 ManyChat members (`pnpm import:members`), silently: no language, nothing sent.
+- [ ] Import the Einstein bot's 57,874 ManyChat members (`pnpm import:members --bot <einstein username>`), silently: no language, nothing sent. Each member keeps the bot they started (`subscribers.bot`).
 - [ ] Invitation to the imported members (choose a language): the owner's text and go-ahead, after the legal texts. First to the 2,790 active in the last 30 days, then wider.
 - [ ] Legal texts: terms, privacy, 18+, responsible gambling; link them from the welcome and `/help`.
 - [ ] One full run on Render: `/start`, pick, result, a real purchase, `/admin`.
@@ -54,6 +54,8 @@ Blueprint: https://claude.ai/artifact/5Nofx7ht8Ky9WSdxHeSEFU (tab "Sales agent" 
 - [ ] Pick cards: market names and the "RESULT" label come in Spanish for English members.
 
 ## Later, once the bot is optimised
+
+- [ ] Several bots at once from one service. Every member already carries the bot they started (`subscribers.bot`); still to do: one poller per token, the member key per bot (one person can start two bots), and each pick, result and payment sent through the member's own bot.
 
 - [ ] Public results channel (built, off: set `CHANNEL_ID` and restart).
 - [ ] Sales logic that uses each member's engagement score.

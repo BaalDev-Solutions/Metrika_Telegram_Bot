@@ -33,6 +33,7 @@ type Ticket = {
   status: string;
   answer: string | null;
   member_id: number;
+  bot: string | null;
   language: string | null;
   member_since: string | null;
   purchases: number;
@@ -68,6 +69,7 @@ if (byTopic.size) console.log([...byTopic].map(([k, n]) => `${k} ${n}`).join(' Â
 for (const t of data.tickets) {
   const who = [
     t.admin ? 'admin' : `member ${t.member_id}`,
+    t.bot ? `@${t.bot}` : null,
     t.language ?? '?',
     t.premium ? 'Premium' : null,
     t.purchases ? `${t.purchases} purchase${t.purchases > 1 ? 's' : ''}` : null,

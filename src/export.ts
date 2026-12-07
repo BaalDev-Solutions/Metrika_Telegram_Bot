@@ -8,7 +8,7 @@ import type { ReadHandler } from './webhooks.js';
  * Only with `Authorization: Bearer <EXPORT_TOKEN>`; any other request gets 401 and no data.
  * `since` is a date or date-time (UTC); without it, the last 24 hours.
  * No names, usernames or Telegram ids leave the bot: a member is a number, plus the context
- * that helps read the ticket (language, when they joined, paid purchases, Premium now).
+ * that helps read the ticket (the bot they started, language, when they joined, paid purchases, Premium now).
  * `admin: true` marks tickets written by the owners' own accounts (tests).
  */
 export function ticketExportHandler(token: string, repo: Repo, adminIds: number[], now: () => Date = () => new Date()): ReadHandler {
