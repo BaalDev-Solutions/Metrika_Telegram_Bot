@@ -2,6 +2,7 @@ import type { Repo, Subscriber } from '../db/repo.js';
 import type { Pick } from '../engine/types.js';
 import { getProduct } from './products.js';
 import { computeStats } from './stats.js';
+import { STAGES } from './funnel.js';
 import { resultUnits } from './units.js';
 
 /**
@@ -115,6 +116,7 @@ export function buildProfile(repo: Repo, sub: Subscriber, now = Date.now()): Use
 
   const subs = repo.userSubscriptions(sub.id);
   const tags: string[] = [];
+  if (sub.stage !== null && sub.stage !== undefined && STAGES[sub.stage]) tags.push(`stage ${sub.stage} · ${STAGES[sub.stage]!.name}`);
   if (sub.status === 'blocked') tags.push('blocked');
   if (repo.activeSubscription(sub.id)) tags.push('PREMIUM');
   else if (subs.length) tags.push('ex-Premium');

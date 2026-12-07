@@ -16,6 +16,8 @@ export interface Subscriber {
   activated_at?: string | null;
   /** The member's group (1 = sent first); everyone in a group gets the same picks of a batch. */
   grp?: number | null;
+  /** Funnel stage 0–10 (see core/funnel.ts); null until first worked out. */
+  stage?: number | null;
   status: 'active' | 'blocked';
   state: string;
   awaiting: string | null;
@@ -235,6 +237,93 @@ export class Repo {
   }
 
   /** Where the user came from; set once. */
+  // Funnel -----------------------------------------------------------------------------
+
+  /**
+   * What places each member in the funnel, read in a few passes over the whole database
+   * (never one query per member): bets they said they placed and how many of those won,
+   * purchases, paid Premium, and the results of their paid picks (newest first).
+   */
+  funnelFacts(now = new Date()): {
+    members: Array<{ id: number; status: string; language: string | null; stage: number | null }>;
+    bets: Map<number, { bets: number; wins: number }>;
+    wonToo: Set<number>;
+    purchases: Map<number, number>;
+    premium: Set<number>;
+    paidResults: Map<number, string[]>;
+  } {
+    const members = this.db.prepare(`SELECT id, status, language, stage FROM subscribers WHERE channel = ?`).all(DEST) as Array<{ id: number; status: string; language: string | null; stage: number | null }>;
+    // "👍 La juego" under a pick: the member's last tap on each pick counts (they can change their mind).
+    const bets = new Map<number, { bets: number; wins: number }>();
+    for (const r of this.db
+      .prepare(
+        `SELECT v.sid AS sid, COUNT(*) AS bets, COALESCE(SUM(p.status = 'won'), 0) AS wins
+           FROM (SELECT e.subscriber_id AS sid, json_extract(e.data, '$.pickId') AS pick, json_extract(e.data, '$.vote') AS vote, MAX(e.id) AS last
+                   FROM events e WHERE e.type = 'pick.vote' AND e.subscriber_id IS NOT NULL GROUP BY e.subscriber_id, pick) v
+           LEFT JOIN publications p ON p.pick_id = v.pick AND p.destination = ?
+          WHERE v.vote = 'like' GROUP BY v.sid`,
+      )
+      .all(DEST) as Array<{ sid: number; bets: number; wins: number }>)
+      bets.set(r.sid, { bets: r.bets, wins: r.wins });
+    const wonToo = new Set((this.db.prepare(`SELECT DISTINCT subscriber_id AS sid FROM events WHERE type = 'pick.won_too' AND subscriber_id IS NOT NULL`).all() as Array<{ sid: number }>).map((r) => r.sid));
+    // One-off products, plus every paid Premium period (a granted one, amount 0, is not a purchase).
+    const purchases = new Map<number, number>();
+    for (const r of this.db.prepare(`SELECT subscriber_id AS sid, COUNT(*) AS n FROM purchases WHERE status = 'paid' GROUP BY subscriber_id`).all() as Array<{ sid: number; n: number }>) purchases.set(r.sid, r.n);
+    const premium = new Set<number>();
+    for (const r of this.db.prepare(`SELECT subscriber_id AS sid, COUNT(*) AS n, MAX(ends_at) AS until FROM subscriptions WHERE amount > 0 GROUP BY subscriber_id`).all() as Array<{ sid: number; n: number; until: string }>) {
+      purchases.set(r.sid, (purchases.get(r.sid) ?? 0) + r.n);
+      if (r.until > now.toISOString()) premium.add(r.sid);
+    }
+    const paidResults = new Map<number, string[]>();
+    for (const r of this.db
+      .prepare(
+        `SELECT d.subscriber_id AS sid, p.status AS status
+           FROM publications p JOIN deliveries d ON d.publication_id = p.id AND d.kind = 'pick' AND d.message_id IS NOT NULL
+          WHERE p.product != 'free' AND p.status IN ('won', 'lost')
+          ORDER BY d.subscriber_id, p.resolved_at DESC, p.id DESC`,
+      )
+      .all() as Array<{ sid: number; status: string }>) {
+      const list = paidResults.get(r.sid);
+      if (list) list.push(r.status);
+      else paidResults.set(r.sid, [r.status]);
+    }
+    return { members, bets, wonToo, purchases, premium, paidResults };
+  }
+
+  /** Stores the members whose stage changed, and counts each move (from → to) for the day. */
+  applyStages(changes: Array<{ id: number; from: number | null; to: number }>, day: string): void {
+    if (changes.length === 0) return;
+    const set = this.db.prepare(`UPDATE subscribers SET stage = ? WHERE id = ?`);
+    const move = this.db.prepare(
+      `INSERT INTO funnel_moves (day, from_stage, to_stage, n) VALUES (?, ?, ?, ?)
+       ON CONFLICT (day, from_stage, to_stage) DO UPDATE SET n = n + excluded.n`,
+    );
+    const moves = new Map<string, number>();
+    this.db.exec('BEGIN');
+    try {
+      for (const c of changes) {
+        set.run(c.to, c.id);
+        if (c.from !== null) moves.set(`${c.from}>${c.to}`, (moves.get(`${c.from}>${c.to}`) ?? 0) + 1); // the first time is not a move
+      }
+      for (const [k, n] of moves) {
+        const [from, to] = k.split('>').map(Number);
+        move.run(day, from!, to!, n);
+      }
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+  }
+
+  /** Moves between stages on the days from `sinceDay` (YYYY-MM-DD) on, added up. */
+  funnelMoves(sinceDay: string): Array<{ from: number; to: number; n: number }> {
+    const rows = this.db
+      .prepare(`SELECT from_stage AS "from", to_stage AS "to", SUM(n) AS n FROM funnel_moves WHERE day >= ? GROUP BY from_stage, to_stage ORDER BY from_stage, to_stage`)
+      .all(sinceDay) as Array<{ from: number; to: number; n: number }>;
+    return rows.map((r) => ({ from: r.from, to: r.to, n: r.n }));
+  }
+
   // Groups -----------------------------------------------------------------------------
 
   /**

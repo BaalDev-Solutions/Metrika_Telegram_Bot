@@ -56,6 +56,9 @@ Blueprint: https://claude.ai/artifact/5Nofx7ht8Ky9WSdxHeSEFU (tab "Sales agent" 
 
 ## Later, once the bot is optimised
 
+- [ ] Act by funnel stage (the 10 stages are worked out and shown in `/funnel`; the sales and retention rules do not use them yet).
+- [ ] Engagement levels (Hot, Warm, …) are worked out member by member for the daily report: about 1 s with 45,000 members today, and it grows with each member's history. Move it to SQL like the funnel.
+
 - [ ] Several bots at once from one service. Every member already carries the bot they started (`subscribers.bot`); still to do: one poller per token, the member key per bot (one person can start two bots), and each pick, result and payment sent through the member's own bot.
 
 - [ ] Public results channel (built, off: set `CHANNEL_ID` and restart).

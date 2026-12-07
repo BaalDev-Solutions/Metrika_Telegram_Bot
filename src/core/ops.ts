@@ -1,3 +1,4 @@
+import { funnelLine, refreshFunnel } from './funnel.js';
 import type { Repo } from '../db/repo.js';
 import type { AdminStats } from './adminStats.js';
 import { engagementBoard } from './engagement.js';
@@ -33,6 +34,7 @@ export class Ops {
       '',
       `👥 Subscribers: <b>${o.users.active}</b> · new today: <b>${o.users.newToday}</b> · 7 days: ${o.users.new7d}`,
       `🔥 Hot ${lv('hot')} · 🙂 Warm ${lv('warm')} · 🧊 Cold ${lv('cold')} · 💤 Dormant ${lv('dormant')} · 🌱 New ${lv('new')}`,
+      funnelLine(refreshFunnel(this.repo, now)),
       '',
       `🎯 Picks, last 7 days: <b>${o.picks.won7d}W-${o.picks.lost7d}L</b>` + (settled ? ` (${Math.round((o.picks.won7d / settled) * 100)}%)` : '') + ` · open: ${o.picks.open}`,
       `💰 Revenue today: ${money(o.revenue.today)} · 7 days: ${money(o.revenue.d7)}`,

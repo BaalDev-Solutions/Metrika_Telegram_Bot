@@ -130,6 +130,30 @@ Every link to metrika.tips the bot sends is tagged, so Metrika's analytics count
 
 Example: `https://www.metrika.tips/?utm_source=telegram&utm_medium=bot&utm_campaign=apuestas_deportivass_bot&utm_content=activation`
 
+## Funnel stages
+
+Every member is in one of ten stages (owner's funnel, 2026-12-07; `src/core/funnel.ts`). The stage says what we should be doing with that member, and every sales or retention feature should name the stage it serves.
+
+| Stage | Who | What to do |
+| --- | --- | --- |
+| 0 · Not activated | Imported, not sent the promo yet | Activate (`/activate`) |
+| 1 · Watching | Gets picks, never said they bet | Push them to bet and interact |
+| 2 · Places free bets | Tapped **👍 La juego** on a pick | Keep them betting until they win |
+| 3 · Free winner | A pick they played won (or they tapped **I won too**) | Push them to buy when they are happy enough |
+| 4 · New buyer | One purchase, its pick still open | — |
+| 5 · Happy new buyer | One purchase, the paid pick won | Push them to buy again |
+| 6 · Disappointed new buyer | One purchase, the paid pick lost | Make them win and trust us again |
+| 7 · Happy repeat buyer | Two purchases or more, the last paid pick won | Push them toward higher-priced products |
+| 8 · Disappointed repeat buyer | Two purchases or more, the last paid pick lost | Make them win and trust us again |
+| 9 · Super buyer | Pays for Premium, or 3+ purchases | Loyal customer: take care of him |
+| 10 · Super disappointed | Two purchases or more, the last two paid picks lost | Free picks to win him back, other services |
+
+- Worked out from what the bot already records (taps, results, purchases, paid Premium), for every member in one pass, every 10 minutes and whenever `/funnel` is opened. With 57,872 members it takes about 0.1 s.
+- **`/funnel`** (owners): members in each stage, how many are not activated, how many left (and how many of those were buyers: lost clients), and today's moves between stages (for example `2→3`). The daily report carries a one-line summary. `/user` shows each member's stage.
+- Moves are counted per day (`funnel_moves`), so the funnel can be followed over time. A member's first placement is not a move.
+- A purchase is a paid one-off product or a paid Premium period; Premium granted by an owner is not. The thresholds are in `stageOf`.
+- Not built yet: acting differently per stage. Today the sale still starts after 3 wins in a row, whatever the stage.
+
 ## Groups
 
 Picks go out **by group** (owner's decision, 2026-12-07; `GROUP_SIZE`, default 5,000; 0 = a different set per member, as before).

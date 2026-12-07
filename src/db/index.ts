@@ -308,6 +308,15 @@ export function openDb(path: string): DB {
   addColumn(db, 'subscribers', 'bot', 'TEXT'); // username of the Telegram bot the member first started (set once)
   addColumn(db, 'subscribers', 'activated_at', 'TEXT'); // when an imported member was sent the activation promo
   addColumn(db, 'subscribers', 'grp', 'INTEGER'); // the member's group (1 = sent first); see Repo.regroup
+  addColumn(db, 'subscribers', 'stage', 'INTEGER'); // funnel stage 0–10 (see core/funnel.ts), refreshed every few minutes
+  // How many members moved from one funnel stage to another, per day: how the funnel is going.
+  db.exec(`CREATE TABLE IF NOT EXISTS funnel_moves (
+    day        TEXT NOT NULL,
+    from_stage INTEGER NOT NULL,
+    to_stage   INTEGER NOT NULL,
+    n          INTEGER NOT NULL,
+    PRIMARY KEY (day, from_stage, to_stage)
+  )`);
   db.exec(`CREATE INDEX IF NOT EXISTS subscribers_grp ON subscribers (grp)`);
   db.exec(`CREATE INDEX IF NOT EXISTS purchases_sub ON purchases (subscriber_id, status)`);
   // Access periods paid by a recurring agreement point to it.

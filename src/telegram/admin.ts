@@ -9,6 +9,7 @@ import type { Repo, Subscriber } from '../db/repo.js';
 import { getPlan } from '../core/plans.js';
 import { getProduct } from '../core/products.js';
 import { isOwner } from '../config.js';
+import { funnelMessage, refreshFunnel } from '../core/funnel.js';
 
 /**
  * Admin panel: /admin opens one dashboard message; its buttons switch section by editing
@@ -293,6 +294,7 @@ export function adminViews(deps: Pick<AdminDeps, 'repo' | 'stats' | 'runtime'>):
         '<b>Messages</b>',
         '/broadcast &lt;text&gt; — message to every active user (asks to confirm)',
         '/activate — send the promo and 3 picks to imported members, wave by wave (asks to confirm)',
+        '/funnel — members in each of the 10 funnel stages, and today\'s moves',
         '/groups — the groups picks are sent by: members and record of each',
         '/simsub — test: play Kunfupay for your own subscription (renewal, failure, dispute…)',
         '',
@@ -310,6 +312,12 @@ export function adminViews(deps: Pick<AdminDeps, 'repo' | 'stats' | 'runtime'>):
 export function registerAdminPanel(bot: Bot, deps: AdminDeps): void {
   const { repo, publisher, sender } = deps;
   const show = adminViews(deps);
+
+  // How the funnel is going: members in each stage, who left, and today's moves between stages.
+  bot.command('funnel', async (ctx) => {
+    if (!isOwner(ctx.from?.id)) return;
+    await ctx.reply(funnelMessage(refreshFunnel(repo)), { parse_mode: 'HTML' });
+  });
 
   // Picks go out by group: everyone in a group gets the same picks of a batch. Size and record of each.
   bot.command('groups', async (ctx) => {

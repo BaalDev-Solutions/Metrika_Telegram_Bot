@@ -20,6 +20,7 @@ import { kunfupayWebhookHandler } from './payments/webhookServer.js';
 import { startWebhookServer, type ReadHandler, type WebhookHandler } from './webhooks.js';
 import { ticketExportHandler } from './export.js';
 import { memberImportHandler } from './import.js';
+import { refreshFunnel } from './core/funnel.js';
 import { metrikaWebhookHandler } from './engine/metrikaWebhook.js';
 import { Publisher, type Sender } from './core/publisher.js';
 import { createTelegramBot } from './telegram/bot.js';
@@ -175,6 +176,16 @@ const reconcile = async () => {
 };
 setInterval(reconcile, 60_000);
 setTimeout(reconcile, 5_000);
+// Every member's funnel stage, worked out again every 10 minutes (and whenever an owner opens /funnel).
+const funnel = () => {
+  try {
+    refreshFunnel(repo);
+  } catch (e) {
+    console.error('funnel refresh failed', e instanceof Error ? e.message : e);
+  }
+};
+setInterval(funnel, 10 * 60_000);
+setTimeout(funnel, 30_000);
 publisher.setListener(sales);
 if (kunfupay) {
   const kp = kunfupay;
