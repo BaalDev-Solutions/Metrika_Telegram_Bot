@@ -31,8 +31,13 @@ export interface ActivationReport {
  * A wave starts only with at least 3 picks that can be bet on, and stops if they run out.
  * Nothing runs by itself: an owner starts each wave with /activate.
  */
+/** A progress line in the log every this many members, so a wave can be followed from Render. */
+const LOG_EVERY = 500;
+
 export class Activation {
   private runningSince: number | null = null;
+  /** The wave running now, as it goes (members done so far, activated, blocked, failed, picks). */
+  private current: (ActivationReport & { done: number }) | null = null;
 
   constructor(
     private readonly repo: Repo,
@@ -44,6 +49,11 @@ export class Activation {
 
   get running(): boolean {
     return this.runningSince !== null;
+  }
+
+  /** How far the running wave is, or null when none runs. */
+  get progress(): (ActivationReport & { done: number }) | null {
+    return this.current ? { ...this.current } : null;
   }
 
   /** Picks that could go out right now. */
@@ -61,7 +71,11 @@ export class Activation {
     if (this.running) throw new Error('A wave is already running');
     this.runningSince = now();
     const members = this.repo.pendingActivation(bot, days);
-    const report: ActivationReport = { planned: members.length, sent: 0, blocked: 0, failed: 0, picks: 0 };
+    const report: ActivationReport & { done: number } = { planned: members.length, done: 0, sent: 0, blocked: 0, failed: 0, picks: 0 };
+    this.current = report;
+    const log = () =>
+      console.log(`activation @${bot}: ${report.done}/${report.planned} · activated ${report.sent} · blocked ${report.blocked} · failed ${report.failed} · picks ${report.picks}${report.stopped ? ` · stopped: ${report.stopped}` : ''}`);
+    console.log(`activation @${bot}: wave of ${members.length} started (${days === null ? 'everyone' : `seen in the last ${days} days`})`);
     try {
       // New picks first become publications for everybody, so the activated get the same posts and results.
       await this.publisher.publishLatest().catch(() => undefined);
@@ -70,6 +84,8 @@ export class Activation {
       let caption = await this.promo();
       let fetchedAt = now();
       for (const m of members) {
+        if (report.done > 0 && report.done % LOG_EVERY === 0) log();
+        report.done++;
         if (now() - fetchedAt > REFRESH_MS) {
           // A batch that arrives mid-wave is first published for everybody, as the regular check does.
           await this.publisher.publishLatest().catch(() => undefined);
@@ -81,6 +97,7 @@ export class Activation {
         // Only picks already published for everybody: a pick first sent here would never reach the others.
         const picks = this.publisher.eligible(raw, now()).filter((p) => this.repo.getPublicationByPick(p.id)?.audience === 'all');
         if (picks.length < ACTIVATION_PICKS) {
+          report.done--; // this member was not reached
           report.stopped = `only ${picks.length} pick${picks.length === 1 ? '' : 's'} can be bet on now; run it again after the next batch`;
           break;
         }
@@ -105,9 +122,12 @@ export class Activation {
         report.sent++;
         report.picks += sent.length;
       }
-      return report;
+      log();
+      const { done: _done, ...final } = report;
+      return final;
     } finally {
       this.runningSince = null;
+      this.current = null;
     }
   }
 }

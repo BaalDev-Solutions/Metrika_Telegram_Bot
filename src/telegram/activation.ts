@@ -30,7 +30,7 @@ export function registerActivation(bot: Bot, repo: Repo, activation: Activation,
     const text = [
       `🚀 <b>ACTIVATION</b> · @${username}`,
       '',
-      `Imported members who never pressed Start here. Each gets the promo (Spanish clip, text, two buttons) and ${ACTIVATION_PICKS} random picks, then picks in Spanish like everybody.`,
+      `Members imported from ManyChat: they started this bot before, so it can write to them, and have not pressed Start since the switch. Each gets the promo (Spanish clip, text, two buttons) and ${ACTIVATION_PICKS} random picks, then picks in Spanish like everybody.`,
       '',
       `• Seen in the last 30 days: <b>${fmt(c.d30)}</b>`,
       `• Last 90 days: <b>${fmt(c.d90)}</b>`,
@@ -41,7 +41,14 @@ export function registerActivation(bot: Bot, repo: Repo, activation: Activation,
       open >= ACTIVATION_PICKS
         ? `🎯 Picks that can be bet on now: <b>${open}</b>`
         : `⚠️ Only <b>${open}</b> pick${open === 1 ? '' : 's'} can be bet on now; a wave needs ${ACTIVATION_PICKS}. Wait for the next batch.`,
-      ...(activation.running ? ['', '⏳ A wave is running now.'] : []),
+      ...(activation.running
+        ? (() => {
+            const p = activation.progress;
+            return p
+              ? ['', `⏳ <b>Wave running:</b> ${fmt(p.done)} of ${fmt(p.planned)} done · ${fmt(p.sent)} activated · ${fmt(p.blocked)} had blocked the bot · ${fmt(p.picks)} picks sent`]
+              : ['', '⏳ A wave is running now.'];
+          })()
+        : []),
     ].join('\n');
     const kb = new InlineKeyboard().text('👀 Preview (sent to you)', 'actv:preview').row();
     if (open >= ACTIVATION_PICKS && !activation.running) {
