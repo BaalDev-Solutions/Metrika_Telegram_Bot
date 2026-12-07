@@ -27,14 +27,14 @@ function setup(open: Pick[], blocked: string[] = []) {
     sendPick: async (s, p) => (picks.push(`${s.external_id}:${p.id}:${s.language}`), ++n),
     sendResult: noop, sendSummary: noop, sendOffer: noop, sendImage: noop, sendPlans: noop, sendShareable: noop, sendText: noop,
   };
-  const engine = { name: 'fake', getLatestBatch: async () => null, getPick: async () => null, getOpenPicks: async () => open, getRecord: async () => ({ settled: 18, wins: 11, losses: 7, hitRate: 61, roiPct: 20.3 }) } as any;
-  const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 2, minLeadMinutes: 30, summaryMinRun: 99, summaryWindow: 18 });
+  const engine = { name: 'fake', getLatestBatch: async () => null, getPick: async () => null, getOpenPicks: async () => [...open], getRecord: async () => ({ settled: 18, wins: 11, losses: 7, hitRate: 61, roiPct: 20.3 }) } as any;
+  const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 2, randomPerMember: true, minLeadMinutes: 30, summaryMinRun: 99, summaryWindow: 18, freeLimits: { maxOpen: 3, waitForResults: true } }); // as live
   const activation = new Activation(repo, publisher, engine, async (sub, caption) => {
     if (blocked.includes(sub.external_id)) throw new Error("Call to 'sendAnimation' failed! (403: Forbidden: bot was blocked by the user)");
     promos.push(`${sub.external_id}:${caption.slice(0, 40)}`);
     return ++n;
   });
-  return { repo, activation, picks, promos };
+  return { repo, activation, picks, promos, publisher };
 }
 
 test('activation: promo then 3 picks in Spanish, most recently active first, each member once', async () => {
@@ -89,4 +89,43 @@ test('activation promo: live record, positive ROI only, under the caption limit'
   assert.ok(!activationPromo(null, 'es').includes('📊'));
   const visible = text.replace(/<[^>]+>/g, '');
   assert.ok([...visible].length <= 1024 && visible.length <= 1024, `caption is ${visible.length} characters`);
+});
+
+test('activation: a batch that arrives mid-wave is published for everybody, never as a private pick', async () => {
+  const open = [mk('p1'), mk('p2'), mk('p3')];
+  const { repo, activation } = setup(open);
+  repo.importMembers([member('1', daysAgo(1)), member('2', daysAgo(2))], 'einstein', BOT);
+  let t = Date.now();
+  let calls = 0;
+  const report = await activation.run(BOT, null, () => {
+    // After the first member, three minutes pass and a new batch appears.
+    if (++calls === 4 && open.length === 3) {
+      t += 3 * 60_000;
+      open.splice(0, 3, mk('n1'), mk('n2'), mk('n3'));
+    }
+    return t;
+  });
+  assert.equal(report.sent, 2);
+  for (const id of ['p1', 'p2', 'p3', 'n1', 'n2', 'n3']) {
+    const pub = repo.getPublicationByPick(id);
+    if (pub) assert.equal(pub.audience, 'all', `${id} is published for everybody`);
+  }
+  assert.ok(repo.getPublicationByPick('n1'), 'the new batch was published');
+});
+
+test('activation: nobody ends up with more than 3 open picks', async () => {
+  const { repo, activation, picks, publisher } = setup([mk('p1'), mk('p2'), mk('p3'), mk('p4')]);
+  repo.importMembers([member('1', daysAgo(1))], 'einstein', BOT);
+  // A regular publish reached them a moment before the wave did: one pick already open.
+  const m = repo.getSubscriber('1')!;
+  repo.setLanguage(m.id, 'es');
+  const pubId = repo.insertPublication(mk('p4'), 'b1', 'free', 'all');
+  repo.insertDelivery({ publication_id: pubId, subscriber_id: m.id, kind: 'pick', message_id: 1 });
+  const sent = await publisher.sendWelcomePicks(repo.getSubscriber('1')!, 3, [mk('p1'), mk('p2'), mk('p3')]);
+  assert.equal(sent.length, 2, '1 open + 2 new = 3');
+  assert.equal(repo.openPicksOf(m.id).free, 3);
+  assert.equal(picks.length, 2);
+  // Full: nothing more goes out.
+  assert.equal((await publisher.sendWelcomePicks(repo.getSubscriber('1')!, 3, [mk('p1'), mk('p2'), mk('p3')])).length, 0);
+  void activation;
 });

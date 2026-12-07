@@ -351,10 +351,16 @@ export class Publisher {
 
   /**
    * Up to `n` of the given picks for one member, always in the member's own random order
-   * (random share), skipping any they already have. Published picks are reused, so results
+   * (random share), skipping any they already have, and never past the open-pick limit. Published picks are reused, so results
    * reach them like everybody else. Stops if the member turns out to have blocked the bot.
    */
   async sendWelcomePicks(sub: Subscriber, n: number, picks: Pick[], meta: Record<string, unknown> = {}): Promise<Pick[]> {
+    // The free-pick limits hold here too: never more than `maxOpen` open picks (3), none while a paid one is pending.
+    const f = this.settings.freeLimits;
+    if (f && !this.repo.activeSubscription(sub.id)) {
+      const open = this.repo.openPicksOf(sub.id);
+      n = open.paid > 0 ? 0 : Math.min(n, Math.max(0, f.maxOpen - open.free));
+    }
     const ordered = [...picks].sort((a, b) => memberOrder(sub.id, a.id) - memberOrder(sub.id, b.id));
     const sent: Pick[] = [];
     for (const pick of ordered) {

@@ -71,11 +71,15 @@ export class Activation {
       let fetchedAt = now();
       for (const m of members) {
         if (now() - fetchedAt > REFRESH_MS) {
+          // A batch that arrives mid-wave is first published for everybody, as the regular check does.
+          await this.publisher.publishLatest().catch(() => undefined);
+          await this.publisher.publishMissed().catch(() => undefined);
           raw = await this.publisher.openPicks().catch(() => raw);
           caption = await this.promo();
           fetchedAt = now();
         }
-        const picks = this.publisher.eligible(raw, now());
+        // Only picks already published for everybody: a pick first sent here would never reach the others.
+        const picks = this.publisher.eligible(raw, now()).filter((p) => this.repo.getPublicationByPick(p.id)?.audience === 'all');
         if (picks.length < ACTIVATION_PICKS) {
           report.stopped = `only ${picks.length} pick${picks.length === 1 ? '' : 's'} can be bet on now; run it again after the next batch`;
           break;
