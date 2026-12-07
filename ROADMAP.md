@@ -1,6 +1,6 @@
 # Roadmap
 
-What is left to do, in order. Updated 2026-12-06.
+What is left to do, in order. Updated 2026-12-07.
 
 ## Where we are
 
@@ -14,6 +14,7 @@ What is left to do, in order. Updated 2026-12-06.
 Required:
 - [ ] Production bot in BotFather, following README → "Create the bot (BotFather)": name, username, picture and the intro clip `media/bot-intro.gif` by hand (description and bio set themselves); set `TELEGRAM_BOT_TOKEN` and `KUNFUPAY_SUCCESS_URL` in Render.
 - [ ] New Kunfupay API key in Render; delete the old one (it was shared in a chat).
+- [ ] `EXPORT_TOKEN` in Render, the same value as in the local `.env`, for the daily ticket review (`pnpm tickets`).
 - [ ] Legal texts: terms, privacy, 18+, responsible gambling; link them from the welcome and `/help`.
 - [ ] One full run on Render: `/start`, pick, result, a real purchase, `/admin`.
 - [ ] Confirm the Kunfupay webhook with that first real payment (registered; the dashboard's test button delivered nothing). Polling covers it meanwhile.
@@ -21,7 +22,7 @@ Required:
 Advised:
 - [ ] Automatic copy of the database off Render every few hours.
 - [ ] Render failure notifications to email or Slack.
-- [ ] Confirm the GitHub repository is private.
+- [ ] Make the GitHub repository private: it is public (checked 2026-12-07). No secrets are in its history.
 
 ## Phase 2 — data in Metrika's Supabase
 
@@ -60,7 +61,7 @@ Blueprint: https://claude.ai/artifact/5Nofx7ht8Ky9WSdxHeSEFU (tab "Sales agent" 
 
 ## Open decisions
 
-- Who answers support tickets.
+- Who answers single tickets. Members write them with `/support`; the owners review them every day with `pnpm tickets` to find problems (decided 2026-12-07).
 - Whether to keep the 1-day pass.
 - Marketing copy and tactics: the owner writes these himself.
 

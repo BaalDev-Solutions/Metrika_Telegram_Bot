@@ -99,6 +99,24 @@ export interface Job {
   attempts: number;
 }
 
+export interface TicketForReview {
+  id: number;
+  created_at: string;
+  category: string;
+  text: string;
+  has_media: number;
+  status: 'open' | 'answered' | 'closed';
+  answer: string | null;
+  answered_by: string | null;
+  answered_at: string | null;
+  member_id: number;
+  external_id: string | null;
+  language: string | null;
+  member_since: string | null;
+  purchases: number;
+  premium: number;
+}
+
 export interface SupportTicket {
   id: number;
   subscriber_id: number;
@@ -1243,6 +1261,23 @@ export class Repo {
     return this.db
       .prepare(`SELECT * FROM support_tickets WHERE subscriber_id = ? ORDER BY id DESC LIMIT ?`)
       .all(subscriberId, limit) as unknown as SupportTicket[];
+  }
+
+  /**
+   * Tickets written since `since` (UTC, 'YYYY-MM-DD HH:MM:SS'), oldest first, for the daily review.
+   * Member context without names or Telegram ids: language, when they joined, paid purchases, Premium now.
+   */
+  ticketsSince(since: string, now = new Date()): TicketForReview[] {
+    return this.db
+      .prepare(
+        `SELECT t.id, t.created_at, t.category, t.text, t.has_media, t.status, t.answer, t.answered_by, t.answered_at,
+                t.subscriber_id AS member_id, s.external_id, s.language, s.created_at AS member_since,
+                (SELECT COUNT(*) FROM purchases p WHERE p.subscriber_id = t.subscriber_id AND p.status = 'paid') AS purchases,
+                EXISTS (SELECT 1 FROM subscriptions u WHERE u.subscriber_id = t.subscriber_id AND u.ends_at > ?) AS premium
+           FROM support_tickets t LEFT JOIN subscribers s ON s.id = t.subscriber_id
+          WHERE t.created_at >= ? ORDER BY t.id`,
+      )
+      .all(now.toISOString(), since) as unknown as TicketForReview[];
   }
 
   closeTicket(id: number): void {

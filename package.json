@@ -9,7 +9,8 @@
     "start": "tsx src/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test test/*.test.ts",
-    "kunfupay:setup": "tsx scripts/kunfupay-setup.ts"
+    "kunfupay:setup": "tsx scripts/kunfupay-setup.ts",
+    "tickets": "tsx scripts/tickets.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",

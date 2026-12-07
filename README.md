@@ -85,6 +85,15 @@ Money is always shown as real vs test (simulated payments).
 - `/tickets` lists tickets waiting for an answer; `/admin` → Overview shows how many.
 - **Support agent (drafts), disabled for now:** it is the bot's only AI call and stays off until `SUPPORT_AI_DRAFTS=true` and `ANTHROPIC_API_KEY` are both set. When on, each ticket also gets a drafted answer (Claude Opus 5.5, `src/core/supportAgent.ts`) sent to the owners with **✅ Send** (as drafted), **✏️ Edit** (copy, change, send) and **✋ I'll answer**. Nothing reaches the member without an owner's tap. The agent uses fixed facts about the bot (built from the catalogue) and the member's own data, never promises refunds, never sells, flags gambling harm, and marks tickets a person should answer. While it is off, tickets reach the owners without a draft and they answer by hand.
 
+### Daily ticket review
+
+Every day the owners read the new tickets with Claude Code, to find problems that repeat.
+
+- `pnpm tickets` downloads the last 24 hours of tickets from the live bot; `pnpm tickets 7` the last 7 days; `pnpm tickets 2026-12-01` since that date.
+- It prints them grouped by topic and saves `data/tickets/<date>.json`. That folder is git-ignored: tickets are members' own words.
+- Each ticket comes with its topic, status, answer and the member's context: language, join date, paid purchases and Premium. It never includes names, usernames or Telegram ids. Tickets from the owners' own accounts are marked `admin`.
+- The bot serves them at `GET /export/tickets`, only with `Authorization: Bearer <EXPORT_TOKEN>`. Without `EXPORT_TOKEN` in Render the route does not exist. The same value goes in the local `.env`; `BOT_URL` changes where it reads from.
+
 ## METRIKA picks feed (ENGINE=metrika)
 
 1. In `https://www.metrika.tips/admin?tab=api-integrations` → **Metrika Telegram Bot** → **Credentials** → **Generate token**.

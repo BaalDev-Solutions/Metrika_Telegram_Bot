@@ -24,6 +24,8 @@ export const config = {
   /** Language requested from Metrika for analysis, cards and tickets. */
   metrikaLang: process.env.METRIKA_LANG ?? 'en',
   dbPath: process.env.DB_PATH ?? 'data/publisher.db',
+  /** Bearer token for GET /export/tickets (the daily ticket review, `pnpm tickets`). Empty = no export. Never commit it. */
+  exportToken: process.env.EXPORT_TOKEN ?? '',
   minOdds: num('MIN_ODDS', 1.4),
   picksPerBatch: num('PICKS_PER_BATCH', 2),
   /** Each member without Premium gets PICKS_PER_BATCH picks of the batch chosen at random (a different set per member). */

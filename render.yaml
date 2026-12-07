@@ -43,6 +43,8 @@ services:
         sync: false
       - key: METRIKA_WEBHOOK_SECRET
         sync: false
+      - key: EXPORT_TOKEN # the daily ticket review (pnpm tickets); same value in the local .env
+        sync: false
       - key: KUNFUPAY_API_KEY
         sync: false
       - key: KUNFUPAY_WEBHOOK_SECRET

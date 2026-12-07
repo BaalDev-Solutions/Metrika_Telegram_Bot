@@ -16,7 +16,8 @@ import { KunfupayPayments, SimulatedPayments } from './payments/index.js';
 import { KunfupayClient } from './payments/kunfupay.js';
 import { streakCardPng } from './images/streakCard.js';
 import { kunfupayWebhookHandler } from './payments/webhookServer.js';
-import { startWebhookServer, type WebhookHandler } from './webhooks.js';
+import { startWebhookServer, type ReadHandler, type WebhookHandler } from './webhooks.js';
+import { ticketExportHandler } from './export.js';
 import { metrikaWebhookHandler } from './engine/metrikaWebhook.js';
 import { Publisher, type Sender } from './core/publisher.js';
 import { createTelegramBot } from './telegram/bot.js';
@@ -209,7 +210,10 @@ if (config.engine === 'metrika' && config.metrikaWebhookSecret) {
   webhookRoutes['/webhooks/metrika'] = metrikaWebhookHandler(config.metrikaWebhookSecret, repo, publisher);
 }
 // Always started: a hosted web service must listen on its port, and /healthz answers the host's check.
-startWebhookServer(config.webhookPort, webhookRoutes);
+// The daily ticket review reads tickets here (`pnpm tickets`), only with EXPORT_TOKEN.
+const readRoutes: Record<string, ReadHandler> = {};
+if (config.exportToken) readRoutes['/export/tickets'] = ticketExportHandler(config.exportToken, repo, config.adminIds);
+startWebhookServer(config.webhookPort, webhookRoutes, readRoutes);
 
 // With a real engine, check for new batches and results now and every 5 minutes (fallback for webhooks).
 if (config.engine !== 'mock') {
