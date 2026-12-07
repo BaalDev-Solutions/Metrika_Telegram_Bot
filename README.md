@@ -137,7 +137,7 @@ What a visitor sees before pressing Start decides whether they start. A new bot 
 
    The texts live in `src/telegram/templates.ts` (`botDescription`, `botShortDescription`, `commandMenu`). Change them there, never in BotFather: the bot overwrites BotFather's text at the next start.
 4. By hand in BotFather (`/mybots` → the bot → **Edit Bot**), because the bot cannot set these:
-   - **Edit Botpic**: `assets/brand/metrika-icon.png`.
+   - **Edit Botpic**: `media/bot-avatar.png` (640 × 640, the white mark on brand green, safe inside Telegram's circle; `pnpm exec tsx scripts/bot-avatar.ts` renders it again).
    - **Edit Description Picture**: send `media/bot-intro.gif` (or `media/bot-intro.mp4`, sharper; fall back to the GIF if it is refused). It plays muted, in a loop, above the description. `/empty` removes it.
 5. Check it from an account that has never opened the bot: the description screen only shows in an empty chat.
 
