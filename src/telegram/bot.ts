@@ -11,9 +11,12 @@ const SAMPLE_CARD = fileURLToPath(new URL('../../assets/sample-card.png', import
 // Intro video of the welcome: drop assets/intro-es.mp4 and assets/intro-en.mp4 (or one assets/intro.mp4 for both).
 // No file, no video. Telegram's id of the upload is kept so the file is sent only once per restart.
 const introFileIds = new Map<string, string>();
-// Shown with the language choice on a member's first /start. Telegram does not accept this clip as the
-// description picture, so it plays here instead: an MP4 without sound, sent as an animation (muted, loops).
-const START_CLIP = fileURLToPath(new URL('../../media/bot-intro.mp4', import.meta.url));
+// The intro clip, in English and Spanish: on a member's first /start (BotFather does not accept it as the
+// description picture) and with the activation promo. MP4 without sound, sent as an animation (muted, loops).
+const INTRO_CLIPS: Record<'en' | 'es', string> = {
+  en: fileURLToPath(new URL('../../media/bot-intro.mp4', import.meta.url)),
+  es: fileURLToPath(new URL('../../media/bot-intro-es.mp4', import.meta.url)),
+};
 const introVideoPath = (l: string): string | null => {
   for (const name of [`intro-${l}.mp4`, 'intro.mp4']) {
     const p = fileURLToPath(new URL(`../../assets/${name}`, import.meta.url));
@@ -26,6 +29,8 @@ import type { ChannelSender, Publisher, Sender } from '../core/publisher.js';
 import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
 import { MockEngine } from '../engine/mockEngine.js';
 import { config, isAdmin } from '../config.js';
+import { Activation } from '../core/activation.js';
+import { registerActivation } from './activation.js';
 import type { Sales } from '../core/sales.js';
 import type { AdminStats } from '../core/adminStats.js';
 import { registerAdminPanel, type AdminDeps } from './admin.js';
@@ -44,6 +49,7 @@ import { inviteCardPng } from '../images/inviteCard.js';
 import { PRODUCTS, formatPrice } from '../core/products.js';
 import {
   LANGUAGES,
+  activationButtons,
   commandMenu,
   utm,
   planLabel,
@@ -114,6 +120,49 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       repo.logEvent(sub.id, 'user.unblocked', {});
     }
   });
+
+  /** The language buttons of /start. */
+  const languageKeyboard = () => {
+    const kb = new InlineKeyboard();
+    LANGUAGES.forEach((l, i) => {
+      kb.text(l.label, `lang:${l.code}`);
+      if (i % 2 === 1) kb.row();
+    });
+    return kb;
+  };
+
+  /**
+   * Sends the intro clip with a caption and buttons. Uploaded once, then reused by file id; a file
+   * id belongs to one bot, so it is cached per bot and language, and uploaded again if refused.
+   */
+  const sendClip = async (
+    chatId: number | string,
+    l: 'en' | 'es',
+    other: { caption: string; parse_mode?: 'HTML'; reply_markup?: InlineKeyboard | { inline_keyboard: { text: string; url?: string; callback_data?: string }[][] } },
+  ) => {
+    const file = INTRO_CLIPS[l];
+    if (!existsSync(file)) throw new Error(`intro clip missing: ${file}`);
+    const key = `intro-clip:${l}:${bot.botInfo.username}`;
+    const send = (clip: string | InputFile) => bot.api.sendAnimation(chatId, clip, other as never);
+    const cached = repo.getMedia(key);
+    const sent = cached
+      ? await send(cached).catch((e) => {
+          if (!/wrong file identifier|file reference|invalid file|wrong remote file/i.test(e instanceof Error ? e.message : String(e))) throw e;
+          repo.deleteMedia(key);
+          return send(new InputFile(file));
+        })
+      : await send(new InputFile(file));
+    if (sent.animation && sent.animation.file_id !== cached) repo.setMedia(key, sent.animation.file_id);
+    return sent;
+  };
+
+  // Imported members (ManyChat): the promo with the Spanish clip and 3 picks, wave by wave (/activate).
+  const activation = new Activation(repo, publisher, engine, async (sub, caption) =>
+    (await sendClip(sub.external_id, 'es', { caption, parse_mode: 'HTML', reply_markup: { inline_keyboard: activationButtons('es') } })).message_id,
+  );
+  registerActivation(bot, repo, activation, (chatId, caption) =>
+    sendClip(chatId, 'es', { caption, parse_mode: 'HTML', reply_markup: { inline_keyboard: activationButtons('es') } }),
+  );
 
   /** The user's invite link: t.me/<bot>?start=r<code>. */
   const inviteLink = (sub: { ref_code: string | null }) => `https://t.me/${bot.botInfo.username}?start=r${sub.ref_code ?? ''}`;
@@ -410,27 +459,24 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       if (!messageId) return ctx.reply(tx(L(ctx), 'This pick was sent before you joined.', 'Este pick se envió antes de que te unieras.'));
       return ctx.reply(tx(L(ctx), '👆 This is the pick', '👆 Este es el pick'), { reply_parameters: { message_id: messageId } });
     }
-    const kb = new InlineKeyboard();
-    LANGUAGES.forEach((l, i) => {
-      kb.text(l.label, `lang:${l.code}`);
-      if (i % 2 === 1) kb.row();
-    });
     const greeting = '👋 Welcome to Metrika Picks!\n\nChoose your language · Elige tu idioma:';
-    // First /start: the intro clip with the language buttons under it. Later ones: the text only,
-    // so the clip is never shown twice. A file id belongs to one bot, so it is cached per bot.
-    if (firstStart && existsSync(START_CLIP)) {
-      const key = `start-clip:${ctx.me.username}`;
-      const send = (clip: string | InputFile) => ctx.replyWithAnimation(clip, { caption: greeting, reply_markup: kb });
+    // First /start: the intro clip (Spanish for Telegram apps in Spanish) with the language buttons
+    // under it. Later ones: the text only, so the clip is never shown twice.
+    if (firstStart) {
       try {
-        const cached = repo.getMedia(key);
-        const sent = await (cached ? send(cached).catch(() => (repo.deleteMedia(key), send(new InputFile(START_CLIP)))) : send(new InputFile(START_CLIP)));
-        if (sent.animation && repo.getMedia(key) !== sent.animation.file_id) repo.setMedia(key, sent.animation.file_id);
+        await sendClip(ctx.chat.id, ctx.from.language_code?.startsWith('es') ? 'es' : 'en', { caption: greeting, reply_markup: languageKeyboard() });
         return;
       } catch (e) {
         console.error('start clip failed', e instanceof Error ? e.message : e);
       }
     }
-    await ctx.reply(greeting, { reply_markup: kb });
+    await ctx.reply(greeting, { reply_markup: languageKeyboard() });
+  });
+
+  // "Cambia tu idioma" under the activation promo: the same language choice as /start.
+  bot.callbackQuery('act:lang', async (ctx) => {
+    await ctx.answerCallbackQuery();
+    await ctx.reply('🌍 Choose your language · Elige tu idioma:', { reply_markup: languageKeyboard() });
   });
 
   // Welcome: the real record, what they get, and a first pick right now. Sent once.

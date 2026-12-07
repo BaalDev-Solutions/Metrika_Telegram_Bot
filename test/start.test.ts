@@ -52,7 +52,7 @@ test('start: the first /start plays the intro clip with the language buttons; la
   assert.ok(clip, 'the intro clip is sent');
   assert.match(clip.payload.caption, /Choose your language · Elige tu idioma/);
   assert.equal(clip.payload.reply_markup.inline_keyboard.flat().length, 4, 'the four language buttons under the clip');
-  assert.equal(repo.getMedia('start-clip:Metrika_Test_Bot'), 'CLIP_ID', 'uploaded once, then reused by this bot');
+  assert.equal(repo.getMedia('intro-clip:es:Metrika_Test_Bot'), 'CLIP_ID', 'the Spanish clip for a Spanish app, uploaded once, then reused by this bot');
   assert.equal(repo.getSubscriber(String(MEMBER))!.bot, 'metrika_test_bot', 'the member keeps the bot they started');
 
   calls.length = 0;
@@ -80,4 +80,12 @@ test('start: an imported member sees the clip on their first /start and keeps th
   assert.equal(m.bot, 'einstein_test_bot');
   assert.equal(m.source, 'einstein');
   assert.ok(repo.hasEventType(m.id, 'user.joined'));
+});
+
+test('start: "Cambia tu idioma" under the promo shows the language choice', async () => {
+  const { calls, tap } = setup();
+  await tap('act:lang', { message_id: 101, caption: 'promo', animation: { file_id: 'CLIP_ID' } });
+  const picker = calls.find((c) => c.method === 'sendMessage');
+  assert.ok(picker && /Elige tu idioma/.test(picker.payload.text));
+  assert.equal(picker.payload.reply_markup.inline_keyboard.flat().length, 4);
 });

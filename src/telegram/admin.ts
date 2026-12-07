@@ -292,6 +292,7 @@ export function adminViews(deps: Pick<AdminDeps, 'repo' | 'stats' | 'runtime'>):
         '',
         '<b>Messages</b>',
         '/broadcast &lt;text&gt; — message to every active user (asks to confirm)',
+        '/activate — send the promo and 3 picks to imported members, wave by wave (asks to confirm)',
         '/simsub — test: play Kunfupay for your own subscription (renewal, failure, dispute…)',
         '',
         '<b>Other</b>',

@@ -106,6 +106,17 @@ Members who started this same Telegram bot under ManyChat can be added to the bo
 - Members already in the bot are left untouched, and running it again adds nobody twice.
 - The bot accepts it at `POST /import/members`, only with `Authorization: Bearer <EXPORT_TOKEN>`.
 
+### Activating imported members
+
+Imported members stay silent until an owner activates them, wave by wave, with **/activate** (owners only):
+
+- The panel shows how many are waiting, by how recently ManyChat saw them (30 days, 90 days, a year, everyone), how many are already activated, and how many picks can be bet on now. Only members of the bot that is running count: each member keeps the bot they started.
+- **👀 Preview** sends you the promo exactly as members get it. A wave starts only after a second tap, runs in the background, and ends with a report: activated, had blocked the bot, not reached.
+- Each member gets **the Spanish intro clip with the promo as its caption** (`activationPromo` in `src/telegram/templates.ts`, the owner's text) and two buttons, **🌐 Visita Metrika.tips Gratis** and **🌍 Cambia tu idioma**, then **3 open picks in their own random order**. From then on they are members in Spanish: picks, results and offers like everybody.
+- The record lines of the promo come from Metrika's live record when it is sent; the ROI only when positive.
+- A wave needs 3 picks that can be bet on, and stops if they run out (run it again after the next batch). Each member is activated once; a restart in the middle never sends anyone the promo twice. Members who blocked the bot are marked and never tried again.
+- About 4 messages per member: 2,790 members take about 8 minutes, all 57,874 about 2.5 hours.
+
 ## METRIKA picks feed (ENGINE=metrika)
 
 1. In `https://www.metrika.tips/admin?tab=api-integrations` → **Metrika Telegram Bot** → **Credentials** → **Generate token**.

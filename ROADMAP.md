@@ -17,7 +17,7 @@ Required:
 - [ ] `EXPORT_TOKEN` in Render, the same value as in the local `.env`, for the daily ticket review (`pnpm tickets`) and the member import.
 - [ ] Run the service on the Einstein bot: disconnect Telegram in ManyChat, new token with `/revoke` in BotFather, token in Render.
 - [ ] Import the Einstein bot's 57,874 ManyChat members (`pnpm import:members --bot <einstein username>`), silently: no language, nothing sent. Each member keeps the bot they started (`subscribers.bot`).
-- [ ] Invitation to the imported members (choose a language): the owner's text and go-ahead, after the legal texts. First to the 2,790 active in the last 30 days, then wider.
+- [ ] Activate the imported members with `/activate`, wave by wave (built: the owner's promo with the Spanish clip and two buttons, then 3 random picks). First the 2,790 seen in the last 30 days; wait 24 h and check blocks and /stop before the next wave. Legal texts first is the owner's call.
 - [ ] Legal texts: terms, privacy, 18+, responsible gambling; link them from the welcome and `/help`.
 - [ ] One full run on Render: `/start`, pick, result, a real purchase, `/admin`.
 - [ ] Confirm the Kunfupay webhook with that first real payment (registered; the dashboard's test button delivered nothing). Polling covers it meanwhile.

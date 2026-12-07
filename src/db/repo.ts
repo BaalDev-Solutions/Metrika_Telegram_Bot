@@ -12,6 +12,8 @@ export interface Subscriber {
   banned: number;
   /** Username of the Telegram bot the member first started (only that bot can message them). */
   bot?: string | null;
+  /** When an imported member was sent the activation promo. */
+  activated_at?: string | null;
   status: 'active' | 'blocked';
   state: string;
   awaiting: string | null;
@@ -221,6 +223,47 @@ export class Repo {
   }
 
   /** Where the user came from; set once. */
+  // Activation of imported members ----------------------------------------------------
+
+  /**
+   * Imported members of `bot` still waiting for the activation promo: never pressed Start here
+   * (no language, no user.joined), not activated, not blocked. Most recently active first.
+   * `days` keeps those seen in the last N days (ManyChat's last interaction); null = everyone.
+   */
+  pendingActivation(bot: string, days: number | null, limit = 1_000_000, now = new Date()): Subscriber[] {
+    const since = days === null ? '0000' : new Date(now.getTime() - days * 86_400_000).toISOString().replace('T', ' ').slice(0, 19);
+    return this.db
+      .prepare(
+        `SELECT s.* FROM subscribers s
+          WHERE s.channel = ? AND s.bot = ? AND s.language IS NULL AND s.activated_at IS NULL
+            AND s.status = 'active' AND s.banned = 0 AND COALESCE(s.last_seen_at, s.created_at) >= ?
+            AND NOT EXISTS (SELECT 1 FROM events e WHERE e.subscriber_id = s.id AND e.type = 'user.joined')
+          ORDER BY COALESCE(s.last_seen_at, s.created_at) DESC LIMIT ?`,
+      )
+      .all(DEST, bot.toLowerCase(), since, limit) as unknown as Subscriber[];
+  }
+
+  /** How many are waiting, by how recently ManyChat saw them: 30, 90, 365 days and everyone. */
+  activationCounts(bot: string, now = new Date()): { d30: number; d90: number; d365: number; all: number; activated: number } {
+    const ago = (d: number) => new Date(now.getTime() - d * 86_400_000).toISOString().replace('T', ' ').slice(0, 19);
+    const row = this.db
+      .prepare(
+        `SELECT SUM(seen >= ?) AS d30, SUM(seen >= ?) AS d90, SUM(seen >= ?) AS d365, COUNT(*) AS "all"
+           FROM (SELECT COALESCE(s.last_seen_at, s.created_at) AS seen FROM subscribers s
+                  WHERE s.channel = ? AND s.bot = ? AND s.language IS NULL AND s.activated_at IS NULL
+                    AND s.status = 'active' AND s.banned = 0
+                    AND NOT EXISTS (SELECT 1 FROM events e WHERE e.subscriber_id = s.id AND e.type = 'user.joined'))`,
+      )
+      .get(ago(30), ago(90), ago(365), DEST, bot.toLowerCase()) as Record<string, number | null>;
+    const activated = (this.db.prepare(`SELECT COUNT(*) AS n FROM subscribers WHERE bot = ? AND activated_at IS NOT NULL`).get(bot.toLowerCase()) as { n: number }).n;
+    return { d30: row.d30 ?? 0, d90: row.d90 ?? 0, d365: row.d365 ?? 0, all: row.all ?? 0, activated };
+  }
+
+  /** Marks the member as activated now; `false` clears it (the promo could not be sent, try again later). */
+  setActivated(id: number, on = true): void {
+    this.db.prepare(`UPDATE subscribers SET activated_at = CASE WHEN ? THEN datetime('now') ELSE NULL END WHERE id = ?`).run(on ? 1 : 0, id);
+  }
+
   /** Records the bot (username) the member first started. Set once: later bots never overwrite it. */
   setBot(id: number, bot: string): void {
     this.db.prepare(`UPDATE subscribers SET bot = ? WHERE id = ? AND bot IS NULL`).run(bot.toLowerCase(), id);

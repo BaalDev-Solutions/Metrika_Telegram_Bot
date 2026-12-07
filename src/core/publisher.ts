@@ -339,6 +339,35 @@ export class Publisher {
     return null;
   }
 
+  /** Every open pick of the engine, any batch. */
+  async openPicks(): Promise<Pick[]> {
+    return this.engine.getOpenPicks ? await this.engine.getOpenPicks() : ((await this.engine.getLatestBatch())?.picks ?? []);
+  }
+
+  /** The picks that can be sent right now: they pass the rules (minimum odds, kickoff far enough away). */
+  eligible(picks: Pick[], now = Date.now()): Pick[] {
+    return selectPicks(picks, { minOdds: this.settings.minOdds, count: picks.length, minLeadMinutes: this.settings.minLeadMinutes }, now);
+  }
+
+  /**
+   * Up to `n` of the given picks for one member, always in the member's own random order
+   * (random share), skipping any they already have. Published picks are reused, so results
+   * reach them like everybody else. Stops if the member turns out to have blocked the bot.
+   */
+  async sendWelcomePicks(sub: Subscriber, n: number, picks: Pick[], meta: Record<string, unknown> = {}): Promise<Pick[]> {
+    const ordered = [...picks].sort((a, b) => memberOrder(sub.id, a.id) - memberOrder(sub.id, b.id));
+    const sent: Pick[] = [];
+    for (const pick of ordered) {
+      if (sent.length >= n) break;
+      const pub = this.repo.getPublicationByPick(pick.id);
+      if (pub && (pub.status !== 'open' || this.repo.pickMessageId(pub.id, sub.id))) continue;
+      const publicationId = pub?.id ?? this.repo.insertPublication(pick, pick.batchId ?? 'welcome', 'free', 'direct');
+      if (await this.deliver(sub, publicationId, 'pick', () => this.sender.sendPick(sub, pick), { ...pickMeta(pick, 'free'), ...meta })) sent.push(pick);
+      else if (this.repo.getSubscriberById(sub.id)?.status === 'blocked') break;
+    }
+    return sent;
+  }
+
   /** The free-pick limits for one member (see PublisherSettings.freeLimits). Premium members have none. */
   mayGetFreePick(sub: Subscriber): boolean {
     const f = this.settings.freeLimits;

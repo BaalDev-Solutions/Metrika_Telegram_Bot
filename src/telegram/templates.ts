@@ -121,6 +121,68 @@ export function welcomeMessage(record: EngineRecord | null, perBatch: number, l:
 }
 
 /**
+ * The first message to members imported from ManyChat (owner's text, approved 2026-12-07): sent as
+ * the caption of the intro clip, then 3 picks follow. The record lines come from Metrika's live
+ * record at the moment of sending; without a record they are left out, and a ROI only when positive.
+ * Every claim here must stay provable. At most 1,024 characters (a caption's limit).
+ */
+export function activationPromo(record: EngineRecord | null, l: Lang = 'es'): string {
+  const roi = record?.roiPct !== undefined && record.roiPct > 0 ? record.roiPct.toFixed(1) : null;
+  return [
+    tx(l, '🤖 <b>THIS BOT IS NOW METRIKA AI</b>', '🤖 <b>ESTE BOT AHORA ES METRIKA IA</b>'),
+    '',
+    tx(
+      l,
+      'You joined this bot a while ago. From today you get <b>Metrika</b>\'s picks here, the AI that beats the bookies.',
+      'Hace un tiempo te uniste a este bot. Desde hoy aquí recibes los picks de <b>Metrika</b>, la IA que gana a las casas de apuestas.',
+    ),
+    '',
+    ...(record
+      ? [
+          tx(
+            l,
+            `📊 Our last <b>${record.settled}</b> picks: <b>${record.wins} won</b> · ${record.losses} lost`,
+            `📊 Nuestros últimos <b>${record.settled}</b> picks: <b>${record.wins} ganados</b> · ${record.losses} perdidos`,
+          ),
+          ...(roi ? [tx(l, `📈 <b>+${roi}%</b> return (ROI)`, `📈 <b>+${roi.replace('.', ',')}%</b> de rentabilidad (ROI)`)] : []),
+          '',
+        ]
+      : []),
+    tx(
+      l,
+      '❓ <b>Who built this AI?</b> Researchers from universities in the US and the UK, among them MIT and Berkeley, have worked on Metrika\'s calculation engine.',
+      '❓ <b>¿Quién ha creado esta IA?</b> Investigadores de universidades de EE. UU. y Reino Unido, entre ellas el MIT y Berkeley, han trabajado en el motor de cálculo de Metrika.',
+    ),
+    '',
+    tx(
+      l,
+      '🌐 At <b>metrika.tips</b> you have your sports analysis agent, fed with the same database Bet365 uses, which costs more than $20,000 a month.',
+      '🌐 En <b>metrika.tips</b> tienes tu agente de análisis deportivo, alimentado con la misma base de datos que usa Bet365, que cuesta más de 20.000 $ al mes.',
+    ),
+    '',
+    tx(
+      l,
+      '🧠 This AI knows everything about sport: it finds arbitrage opportunities, value bets and statistical errors in more than 20 sports.',
+      '🧠 Esta IA lo sabe todo sobre deporte: encuentra oportunidades de arbitraje, apuestas de valor y fallos estadísticos en más de 20 deportes.',
+    ),
+    '',
+    tx(l, '🎁 <b>To start, 3 free picks</b> 👇', '🎁 <b>Para empezar, 3 picks gratis</b> 👇'),
+    '',
+    tx(l, '🔕 Not interested? /stop', '🔕 ¿No te interesa? /stop'),
+    tx(l, '🇪🇸 ¿Español? /start', '🇬🇧 English? /start'),
+    tx(l, '🔞 Over 18 only. Bet responsibly.', '🔞 Solo mayores de 18. Juega con responsabilidad.'),
+  ].join('\n');
+}
+
+/** The promo's buttons: Metrika's site (tagged for analytics) and the language choice. */
+export function activationButtons(l: Lang = 'es'): { text: string; url?: string; callback_data?: string }[][] {
+  return [
+    [{ text: tx(l, '🌐 Visit Metrika.tips for free', '🌐 Visita Metrika.tips Gratis'), url: utm('https://www.metrika.tips', 'activation') }],
+    [{ text: tx(l, '🌍 Change your language', '🌍 Cambia tu idioma'), callback_data: 'act:lang' }],
+  ];
+}
+
+/**
  * Tags links to metrika.tips so Metrika's analytics can count visits and signups that come
  * from the bot, and from which kind of message. No personal data goes in the link.
  */
