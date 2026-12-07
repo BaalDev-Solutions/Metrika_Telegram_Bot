@@ -156,6 +156,8 @@ What a visitor sees before pressing Start decides whether they start. A new bot 
 
 Every figure below is a public claim: keep it only while Metrika can prove it.
 
+Sources (owner, 2026-12-07): the +20% yield matches the ROI in Metrika's live record; the 8,000+ bets are tests run on Metrika, recorded in the metrika.tips database.
+
 **Bio** (limit 120 characters)
 
 | | |

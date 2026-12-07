@@ -88,7 +88,15 @@ if (config.payments === 'kunfupay') {
   kunfupay = new KunfupayPayments(new KunfupayClient(config.kunfupayApiKey, config.kunfupayApiUrl), repo, {
     productDescription: (offer) => `Metrika ${getProduct(offer.product_id)?.name ?? getPlan(offer.product_id)?.label ?? offer.product_id}`,
     storeId: config.kunfupayStoreId || undefined,
-    successUrl: config.kunfupaySuccessUrl || undefined,
+    // After paying, back to the chat of the bot that is running (t.me/<its username>): no setting needed,
+    // and it stays right when the token changes. Sent to Kunfupay with each checkout.
+    successUrl: () => {
+      try {
+        return `https://t.me/${bot.botInfo.username}`;
+      } catch {
+        return undefined; // not connected to Telegram yet
+      }
+    },
     subscription: {
       productId: config.kunfupaySubProductId,
       planIds: { 'premium-week': config.kunfupaySubWeeklyPlanId, 'premium-month': config.kunfupaySubMonthlyPlanId },

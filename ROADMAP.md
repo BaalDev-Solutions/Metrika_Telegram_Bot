@@ -12,8 +12,8 @@ What is left to do, in order. Updated 2026-12-07.
 ## Phase 1 — launch on Render with SQLite
 
 Required:
-- [ ] Production bot in BotFather, following README → "Create the bot (BotFather)": name, username, picture and the intro clip `media/bot-intro.gif` by hand (description and bio set themselves); set `TELEGRAM_BOT_TOKEN` and `KUNFUPAY_SUCCESS_URL` in Render.
-- [ ] New Kunfupay API key in Render; delete the old one (it was shared in a chat).
+- [ ] Production bot in BotFather, following README → "Create the bot (BotFather)": name, username, picture and the intro clip `media/bot-intro.gif` by hand (description and bio set themselves); set `TELEGRAM_BOT_TOKEN` in Render. Buyers return to the running bot after paying: the bot sends Kunfupay its own link with each checkout, no setting needed.
+- [ ] New Kunfupay API key in Render; delete the old one (it was shared in a chat). Owner's decision 2026-12-07: keep the current key for the moment.
 - [ ] `EXPORT_TOKEN` in Render, the same value as in the local `.env`, for the daily ticket review (`pnpm tickets`) and the member import.
 - [ ] Run the service on the Einstein bot: disconnect Telegram in ManyChat, new token with `/revoke` in BotFather, token in Render.
 - [ ] Import the Einstein bot's 57,874 ManyChat members (`pnpm import:members --bot <einstein username>`), silently: no language, nothing sent. Each member keeps the bot they started (`subscribers.bot`).

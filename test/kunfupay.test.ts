@@ -108,3 +108,16 @@ test('kunfupay subscriptions: session per member and plan, webhooks and polling 
   await kp.cancelRecurring(repo.getRecurringBySession('ss_1')!);
   assert.ok(calls.some((c) => c.method === 'POST' && c.path === '/api/v1/external/subscriptions/ss_1/cancel'));
 });
+
+test('kunfupay: each checkout sends the running bot as the return address', async () => {
+  const calls = fakeFetch(() => 'pending');
+  const { repo, sub, offer } = setup();
+  let bot = 'Apuestas_Test_Bot';
+  const kp = new KunfupayPayments(new KunfupayClient('kfp_test.key'), repo, { productDescription: () => 'x', successUrl: () => `https://t.me/${bot}` });
+  await kp.checkoutButton(offer, sub, 'Get it', 14.99);
+  assert.equal(calls.find((c) => c.method === 'POST')!.body.successUrl, 'https://t.me/Apuestas_Test_Bot');
+  bot = 'Other_Bot'; // after a token change, no setting to update
+  const other = repo.upsertSubscriber('999', null);
+  await kp.checkoutButton(offer, other, 'Get it', 14.99);
+  assert.equal(calls.filter((c) => c.method === 'POST').at(-1)!.body.successUrl, 'https://t.me/Other_Bot');
+});

@@ -57,5 +57,3 @@ services:
         sync: false
       - key: KUNFUPAY_SUB_MONTHLY_PLAN_ID
         sync: false
-      - key: KUNFUPAY_SUCCESS_URL
-        sync: false

@@ -116,8 +116,8 @@ export class KunfupayPayments implements PaymentProvider {
     private readonly repo: Repo,
     private readonly opts: {
       productDescription: (offer: Offer) => string;
-      /** Where Kunfupay sends the buyer after paying (back to the bot). */
-      successUrl?: string;
+      /** Where Kunfupay sends the buyer after paying: back to the bot's chat, asked at each checkout. */
+      successUrl?: () => string | undefined;
       /** The store one-time payments are sold from (several EUR stores need it named). */
       storeId?: string;
       /** Recurring Premium: the Kunfupay subscription product and the payment plan id of each of our plans. */
@@ -146,7 +146,7 @@ export class KunfupayPayments implements PaymentProvider {
       customerId: String(sub.id),
       externalReference: ref,
       metadata: { subscriberId: String(sub.id), planId: plan.id, offerId: String(offer.id) },
-      successUrl: this.opts.successUrl,
+      successUrl: this.opts.successUrl?.(),
       idempotencyKey: ref,
     });
     if (!session.checkoutUrl) throw new Error(`Kunfupay subscription session ${session.id} returned no checkoutUrl`);
@@ -204,7 +204,7 @@ export class KunfupayPayments implements PaymentProvider {
       description: this.opts.productDescription(offer),
       externalReference: ref,
       metadata: { offerId: String(offer.id), subscriberId: String(sub.id), productId: offer.product_id },
-      successUrl: this.opts.successUrl,
+      successUrl: this.opts.successUrl?.(),
       storeId: this.opts.storeId,
       idempotencyKey: ref,
     });
