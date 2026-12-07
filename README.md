@@ -138,7 +138,7 @@ What a visitor sees before pressing Start decides whether they start. A new bot 
    The texts live in `src/telegram/templates.ts` (`botDescription`, `botShortDescription`, `commandMenu`). Change them there, never in BotFather: the bot overwrites BotFather's text at the next start.
 4. By hand in BotFather (`/mybots` → the bot → **Edit Bot**), because the bot cannot set these:
    - **Edit Botpic**: `media/bot-avatar.png` (640 × 640, the white mark on brand green, safe inside Telegram's circle; `pnpm exec tsx scripts/bot-avatar.ts` renders it again).
-   - **Edit Description Picture**: send `media/bot-intro.gif` (or `media/bot-intro.mp4`, sharper; fall back to the GIF if it is refused). It plays muted, in a loop, above the description. `/empty` removes it.
+   - The intro clip is **not** set here: BotFather refuses it as the description picture. The bot plays it instead on a member's first `/start`, as a muted loop with the language buttons under it (`media/bot-intro.mp4`); later `/start`s get the text only.
 5. Check it from an account that has never opened the bot: the description screen only shows in an empty chat.
 
 ### Current profile
@@ -184,7 +184,7 @@ Here you get profitable, easy-to-follow bets every day.
 4. +20% VERIFIED YIELD · across 8,000+ bets
 5. YOUR FIRST PICK FREE · START button
 
-Telegram allows one clip per bot, not one per language. To change it: edit prototype C in `scripts/intro-prototypes.ts`, run `pnpm exec tsx scripts/intro-prototypes.ts C en`, copy `media/prototypes/proto-C-en.*` over `media/bot-intro.*` and upload it again in BotFather. Without `en` it renders the Spanish version. `media/bot-intro-preview.html` shows the clip inside a mock-up of the screen.
+It plays on a member's first `/start`, with the language buttons under it (BotFather refuses it as the description picture). One clip for everyone, in English. To change it: edit prototype C in `scripts/intro-prototypes.ts`, run `pnpm exec tsx scripts/intro-prototypes.ts C en`, copy `media/prototypes/proto-C-en.*` over `media/bot-intro.*`, commit and deploy: each bot uploads it again by itself. Without `en` it renders the Spanish version. `media/bot-intro-preview.html` shows the clip inside a mock-up of the screen.
 
 The welcome can also open with a video with sound: drop `assets/intro-es.mp4` and `assets/intro-en.mp4` (or one `assets/intro.mp4`) and it is sent before the welcome text.
 

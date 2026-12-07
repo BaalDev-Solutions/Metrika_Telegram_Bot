@@ -11,6 +11,9 @@ const SAMPLE_CARD = fileURLToPath(new URL('../../assets/sample-card.png', import
 // Intro video of the welcome: drop assets/intro-es.mp4 and assets/intro-en.mp4 (or one assets/intro.mp4 for both).
 // No file, no video. Telegram's id of the upload is kept so the file is sent only once per restart.
 const introFileIds = new Map<string, string>();
+// Shown with the language choice on a member's first /start. Telegram does not accept this clip as the
+// description picture, so it plays here instead: an MP4 without sound, sent as an animation (muted, loops).
+const START_CLIP = fileURLToPath(new URL('../../media/bot-intro.mp4', import.meta.url));
 const introVideoPath = (l: string): string | null => {
   for (const name of [`intro-${l}.mp4`, 'intro.mp4']) {
     const p = fileURLToPath(new URL(`../../assets/${name}`, import.meta.url));
@@ -412,7 +415,22 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       kb.text(l.label, `lang:${l.code}`);
       if (i % 2 === 1) kb.row();
     });
-    await ctx.reply('👋 Welcome to Metrika Picks!\n\nChoose your language · Elige tu idioma:', { reply_markup: kb });
+    const greeting = '👋 Welcome to Metrika Picks!\n\nChoose your language · Elige tu idioma:';
+    // First /start: the intro clip with the language buttons under it. Later ones: the text only,
+    // so the clip is never shown twice. A file id belongs to one bot, so it is cached per bot.
+    if (firstStart && existsSync(START_CLIP)) {
+      const key = `start-clip:${ctx.me.username}`;
+      const send = (clip: string | InputFile) => ctx.replyWithAnimation(clip, { caption: greeting, reply_markup: kb });
+      try {
+        const cached = repo.getMedia(key);
+        const sent = await (cached ? send(cached).catch(() => (repo.deleteMedia(key), send(new InputFile(START_CLIP)))) : send(new InputFile(START_CLIP)));
+        if (sent.animation && repo.getMedia(key) !== sent.animation.file_id) repo.setMedia(key, sent.animation.file_id);
+        return;
+      } catch (e) {
+        console.error('start clip failed', e instanceof Error ? e.message : e);
+      }
+    }
+    await ctx.reply(greeting, { reply_markup: kb });
   });
 
   // Welcome: the real record, what they get, and a first pick right now. Sent once.
@@ -486,11 +504,17 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     // Spoken today: English and Spanish. Other choices are served in English for now.
     const langSet = tx(l, `✅ Language set: ${label}`, `✅ Idioma: ${label}`) + (SUPPORTED.includes(code as Lang) ? '' : '\n\n(For now the bot speaks English.)');
     await ctx.answerCallbackQuery();
+    // The choice replaces the buttons. Under the intro clip it is the clip's caption, not a text.
+    const msg = ctx.callbackQuery.message;
+    const settle = (text: string) =>
+      (msg && 'caption' in msg && msg.caption !== undefined ? ctx.editMessageCaption({ caption: text }) : ctx.editMessageText(text)).catch((e) =>
+        console.error('language message not updated', e instanceof Error ? e.message : e),
+      );
     // The command menu in the language they chose (Telegram would otherwise use the app's language).
     await bot.api.setMyCommands(commandMenu(l, simulation), { scope: { type: 'chat', chat_id: ctx.chat!.id } }).catch(() => undefined);
     if (returning) {
       // Back after /stop: say so and send a pick right away, like a newcomer.
-      await ctx.editMessageText(langSet);
+      await settle(langSet);
       repo.logEvent(sub.id, 'user.returned', {});
       await ctx.reply(tx(l, '👋 <b>Welcome back!</b> Your picks are on again.', '👋 <b>¡Bienvenido de nuevo!</b> Tus picks vuelven a estar activos.'), { parse_mode: 'HTML' });
       await publisher.sendFirstPick(repo.getSubscriberById(sub.id)!).catch(() => null);
@@ -498,12 +522,12 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       return;
     }
     if (!firstTime) {
-      await ctx.editMessageText(langSet);
+      await settle(langSet);
       // Members from before the country question are asked the first time they pass through here.
       if (!sub.country) await askCountry(ctx.chat!.id, sub.id, l).catch(() => undefined);
       return;
     }
-    await ctx.editMessageText(langSet);
+    await settle(langSet);
     // First the country (they can skip it), then the welcome and the first pick.
     await askCountry(ctx.chat!.id, sub.id, l, true).catch(() => sendWelcome(ctx.chat!.id, sub.id, l));
   });
