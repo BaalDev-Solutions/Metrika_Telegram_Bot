@@ -182,6 +182,17 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
   // and the margin keeps it clear of Telegram's "too many requests".
   bot.api.config.use(apiThrottler({ global: { reservoir: 25, reservoirRefreshAmount: 25, reservoirRefreshInterval: 1000 } }));
   bot.api.config.use(autoRetry({ maxRetryAttempts: 3, maxDelaySeconds: 60 }));
+  // A tap made while the bot was restarting (or busy) reaches us after Telegram's deadline to
+  // acknowledge it. The acknowledgement then fails, but the tap itself is still good: without this
+  // the error stopped the handler half-way (a language chosen, and no welcome after it).
+  bot.api.config.use(async (prev, method, payload, signal) => {
+    try {
+      return await prev(method, payload, signal);
+    } catch (e) {
+      if (method === 'answerCallbackQuery' && /query is too old|query id is invalid/i.test(e instanceof Error ? e.message : String(e))) return { ok: true, result: true } as never;
+      throw e;
+    }
+  });
 
   const media = new MediaCache(repo);
   /** sendPhoto bound to a chat, in the shape MediaCache expects. */
