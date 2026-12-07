@@ -170,6 +170,8 @@ export class Activation {
         () => !!report.stopped,
       );
       log();
+      // How the wave went, kept for analytics.
+      this.repo.logEvent(null, 'system.wave', { bot, days, planned: report.planned, done: report.done, activated: report.sent, blocked: report.blocked, failed: report.failed, picks: report.picks, seconds: Math.round((now() - (this.runningSince ?? now())) / 1000), stopped: report.stopped ?? null });
       this.publisher.regroup(); // the newly activated join the groups for the next batch
       const { done: _done, ...final } = report;
       return final;

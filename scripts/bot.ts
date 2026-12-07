@@ -1,0 +1,143 @@
+/**
+ * Follow and steer the live bot from here (it reads the bot's own database through its owner API).
+ *   pnpm bot funnel            members in each funnel stage, who left, today's moves
+ *   pnpm bot activity [hours]  who interacted, and with which buttons, links and commands (default 24)
+ *   pnpm bot groups            size and record of each group
+ *   pnpm bot wave              a running activation wave, who is still waiting, open picks
+ *   pnpm bot overview          members, picks, revenue, Premium, the pause switches
+ *   pnpm bot system [hours]    every wave and broadcast: how many, how long, what failed
+ *   pnpm bot pause sales|picks      pnpm bot resume sales|picks
+ * Add --json for the raw answer (to build analytics on). Needs EXPORT_TOKEN in .env, the same as
+ * in Render; BOT_URL defaults to the Render service. Numbers only: no names or Telegram ids.
+ * Nothing here sends a message to a member.
+ */
+import 'dotenv/config';
+import { funnelMessage, type FunnelOverview } from '../src/core/funnel.js';
+
+const BOT_URL = (process.env.BOT_URL || 'https://metrika-telegram-bot.onrender.com').replace(/\/$/, '');
+const token = process.env.EXPORT_TOKEN ?? '';
+const args = process.argv.slice(2).filter((a) => a !== '--json');
+const json = process.argv.includes('--json');
+const [command, arg] = args;
+const n = (v: unknown) => Number(v ?? 0).toLocaleString('en-US');
+
+if (!token) fail('EXPORT_TOKEN is not set in .env (it must match the one in Render).');
+if (!command) fail('Usage: pnpm bot funnel | activity [hours] | groups | wave | overview | system [hours] | pause sales|picks | resume sales|picks   [--json]');
+
+function fail(message: string): never {
+  console.error(message);
+  process.exit(1);
+}
+
+async function call(path: string, body?: object): Promise<any> {
+  const res = await fetch(`${BOT_URL}${path}`, {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (res.status === 401) fail('The bot refused the token: EXPORT_TOKEN in .env must match the one in Render.');
+  if (res.status === 404) fail('The bot does not have this yet: it needs the latest code deployed, and EXPORT_TOKEN set in Render.');
+  if (!res.ok) fail(`The bot answered ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
+const pctOf = (base: number) => (v: number) => (base && v ? ` (${((v / base) * 100).toFixed(v / base < 0.1 ? 1 : 0)}%)` : '');
+
+switch (command) {
+  case 'funnel': {
+    const o = (await call('/owner/funnel')) as FunnelOverview;
+    console.log(json ? JSON.stringify(o, null, 2) : funnelMessage(o).replace(/<[^>]+>/g, ''));
+    break;
+  }
+  case 'activity': {
+    const a = await call(`/owner/activity?hours=${Number(arg) || 24}`);
+    if (json) {
+      console.log(JSON.stringify(a, null, 2));
+      break;
+    }
+    const pct = pctOf(a.activated);
+    console.log(`ACTIVITY · last ${a.hours} h`);
+    console.log(`Activated members: ${n(a.activated)}${a.activatedSince ? ` (${n(a.activatedSince)} in this period)` : ''}`);
+    console.log(`Did something: ${n(a.interacted)}${pct(a.interacted)}`);
+    console.log('\nButtons (members who tapped)');
+    for (const b of a.buttons) if (b.label !== 'other') console.log(`  ${b.label}: ${n(b.members)}${pct(b.members)} · ${n(b.taps)} taps`);
+    if (!a.buttons.length) console.log('  none yet');
+    console.log('\nLinks (members who tapped)');
+    for (const l of a.links) console.log(`  ${l.kind}: ${n(l.members)}${pct(l.members)} · ${n(l.taps)} taps`);
+    if (!a.links.length) console.log('  not counted: links do not go through the bot yet (LINK_BASE_URL)');
+    console.log(`\nCommands: ${a.commands.map((c: any) => `/${c.command} ${n(c.members)}`).join(' · ') || 'none'}`);
+    console.log(`Wrote a message: ${n(a.wrote)}`);
+    console.log(`Blocked the bot: ${n(a.blockedSince)}`);
+    break;
+  }
+  case 'groups': {
+    const g = await call('/owner/groups');
+    if (json) {
+      console.log(JSON.stringify(g, null, 2));
+      break;
+    }
+    console.log(`GROUPS · ${n(g.groupSize)} members each · picks of the last 7 days`);
+    for (const x of g.groups) {
+      const settled = x.won + x.lost;
+      console.log(`  Group ${x.grp}: ${n(x.members)} members · ${x.won}W-${x.lost}L${settled ? ` · ${Math.round((x.won / settled) * 100)}%` : ''}${x.open ? ` · ${x.open} open` : ''}`);
+    }
+    if (!g.groups.length) console.log('  none yet: they are made when the next batch arrives');
+    break;
+  }
+  case 'wave': {
+    const w = await call('/owner/wave');
+    if (json) {
+      console.log(JSON.stringify(w, null, 2));
+      break;
+    }
+    console.log(`WAVE · @${w.bot}`);
+    if (w.running && w.progress) console.log(`Running: ${n(w.progress.done)} of ${n(w.progress.planned)} · activated ${n(w.progress.sent)} · had blocked ${n(w.progress.blocked)} · failed ${n(w.progress.failed)} · picks ${n(w.progress.picks)}`);
+    else console.log('No wave is running.');
+    console.log(`Still waiting: ${n(w.waiting.all)} (30 days ${n(w.waiting.d30)} · 90 days ${n(w.waiting.d90)} · a year ${n(w.waiting.d365)}) · already activated ${n(w.waiting.activated)}`);
+    console.log(`Picks that can be bet on now: ${w.openPicks ?? '?'}`);
+    break;
+  }
+  case 'overview': {
+    const o = await call('/owner/overview');
+    if (json) {
+      console.log(JSON.stringify(o, null, 2));
+      break;
+    }
+    const settled = o.picks.won7d + o.picks.lost7d;
+    console.log(`OVERVIEW · ${String(o.at).slice(0, 16).replace('T', ' ')} UTC`);
+    console.log(`Members: ${n(o.users.active)} active · ${n(o.users.noLanguage)} not activated · ${n(o.users.blocked)} blocked · new today ${n(o.users.newToday)}`);
+    console.log(`Picks: sent today ${n(o.picks.sentToday)} · open ${n(o.picks.open)} · last 7 days ${o.picks.won7d}W-${o.picks.lost7d}L${settled ? ` (${Math.round((o.picks.won7d / settled) * 100)}%)` : ''}`);
+    console.log(`Revenue: today €${Number(o.revenue.today.real).toFixed(2)} · 7 days €${Number(o.revenue.d7.real).toFixed(2)} · 30 days €${Number(o.revenue.d30.real).toFixed(2)}`);
+    console.log(`Premium active: ${n(o.premium.active)} · paying members (30 days): ${n(o.payers.real30d)}`);
+    console.log(`Switches: sales ${o.switches.salesPaused ? 'PAUSED' : 'on'} · picks ${o.switches.picksPaused ? 'PAUSED' : 'on'}`);
+    break;
+  }
+  case 'system': {
+    const s = await call(`/owner/system?hours=${Number(arg) || 24}`);
+    if (json) {
+      console.log(JSON.stringify(s, null, 2));
+      break;
+    }
+    console.log(`SYSTEM · last ${s.hours} h`);
+    for (const r of s.runs) {
+      const d = r.data;
+      console.log(
+        r.type === 'system.wave'
+          ? `  ${r.at} wave: ${n(d.activated)} activated of ${n(d.planned)} · had blocked ${n(d.blocked)} · failed ${n(d.failed)} · ${n(d.picks)} picks · ${Math.round(Number(d.seconds) / 60)} min${d.stopped ? ` · stopped: ${d.stopped}` : ''}`
+          : `  ${r.at} ${d.kind}: ${n(d.sent)} sent to ${n(d.members)} members · failed ${n(d.failed)} · ${n(d.seconds)} s`,
+      );
+    }
+    if (!s.runs.length) console.log('  no wave or broadcast recorded');
+    console.log(`Sends that failed: ${s.failedSends.map((f: any) => `${n(f.n)} × ${f.reason}`).join(' · ') || 'none'}`);
+    break;
+  }
+  case 'pause':
+  case 'resume': {
+    if (arg !== 'sales' && arg !== 'picks') fail(`Usage: pnpm bot ${command} sales|picks`);
+    const out = await call('/owner/switch', { name: arg, paused: command === 'pause' });
+    console.log(`Sales: ${out.switches.salesPaused ? 'PAUSED' : 'on'} · picks: ${out.switches.picksPaused ? 'PAUSED' : 'on'}`);
+    break;
+  }
+  default:
+    fail(`Unknown command "${command}".`);
+}

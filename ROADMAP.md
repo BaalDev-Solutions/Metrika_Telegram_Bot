@@ -23,6 +23,7 @@ Required:
 - [ ] Confirm the Kunfupay webhook with that first real payment (registered; the dashboard's test button delivered nothing). Polling covers it meanwhile.
 
 Advised:
+- [ ] Count taps on links: point a metrika.tips subdomain (for example `go.metrika.tips`) at the bot (Norman, DNS; then a custom domain in Render) and set `LINK_BASE_URL` to it. Built and off until then.
 - [ ] A bigger Render instance before tens of thousands of members are active (Starter has 512 MB and half a CPU; Standard has 2 GB and one CPU). Owner's decision: it costs more.
 - [ ] Automatic copy of the database off Render every few hours.
 - [ ] Render failure notifications to email or Slack.

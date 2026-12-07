@@ -30,6 +30,7 @@ import type { Pick, PredictionEngine, Resolution } from '../engine/types.js';
 import { MockEngine } from '../engine/mockEngine.js';
 import { config, isAdmin } from '../config.js';
 import { Activation } from '../core/activation.js';
+import { trackKeyboard } from '../links.js';
 import { registerActivation } from './activation.js';
 import type { Sales } from '../core/sales.js';
 import type { AdminStats } from '../core/adminStats.js';
@@ -158,7 +159,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
 
   // Imported members (ManyChat): the promo with the Spanish clip and 3 picks, wave by wave (/activate).
   const activation = new Activation(repo, publisher, engine, async (sub, caption) =>
-    (await sendClip(sub.external_id, 'es', { caption, parse_mode: 'HTML', reply_markup: { inline_keyboard: activationButtons('es') } })).message_id,
+    (await sendClip(sub.external_id, 'es', { caption, parse_mode: 'HTML', reply_markup: track(sub, { inline_keyboard: activationButtons('es') }) })).message_id,
   );
   registerActivation(bot, repo, activation, (chatId, caption) =>
     sendClip(chatId, 'es', { caption, parse_mode: 'HTML', reply_markup: { inline_keyboard: activationButtons('es') } }),
@@ -220,13 +221,17 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
   /** Cache key and language for Metrika's images: one upload per pick and language. */
   const imgKey = (kind: string, pickId: string, l: Lang) => (l === config.metrikaLang ? `${kind}:${pickId}` : `${kind}:${l}:${pickId}`);
 
+  /** Link buttons counted per member (see links.ts); without LINK_BASE_URL the keyboard is left as it is. */
+  const track = <K extends { inline_keyboard: any[][] } | undefined>(sub: { id: number }, keyboard: K, pickId?: string): K =>
+    keyboard && config.linkBaseUrl && config.exportToken ? (trackKeyboard(config.linkBaseUrl, config.exportToken, sub.id, keyboard, pickId) as unknown as K) : keyboard;
+
   // Sender: the only place that talks to the Telegram API on behalf of the core.
   const sender: Sender = {
     async sendPick(sub, stored, product) {
       const l = langOf(sub.language);
       const pick = await inLang(stored, l);
       const { text, keyboard } = pickPost(pick, metrikaUrl, simulation, product, l);
-      const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: keyboard };
+      const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: track(sub, keyboard, pick.id) };
       // Combos get our own combo card; single picks the official Metrika card.png. Each image
       // is fetched and uploaded once per pick, however many subscribers receive it.
       const id = pick.legs?.length
@@ -258,7 +263,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
         // Big emoji, then the result (on the verified ticket.png when Metrika has it). Both reply
         // to the pick post, so the user can tap back to the pick from either.
         const first = await bot.api.sendMessage(sub.external_id, lead, reply);
-        const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: keyboard, ...reply };
+        const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: track(sub, keyboard, pick.id), ...reply };
         const ticket =
           status === 'won' && !pick.legs?.length
             ? // Metrika's verified ticket with the WIN stamp; a STAKE 10 also gets its gold chip and border.
@@ -271,17 +276,17 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
                 photoTo(sub.external_id, extra),
               )
             : null;
-        if (!ticket) await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: keyboard, ...reply });
+        if (!ticket) await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: track(sub, keyboard, pick.id), ...reply });
         return first.message_id;
       }
-      const msg = await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: keyboard, ...reply });
+      const msg = await bot.api.sendMessage(sub.external_id, text, { parse_mode: 'HTML', reply_markup: track(sub, keyboard, pick.id), ...reply });
       return msg.message_id;
     },
     async sendOffer(sub, offer, product, offerCtx) {
       const l = langOf(sub.language);
       const { text, keyboard } = offerPost(offer, product, offerCtx, l);
       // Product image (template with real catalog data), uploaded once per product and price.
-      const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: keyboard };
+      const extra = { caption: text, parse_mode: 'HTML' as const, reply_markup: track(sub, keyboard) };
       if (product.kind === 'combo') {
         // SUPERODDS: the odds are the hero, plus the user's streak when it is 3+ (per user image).
         const r = offerCtx.record;
@@ -333,7 +338,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       const msg = await bot.api.sendMessage(sub.external_id, summaryPost(window, stats, bot.botInfo.username ?? "", langOf(sub.language)), {
         link_preview_options: { is_disabled: true },
         parse_mode: 'HTML',
-        reply_markup: metrikaButton(metrikaUrl, langOf(sub.language), 'summary'),
+        reply_markup: track(sub, metrikaButton(metrikaUrl, langOf(sub.language), 'summary')),
       });
       return msg.message_id;
     },
@@ -1065,7 +1070,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     console.error('Bot error:', e instanceof GrammyError ? e.description : e);
   });
 
-  return { bot, sender, channelSender, setSales: (s: Sales) => (sales = s), setSubscriptions: (m: SubscriptionManager) => (subscriptions = m), setRetention: (r: Retention) => (retention = r) };
+  return { bot, sender, channelSender, activation, setSales: (s: Sales) => (sales = s), setSubscriptions: (m: SubscriptionManager) => (subscriptions = m), setRetention: (r: Retention) => (retention = r) };
 }
 
 export type ResolvedRow = { pick: Pick; status: Publication['status'] };

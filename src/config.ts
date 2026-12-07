@@ -24,6 +24,11 @@ export const config = {
   /** Language requested from Metrika for analysis, cards and tickets. */
   metrikaLang: process.env.METRIKA_LANG ?? 'en',
   dbPath: process.env.DB_PATH ?? 'data/publisher.db',
+  /**
+   * Public address of the bot's web server, to count taps on link buttons (links go through it and on to
+   * metrika.tips). Empty = links go direct and are not counted. Members see this address when they tap.
+   */
+  linkBaseUrl: process.env.LINK_BASE_URL ?? '',
   /** Bearer token for GET /export/tickets (the daily ticket review, `pnpm tickets`). Empty = no export. Never commit it. */
   exportToken: process.env.EXPORT_TOKEN ?? '',
   minOdds: num('MIN_ODDS', 1.4),

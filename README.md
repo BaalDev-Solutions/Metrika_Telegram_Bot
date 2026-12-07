@@ -156,6 +156,37 @@ Every member is in one of ten stages (owner's funnel, 2026-12-07; `src/core/funn
 - **Acting by stage, so far** (`SELL_TO_BETTORS_ONLY`, default on): the sale after 3 wins in a row goes only to members who have shown they bet (the free winner, stage 3). A member who only watches gets one push to bet instead: their run and "Did you play them?" with **✅ Sí, los jugué** / **👀 Todavía no**, at most once every 3 days. "Yes" makes them a free winner and starts the sale if the run still holds; "Not yet" tells them to tap **👍 La juego** next time. The other stages still follow the older rules (see the table of actions in the blueprint).
 - **What the sales agent learns from.** The agent's job is to choose, for each member, the action most likely to move them to the next stage. So the bot records both sides from now on: every push carries the member's stage at that moment (`stage` in each `sent.*` event), and every move inside the funnel is logged per member with its time (`funnel.moved`, from and to).
 
+## Following the bot from outside Telegram (owner API)
+
+The bot's database is on the host's disk and only the bot can read it, so it answers the owners' questions itself. Every route needs `Authorization: Bearer <EXPORT_TOKEN>` (the same key as the ticket review and the member import), and `pnpm bot …` calls them from a laptop or from Claude Code:
+
+| Command | Shows |
+| --- | --- |
+| `pnpm bot funnel` | Members in each funnel stage, who left, today's moves |
+| `pnpm bot activity [hours]` | Who interacted, and with which buttons, links and commands |
+| `pnpm bot groups` | Size and record of each group |
+| `pnpm bot wave` | A running activation wave, who is still waiting, open picks |
+| `pnpm bot overview` | Members, picks, revenue, Premium, the pause switches |
+| `pnpm bot system [hours]` | Every wave and broadcast: how many, how long, what failed |
+| `pnpm bot pause sales\|picks`, `pnpm bot resume sales\|picks` | The same switches as `/admin` → Controls |
+
+- `--json` prints the raw answer, to build analytics on.
+- **Numbers only**: no names, usernames or Telegram ids leave the bot.
+- **Nothing here messages a member.** Starting a wave or a broadcast stays in Telegram, in an owner's hands.
+
+### What the bot records (the data for analytics)
+
+Everything is an event with its time, in `events`:
+
+- **What members do**: every button tap (`user.tap`), command (`user.command`), message (`user.message`), "La juego / Paso" (`pick.vote`), "I won too", and, with `LINK_BASE_URL`, every tap on a link button (`link.click`).
+- **What the bot does to them**: every pick, result, offer, summary and push (`sent.*`), each with the member's funnel stage at that moment; failed sends with their reason (`send.failed`).
+- **How members move**: each change of funnel stage (`funnel.moved`), and the daily totals (`funnel_moves`).
+- **How the system performs**: each wave (`system.wave`) and each broadcast of picks or results (`system.broadcast`) with members, messages, failures and seconds.
+
+### Counting taps on links (`LINK_BASE_URL`)
+
+Telegram tells a bot about taps on its own buttons, never about links. With `LINK_BASE_URL` set to the bot's public address, links to metrika.tips go through `GET /go`, which records the tap for that member and sends them straight on. A tap on a pick's bookmaker button then also counts as a bet (funnel stage 2). Payment and share links are never changed, and a link nobody signed goes nowhere. Off by default: members see this address when they tap, so it is best set to a metrika.tips subdomain pointed at the bot.
+
 ## Groups
 
 Picks go out **by group** (owner's decision, 2026-12-07; `GROUP_SIZE`, default 5,000; 0 = a different set per member, as before).

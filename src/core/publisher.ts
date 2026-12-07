@@ -307,7 +307,10 @@ export class Publisher {
         ok ? deliveries++ : errors++;
       }
     });
-    if (order.length >= 500) console.log(`picks broadcast: ${deliveries} sent, ${errors} failed, ${order.length} members, ${Math.round((Date.now() - started) / 1000)} s`);
+    const seconds = Math.round((Date.now() - started) / 1000);
+    if (order.length >= 500) console.log(`picks broadcast: ${deliveries} sent, ${errors} failed, ${order.length} members, ${seconds} s`);
+    // How the system performed, kept for analytics: one record per broadcast that sent something.
+    if (deliveries + errors > 0) this.repo.logEvent(null, 'system.broadcast', { kind: 'picks', members: order.length, sent: deliveries, failed: errors, seconds });
     return { deliveries, errors };
   }
 
@@ -621,7 +624,9 @@ export class Publisher {
         if (r.summarySent) summarySent = true;
       }
     });
-    if (bySub.size >= 500) console.log(`results broadcast: ${replies} sent, ${bySub.size} members, ${Math.round((Date.now() - started) / 1000)} s`);
+    const seconds = Math.round((Date.now() - started) / 1000);
+    if (bySub.size >= 500) console.log(`results broadcast: ${replies} sent, ${bySub.size} members, ${seconds} s`);
+    if (replies > 0) this.repo.logEvent(null, 'system.broadcast', { kind: 'results', members: bySub.size, sent: replies, failed: 0, seconds });
     return { replies, summarySent };
   }
 

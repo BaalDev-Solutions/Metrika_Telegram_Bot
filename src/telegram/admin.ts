@@ -326,6 +326,7 @@ export function registerAdminPanel(bot: Bot, deps: AdminDeps): void {
       like: '👍 La juego', skip: '👎 Paso', change_language: '🌍 Cambia tu idioma', language: 'Chose a language', won_too: '🙌 I won too',
       share: '📣 Share your win', played_yes: '✅ Sí, los jugué', played_no: '👀 Todavía no', interest: 'Interested? (answered)', guarantee: 'Guarantee (answered)', country: 'Country',
     };
+    const LINKS: Record<string, string> = { activation: '🌐 Visita Metrika.tips (promo)', pick: '🏆 Metrika button under a pick', pick_operator: '🎯 Bookmaker button under a pick', summary: 'Metrika button under a summary', stats: 'Metrika button in /stats' };
     const buttons = a.buttons.filter((b) => NAMES[b.label]).map((b) => `${NAMES[b.label]}: <b>${n(b.members)}</b>${pct(b.members)}`);
     const commands = a.commands.filter((c) => c.command && !['admin', 'activate', 'activity', 'funnel', 'groups', 'tickets', 'users', 'user'].includes(c.command)).map((c) => `/${esc(c.command)} ${n(c.members)}`);
     await ctx.reply(
@@ -342,7 +343,9 @@ export function registerAdminPanel(bot: Bot, deps: AdminDeps): void {
         `Wrote a message: <b>${n(a.wrote)}</b>`,
         `Blocked the bot: <b>${n(a.blockedSince)}</b>`,
         '',
-        '<i>Taps on links (Metrika, bookmakers) are not counted: Telegram does not tell the bot about them. Metrika’s analytics has them under the campaign with this bot’s username.</i>',
+        ...(a.links.length
+          ? ['<b>Links</b> (members who tapped)', ...a.links.map((x) => `${esc(LINKS[x.kind] ?? x.kind)}: <b>${n(x.members)}</b>${pct(x.members)}`)]
+          : ['<i>Taps on links (Metrika, bookmakers) are not counted yet: they are once links go through the bot (LINK_BASE_URL). Until then Metrika’s analytics has them, under the campaign with this bot’s username.</i>']),
       ].join('\n'),
       { parse_mode: 'HTML' },
     );

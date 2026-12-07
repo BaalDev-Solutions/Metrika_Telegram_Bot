@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
 import type { Repo } from './db/repo.js';
-import type { ReadHandler } from './webhooks.js';
+import type { ReadResult } from './webhooks.js';
 
 /**
  * GET /export/tickets?since=… — members' support tickets for the daily review (`pnpm tickets`).
@@ -11,7 +11,7 @@ import type { ReadHandler } from './webhooks.js';
  * that helps read the ticket (the bot they started, language, when they joined, paid purchases, Premium now).
  * `admin: true` marks tickets written by the owners' own accounts (tests).
  */
-export function ticketExportHandler(token: string, repo: Repo, adminIds: number[], now: () => Date = () => new Date()): ReadHandler {
+export function ticketExportHandler(token: string, repo: Repo, adminIds: number[], now: () => Date = () => new Date()): (url: URL, headers: IncomingHttpHeaders) => ReadResult {
   return (url, headers) => {
     if (!authorized(headers, token)) return { status: 401, body: { error: 'Unauthorized' } };
     const at = now();

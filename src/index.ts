@@ -20,6 +20,8 @@ import { kunfupayWebhookHandler } from './payments/webhookServer.js';
 import { startWebhookServer, type ReadHandler, type WebhookHandler } from './webhooks.js';
 import { ticketExportHandler } from './export.js';
 import { memberImportHandler } from './import.js';
+import { ownerApi } from './ownerApi.js';
+import { goHandler } from './links.js';
 import { refreshFunnel } from './core/funnel.js';
 import { metrikaWebhookHandler } from './engine/metrikaWebhook.js';
 import { Publisher, type Sender } from './core/publisher.js';
@@ -61,7 +63,7 @@ const publisher = new Publisher(repo, engine, placeholder, {
 });
 
 const adminStats = new AdminStats(db);
-const { bot, sender, channelSender, setSales, setSubscriptions, setRetention } = createTelegramBot({
+const { bot, sender, channelSender, activation, setSales, setSubscriptions, setRetention } = createTelegramBot({
   token: config.telegramToken,
   stats: adminStats,
   runtime: { engine: engine.name, payments: config.payments, simulation: config.simulation, dbPath: config.dbPath, startedAt: Date.now() },
@@ -251,6 +253,12 @@ if (config.exportToken) {
   readRoutes['/export/tickets'] = ticketExportHandler(config.exportToken, repo, config.adminIds);
   // Members who started this Telegram bot before (ManyChat), added silently (`pnpm import:members`).
   webhookRoutes['/import/members'] = memberImportHandler(config.exportToken, repo);
+  // Taps on link buttons, counted per member and sent on (links only go through here with LINK_BASE_URL set).
+  readRoutes['/go'] = goHandler(config.exportToken, repo);
+  // Following and steering the bot from outside Telegram (`pnpm bot …`): numbers and the pause switches.
+  const owner = ownerApi(config.exportToken, { repo, stats: adminStats, publisher, activation: () => activation, botUsername: () => bot.botInfo.username ?? '' });
+  Object.assign(readRoutes, owner.reads);
+  Object.assign(webhookRoutes, owner.writes);
 }
 startWebhookServer(config.webhookPort, webhookRoutes, readRoutes);
 

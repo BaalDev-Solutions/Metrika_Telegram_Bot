@@ -253,15 +253,21 @@ export class Repo {
     paidResults: Map<number, string[]>;
   } {
     const members = this.db.prepare(`SELECT id, status, language, stage FROM subscribers WHERE channel = ?`).all(DEST) as Array<{ id: number; status: string; language: string | null; stage: number | null }>;
-    // "👍 La juego" under a pick: the member's last tap on each pick counts (they can change their mind).
+    // "👍 La juego" under a pick (the member's last tap on each pick counts: they can change their mind),
+    // or a tap on the pick's bookmaker button.
     const bets = new Map<number, { bets: number; wins: number }>();
     for (const r of this.db
       .prepare(
         `SELECT v.sid AS sid, COUNT(*) AS bets, COALESCE(SUM(p.status = 'won'), 0) AS wins
-           FROM (SELECT e.subscriber_id AS sid, json_extract(e.data, '$.pickId') AS pick, json_extract(e.data, '$.vote') AS vote, MAX(e.id) AS last
-                   FROM events e WHERE e.type = 'pick.vote' AND e.subscriber_id IS NOT NULL GROUP BY e.subscriber_id, pick) v
+           FROM (SELECT sid, pick FROM (SELECT e.subscriber_id AS sid, json_extract(e.data, '$.pickId') AS pick, json_extract(e.data, '$.vote') AS vote, MAX(e.id) AS last
+                                          FROM events e WHERE e.type = 'pick.vote' AND e.subscriber_id IS NOT NULL GROUP BY e.subscriber_id, pick)
+                  WHERE vote = 'like'
+                 UNION -- a tap on the bookmaker button of a pick is also a bet on it
+                 SELECT e.subscriber_id, json_extract(e.data, '$.pickId') FROM events e
+                  WHERE e.type = 'link.click' AND json_extract(e.data, '$.kind') = 'pick_operator'
+                    AND e.subscriber_id IS NOT NULL AND json_extract(e.data, '$.pickId') IS NOT NULL) v
            LEFT JOIN publications p ON p.pick_id = v.pick AND p.destination = ?
-          WHERE v.vote = 'like' GROUP BY v.sid`,
+          GROUP BY v.sid`,
       )
       .all(DEST) as Array<{ sid: number; bets: number; wins: number }>)
       bets.set(r.sid, { bets: r.bets, wins: r.wins });
@@ -337,6 +343,8 @@ export class Repo {
     activatedSince: number;
     interacted: number;
     buttons: Array<{ label: string; members: number; taps: number }>;
+    /** Taps on link buttons, by kind (only counted when links go through the bot: LINK_BASE_URL). */
+    links: Array<{ kind: string; members: number; taps: number }>;
     commands: Array<{ command: string; members: number }>;
     wrote: number;
     blockedSince: number;
@@ -364,14 +372,39 @@ export class Repo {
           WHERE type = 'user.command' AND created_at >= ? AND subscriber_id IS NOT NULL GROUP BY command ORDER BY members DESC LIMIT 12`,
       )
       .all(at) as Array<{ command: string; members: number }>;
+    const links = this.db
+      .prepare(
+        `SELECT json_extract(data, '$.kind') AS kind, COUNT(DISTINCT subscriber_id) AS members, COUNT(*) AS taps FROM events
+          WHERE type = 'link.click' AND created_at >= ? AND subscriber_id IS NOT NULL GROUP BY kind ORDER BY members DESC`,
+      )
+      .all(at) as Array<{ kind: string; members: number; taps: number }>;
     return {
+      links: links.map((x) => ({ kind: x.kind, members: x.members, taps: x.taps })),
       activated: one(`SELECT COUNT(*) AS n FROM subscribers WHERE activated_at IS NOT NULL`),
       activatedSince: one(`SELECT COUNT(*) AS n FROM subscribers WHERE activated_at >= ?`, at),
-      interacted: one(`SELECT COUNT(DISTINCT subscriber_id) AS n FROM events WHERE type IN ('user.tap', 'user.command', 'user.message') AND created_at >= ? AND subscriber_id IS NOT NULL`, at),
+      interacted: one(`SELECT COUNT(DISTINCT subscriber_id) AS n FROM events WHERE type IN ('user.tap', 'user.command', 'user.message', 'link.click') AND created_at >= ? AND subscriber_id IS NOT NULL`, at),
       buttons: buttons.map((b) => ({ label: b.label, members: b.members, taps: b.taps })),
       commands: commands.map((c) => ({ command: c.command, members: c.members })),
       wrote: one(`SELECT COUNT(DISTINCT subscriber_id) AS n FROM events WHERE type = 'user.message' AND created_at >= ? AND subscriber_id IS NOT NULL`, at),
       blockedSince: one(`SELECT COUNT(*) AS n FROM subscribers WHERE status = 'blocked' AND blocked_at >= ?`, at),
+    };
+  }
+
+  /**
+   * How the system performed since `since`: every wave and broadcast (how many, how long, how many
+   * failed), and the sends that failed, by reason.
+   */
+  systemRuns(since: Date, limit = 50): { runs: Array<{ at: string; type: string; data: Record<string, unknown> }>; failedSends: Array<{ reason: string; n: number }> } {
+    const at = since.toISOString().slice(0, 19).replace('T', ' ');
+    const runs = this.db
+      .prepare(`SELECT created_at, type, data FROM events WHERE type IN ('system.wave', 'system.broadcast') AND created_at >= ? ORDER BY id DESC LIMIT ?`)
+      .all(at, limit) as Array<{ created_at: string; type: string; data: string }>;
+    const failed = this.db
+      .prepare(`SELECT substr(json_extract(data, '$.error'), 1, 60) AS reason, COUNT(*) AS n FROM events WHERE type = 'send.failed' AND created_at >= ? GROUP BY reason ORDER BY n DESC LIMIT 10`)
+      .all(at) as Array<{ reason: string | null; n: number }>;
+    return {
+      runs: runs.map((r) => ({ at: r.created_at, type: r.type, data: JSON.parse(r.data) as Record<string, unknown> })),
+      failedSends: failed.map((f) => ({ reason: f.reason ?? 'unknown', n: f.n })),
     };
   }
 
@@ -497,12 +530,14 @@ export class Repo {
       .get(subscriberId, type, field, value);
   }
 
-  /** True when the member has ever told us they bet: "La juego" on a pick, "I won too", or "yes, I played them". */
+  /** True when the member has ever shown they bet: "La juego" on a pick, "I won too", "yes, I played them", or a tap on the bookmaker button of a pick. */
   hasBet(subscriberId: number): boolean {
     return !!this.db
       .prepare(
         `SELECT 1 FROM events WHERE subscriber_id = ?
-            AND (type IN ('pick.won_too', 'bet.confirmed') OR (type = 'pick.vote' AND json_extract(data, '$.vote') = 'like')) LIMIT 1`,
+            AND (type IN ('pick.won_too', 'bet.confirmed')
+                 OR (type = 'pick.vote' AND json_extract(data, '$.vote') = 'like')
+                 OR (type = 'link.click' AND json_extract(data, '$.kind') = 'pick_operator')) LIMIT 1`,
       )
       .get(subscriberId);
   }

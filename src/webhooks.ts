@@ -8,7 +8,8 @@ import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 export type WebhookHandler = (raw: Buffer, headers: IncomingHttpHeaders) => Promise<{ status: number; body: object }>;
 
 /** A read-only GET route (exports). It gets the parsed URL (for its query) and the headers. */
-export type ReadHandler = (url: URL, headers: IncomingHttpHeaders) => { status: number; body: object };
+export type ReadResult = { status: number; body: object; /** Set to send the visitor on to another address (a 302) instead of a JSON body. */ redirect?: string };
+export type ReadHandler = (url: URL, headers: IncomingHttpHeaders) => ReadResult | Promise<ReadResult>;
 
 export function startWebhookServer(port: number, routes: Record<string, WebhookHandler>, reads: Record<string, ReadHandler> = {}): Server {
   const server = createServer((req, res) => {
@@ -21,14 +22,17 @@ export function startWebhookServer(port: number, routes: Record<string, WebhookH
       const url = new URL(req.url ?? '/', 'http://localhost');
       const read = reads[url.pathname];
       if (read) {
-        let out: { status: number; body: object };
-        try {
-          out = read(url, req.headers);
-        } catch (e) {
-          console.error(`export ${url.pathname} failed`, e);
-          out = { status: 500, body: { error: 'Export failed' } };
-        }
-        res.writeHead(out.status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(out.body));
+        void Promise.resolve()
+          .then(() => read(url, req.headers))
+          .catch((e): ReadResult => {
+            console.error(`export ${url.pathname} failed`, e);
+            return { status: 500, body: { error: 'Export failed' } };
+          })
+          .then((out) =>
+            out.redirect
+              ? res.writeHead(302, { Location: out.redirect, 'Cache-Control': 'no-store' }).end()
+              : res.writeHead(out.status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify(out.body)),
+          );
         return;
       }
     }
