@@ -293,6 +293,7 @@ export function adminViews(deps: Pick<AdminDeps, 'repo' | 'stats' | 'runtime'>):
         '<b>Messages</b>',
         '/broadcast &lt;text&gt; — message to every active user (asks to confirm)',
         '/activate — send the promo and 3 picks to imported members, wave by wave (asks to confirm)',
+        '/groups — the groups picks are sent by: members and record of each',
         '/simsub — test: play Kunfupay for your own subscription (renewal, failure, dispute…)',
         '',
         '<b>Other</b>',
@@ -309,6 +310,29 @@ export function adminViews(deps: Pick<AdminDeps, 'repo' | 'stats' | 'runtime'>):
 export function registerAdminPanel(bot: Bot, deps: AdminDeps): void {
   const { repo, publisher, sender } = deps;
   const show = adminViews(deps);
+
+  // Picks go out by group: everyone in a group gets the same picks of a batch. Size and record of each.
+  bot.command('groups', async (ctx) => {
+    if (!isOwner(ctx.from?.id)) return;
+    const groups = repo.groupOverview(7);
+    if (groups.length === 0) return ctx.reply('No groups yet: they are made when the next batch arrives.');
+    const { groupSize } = publisher.pace;
+    const lines = groups.map((g) => {
+      const settled = g.won + g.lost;
+      const rate = settled ? ` · ${Math.round((g.won / settled) * 100)}%` : '';
+      return `<b>Group ${g.grp}</b> · ${g.members.toLocaleString('en-US')} members · ${g.won}W-${g.lost}L${rate}${g.open ? ` · ${g.open} open` : ''}`;
+    });
+    await ctx.reply(
+      [
+        '👥 <b>GROUPS</b> · picks of the last 7 days',
+        '',
+        `Members are split by priority into groups of ${groupSize.toLocaleString('en-US')}: Premium and buyers first, then the most recently active. Everyone in a group gets the same picks of a batch; group 1 is sent first.`,
+        '',
+        ...lines,
+      ].join('\n'),
+      { parse_mode: 'HTML' },
+    );
+  });
 
   bot.command('admin', async (ctx) => {
     if (!isOwner(ctx.from?.id)) return;

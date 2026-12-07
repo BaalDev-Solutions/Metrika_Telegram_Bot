@@ -51,6 +51,7 @@ const publisher = new Publisher(repo, engine, placeholder, {
   minOdds: config.minOdds,
   picksPerBatch: config.picksPerBatch,
   randomPerMember: config.randomPicksPerMember,
+  groupSize: config.groupSize || undefined,
   minLeadMinutes: 30,
   summaryMinRun: config.summaryMinRun,
   summaryWindow: config.summaryWindow,

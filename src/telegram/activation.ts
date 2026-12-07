@@ -30,7 +30,7 @@ export function registerActivation(bot: Bot, repo: Repo, activation: Activation,
     const text = [
       `🚀 <b>ACTIVATION</b> · @${username}`,
       '',
-      `Members imported from ManyChat: they started this bot before, so it can write to them, and have not pressed Start since the switch. Each gets the promo (Spanish clip, text, two buttons) and ${ACTIVATION_PICKS} random picks, then picks in Spanish like everybody.`,
+      `Members imported from ManyChat: they started this bot before, so it can write to them, and have not pressed Start since the switch. Each gets the promo (Spanish clip, text, two buttons) and ${ACTIVATION_PICKS} picks, the same for each group of the wave, then picks in Spanish like everybody.`,
       '',
       `• Seen in the last 30 days: <b>${fmt(c.d30)}</b>`,
       `• Last 90 days: <b>${fmt(c.d90)}</b>`,
@@ -67,7 +67,7 @@ export function registerActivation(bot: Bot, repo: Repo, activation: Activation,
     if (!isOwner(ctx.from.id)) return ctx.answerCallbackQuery('Admins only');
     await ctx.answerCallbackQuery('Sending the preview…');
     await preview(ctx.chat!.id, await activation.promo());
-    await ctx.reply(`👆 That is the promo as members get it now (live record). ${ACTIVATION_PICKS} random picks follow it.`);
+    await ctx.reply(`👆 That is the promo as members get it now (live record). ${ACTIVATION_PICKS} picks follow it.`);
   });
 
   bot.callbackQuery(/^actv:ask:(30|90|365|all)$/, async (ctx) => {

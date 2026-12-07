@@ -30,6 +30,8 @@ export const config = {
   picksPerBatch: num('PICKS_PER_BATCH', 2),
   /** Each member without Premium gets PICKS_PER_BATCH picks of the batch chosen at random (a different set per member). */
   randomPicksPerMember: (process.env.RANDOM_PICKS_PER_MEMBER ?? 'true') === 'true',
+  /** Members per group: everyone in a group gets the same picks of a batch (0 = no groups, a different set per member). */
+  groupSize: num('GROUP_SIZE', 5000),
   /** Friends who must join with a member's link for one free STAKE 10. */
   referralsPerGift: num('REFERRALS_PER_GIFT', 3),
   /** Public results channel (@name or -100… id) the bot is admin of; empty = off. */

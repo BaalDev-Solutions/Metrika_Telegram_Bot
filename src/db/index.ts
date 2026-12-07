@@ -49,6 +49,18 @@ CREATE INDEX IF NOT EXISTS deliveries_pub_sub ON deliveries (publication_id, sub
 CREATE INDEX IF NOT EXISTS deliveries_sub ON deliveries (subscriber_id, kind);
 CREATE INDEX IF NOT EXISTS publications_status ON publications (status, published_at);
 
+-- Groups: members are split into groups by priority, and everyone in a group gets the same picks
+-- of a batch. One row per pick a group was given (its record is the record of these picks).
+CREATE TABLE IF NOT EXISTS group_picks (
+  batch_id       TEXT NOT NULL,
+  grp            INTEGER NOT NULL,
+  publication_id INTEGER NOT NULL,
+  position       INTEGER NOT NULL,
+  created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (batch_id, grp, publication_id)
+);
+CREATE INDEX IF NOT EXISTS group_picks_grp ON group_picks (grp, created_at);
+
 CREATE TABLE IF NOT EXISTS offers (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   product_id  TEXT NOT NULL,
@@ -295,6 +307,9 @@ export function openDb(path: string): DB {
   addColumn(db, 'subscribers', 'banned', 'INTEGER NOT NULL DEFAULT 0');
   addColumn(db, 'subscribers', 'bot', 'TEXT'); // username of the Telegram bot the member first started (set once)
   addColumn(db, 'subscribers', 'activated_at', 'TEXT'); // when an imported member was sent the activation promo
+  addColumn(db, 'subscribers', 'grp', 'INTEGER'); // the member's group (1 = sent first); see Repo.regroup
+  db.exec(`CREATE INDEX IF NOT EXISTS subscribers_grp ON subscribers (grp)`);
+  db.exec(`CREATE INDEX IF NOT EXISTS purchases_sub ON purchases (subscriber_id, status)`);
   // Access periods paid by a recurring agreement point to it.
   addColumn(db, 'subscriptions', 'recurring_id', 'INTEGER');
   // Support agent: the drafted answer waiting for an owner's approval.

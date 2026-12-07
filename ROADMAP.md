@@ -17,7 +17,7 @@ Required:
 - [ ] `EXPORT_TOKEN` in Render, the same value as in the local `.env`, for the daily ticket review (`pnpm tickets`) and the member import.
 - [ ] Run the service on the Einstein bot: disconnect Telegram in ManyChat, new token with `/revoke` in BotFather, token in Render.
 - [ ] Import the Einstein bot's 57,874 ManyChat members (`pnpm import:members --bot <einstein username>`), silently: no language, nothing sent. Each member keeps the bot they started (`subscribers.bot`).
-- [ ] Activate the imported members with `/activate`, wave by wave (built: the owner's promo with the Spanish clip and two buttons, then 3 random picks). First the 2,790 seen in the last 30 days; wait 24 h and check blocks and /stop before the next wave. Legal texts first is the owner's call.
+- [ ] Activate the imported members with `/activate`, wave by wave (built: the owner's promo with the Spanish clip and two buttons, then 3 picks, the same for each group of the wave). First the 2,790 seen in the last 30 days; wait 24 h and check blocks and /stop before the next wave. Legal texts first is the owner's call.
 - [ ] Legal texts: terms, privacy, 18+, responsible gambling; link them from the welcome and `/help`.
 - [ ] One full run on Render: `/start`, pick, result, a real purchase, `/admin`.
 - [ ] Confirm the Kunfupay webhook with that first real payment (registered; the dashboard's test button delivered nothing). Polling covers it meanwhile.
@@ -79,6 +79,6 @@ Blueprint: https://claude.ai/artifact/5Nofx7ht8Ky9WSdxHeSEFU (tab "Sales agent" 
 - No refunds: the guarantee is another pick.
 - Premium is offered only in `/subscription`.
 - Every pick uses the image Metrika sends.
-- Random share: every pick of a batch is equally good, so each member without Premium gets 2 of them chosen at random, a different pair per member (`PICKS_PER_BATCH`, `RANDOM_PICKS_PER_MEMBER`). More spread means more members whose picks all win.
+- Picks by group (since 2026-12-07, replaces the random share per member): members are split by priority into groups of 5,000; everyone in a group gets the same 2 picks of a batch, groups differ, and later groups get later kickoffs (`PICKS_PER_BATCH`, `GROUP_SIZE`). The batch stays spread, between groups. `/groups` shows each group's record.
 - Code before AI: AI generation is expensive and unpredictable, so anything that repeats the same way (images, messages, stakes, prices, timing) is written as code. A model is called only where the input is open-ended, today the support answers, and always as a draft a person approves.
 - Free picks are rationed for members without Premium: none while a paid pick of theirs is pending, none while any pick is still open, three open at most (`FREE_PICKS_MAX_OPEN`, `FREE_PICKS_WAIT_FOR_RESULTS`).

@@ -14,6 +14,8 @@ export interface Subscriber {
   bot?: string | null;
   /** When an imported member was sent the activation promo. */
   activated_at?: string | null;
+  /** The member's group (1 = sent first); everyone in a group gets the same picks of a batch. */
+  grp?: number | null;
   status: 'active' | 'blocked';
   state: string;
   awaiting: string | null;
@@ -233,6 +235,66 @@ export class Repo {
   }
 
   /** Where the user came from; set once. */
+  // Groups -----------------------------------------------------------------------------
+
+  /**
+   * Splits the active members into groups of `size` by priority: Premium first, then buyers,
+   * then the most recently active. Group 1 is sent first. Returns the number of groups.
+   * Run when a new batch arrives, so the groups reflect who bought and who was active since.
+   */
+  regroup(size: number, now = new Date()): number {
+    const ids = this.db
+      .prepare(
+        `SELECT s.id FROM subscribers s
+          WHERE s.channel = ? AND s.status = 'active' AND s.language IS NOT NULL
+          ORDER BY EXISTS (SELECT 1 FROM subscriptions u WHERE u.subscriber_id = s.id AND u.ends_at > ?) DESC,
+                   EXISTS (SELECT 1 FROM purchases p WHERE p.subscriber_id = s.id AND p.status = 'paid') DESC,
+                   COALESCE(s.last_seen_at, s.created_at) DESC, s.id`,
+      )
+      .all(DEST, now.toISOString()) as Array<{ id: number }>;
+    const set = this.db.prepare(`UPDATE subscribers SET grp = ? WHERE id = ? AND grp IS NOT ?`);
+    this.db.exec('BEGIN');
+    try {
+      ids.forEach((r, i) => {
+        const g = Math.floor(i / size) + 1;
+        set.run(g, r.id, g);
+      });
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+    return Math.ceil(ids.length / size);
+  }
+
+  /** The picks a group was given for a batch (publication ids, in the order they were given). */
+  groupPicks(batchId: string, grp: number): number[] {
+    return (this.db.prepare(`SELECT publication_id AS id FROM group_picks WHERE batch_id = ? AND grp = ? ORDER BY position`).all(batchId, grp) as Array<{ id: number }>).map((r) => r.id);
+  }
+
+  addGroupPick(batchId: string, grp: number, publicationId: number, position: number): void {
+    this.db.prepare(`INSERT OR IGNORE INTO group_picks (batch_id, grp, publication_id, position) VALUES (?, ?, ?, ?)`).run(batchId, grp, publicationId, position);
+  }
+
+  /** Every group: how many members it has, and the record of the picks it was given in the last `days`. */
+  groupOverview(days = 7): Array<{ grp: number; members: number; won: number; lost: number; void: number; open: number }> {
+    const sizes = this.db
+      .prepare(`SELECT grp, COUNT(*) AS members FROM subscribers WHERE channel = ? AND status = 'active' AND language IS NOT NULL AND grp IS NOT NULL GROUP BY grp ORDER BY grp`)
+      .all(DEST) as Array<{ grp: number; members: number }>;
+    const records = this.db
+      .prepare(
+        `SELECT g.grp, SUM(p.status = 'won') AS won, SUM(p.status = 'lost') AS lost, SUM(p.status = 'void') AS void, SUM(p.status = 'open') AS open
+           FROM group_picks g JOIN publications p ON p.id = g.publication_id
+          WHERE g.created_at > datetime('now', ?) GROUP BY g.grp`,
+      )
+      .all(`-${days} days`) as Array<{ grp: number; won: number; lost: number; void: number; open: number }>;
+    const byGroup = new Map(records.map((r) => [r.grp, r]));
+    return sizes.map((s) => {
+      const r = byGroup.get(s.grp);
+      return { grp: s.grp, members: s.members, won: r?.won ?? 0, lost: r?.lost ?? 0, void: r?.void ?? 0, open: r?.open ?? 0 };
+    });
+  }
+
   // Activation of imported members ----------------------------------------------------
 
   /**
@@ -723,10 +785,16 @@ export class Repo {
     free?: { maxOpen: number; waitForResults: boolean },
     /** Members without Premium get this many picks of each batch, chosen at random per member (see memberOrder). */
     randomPerBatch?: number,
-  ): Array<{ publication: Publication; subscriberId: number; seen: string }> {
+    /**
+     * By group instead of at random: everyone in a group gets the same picks of the batch, and a group
+     * whose turn comes later gets picks that start later. `perSecond` is the sending speed (to work out
+     * when each group's turn ends) and `leadMs` the time a member should have left to bet.
+     */
+    byGroup?: { perSecond: number; leadMs: number },
+  ): Array<{ publication: Publication; subscriberId: number; seen: string; grp: number | null }> {
     const rows = this.db
       .prepare(
-        `SELECT p.id AS pid, s.id AS sid, COALESCE(s.last_seen_at, s.created_at) AS seen,
+        `SELECT p.id AS pid, s.id AS sid, s.grp AS grp, COALESCE(s.last_seen_at, s.created_at) AS seen,
                 (p.audience = 'all' AND s.created_at <= p.published_at) AS basic
          FROM publications p JOIN subscribers s
            ON s.channel = p.destination AND s.status = 'active' AND s.language IS NOT NULL
@@ -746,7 +814,7 @@ export class Repo {
                                WHERE po.status = 'open'))
          ORDER BY p.id, s.id`,
       )
-      .all(now.toISOString(), free?.waitForResults ? 1 : 0, now.toISOString()) as Array<{ pid: number; sid: number; seen: string; basic: number }>;
+      .all(now.toISOString(), free?.waitForResults ? 1 : 0, now.toISOString()) as Array<{ pid: number; sid: number; grp: number | null; seen: string; basic: number }>;
     // With tens of thousands of members there is a row per member and open pick: each publication
     // (and its snapshot) is read once and shared, never copied per row, and members go out as ids
     // (the sender reads each one fresh when their turn comes).
@@ -761,9 +829,10 @@ export class Repo {
       }
       return hit;
     };
-    // Random share: every pick of a batch is equally good, so each member without Premium gets
-    // `randomPerBatch` of them, a different pair for each member. More spread = more members
-    // whose picks all win. Picks that can no longer be bet on are not chosen.
+    // Every pick of a batch is equally good, so each member without Premium gets `randomPerBatch`
+    // of them, not all: by group (the same picks for a whole group, different between groups) or,
+    // without groups, a different pair for each member. Either way the batch is spread, so some
+    // members always have a winning day. Picks that can no longer be bet on are not chosen.
     const premium = new Map<number, boolean>();
     const isPremium = (sid: number) => premium.get(sid) ?? (premium.set(sid, !!this.activeSubscription(sid, now)), premium.get(sid)!);
     const chosen = new Set<string>();
@@ -778,19 +847,22 @@ export class Repo {
         if (group) group.push(r);
         else groups.set(k, [r]);
       }
-      for (const group of groups.values()) {
-        const sid = group[0]!.sid;
-        const left = randomPerBatch - this.freePicksReceivedInBatch(sid, pubOf(group[0]!.pid).pub.batch_id);
-        if (left <= 0) continue;
-        group
-          .sort((a, b) => memberOrder(sid, pubOf(a.pid).pub.pick_id) - memberOrder(sid, pubOf(b.pid).pub.pick_id))
-          .slice(0, left)
-          .forEach((r) => chosen.add(`${r.sid}|${r.pid}`));
+      if (byGroup) this.chooseByGroup(groups, pubOf, chosen, randomPerBatch, byGroup, now);
+      else {
+        for (const group of groups.values()) {
+          const sid = group[0]!.sid;
+          const left = randomPerBatch - this.freePicksReceivedInBatch(sid, pubOf(group[0]!.pid).pub.batch_id);
+          if (left <= 0) continue;
+          group
+            .sort((a, b) => memberOrder(sid, pubOf(a.pid).pub.pick_id) - memberOrder(sid, pubOf(b.pid).pub.pick_id))
+            .slice(0, left)
+            .forEach((r) => chosen.add(`${r.sid}|${r.pid}`));
+        }
       }
     }
     // Premium extras count against the subscriber's daily cap.
     const sentToday = new Map<number, number>();
-    const out: Array<{ publication: Publication; subscriberId: number; seen: string }> = [];
+    const out: Array<{ publication: Publication; subscriberId: number; seen: string; grp: number | null }> = [];
     // Free members: too much free content hurts sales, so free picks are rationed (see `free`).
     const room = new Map<number, number>(); // free picks this subscriber may still get in this round
     for (const r of rows) {
@@ -813,9 +885,91 @@ export class Repo {
         }
         room.set(r.sid, left - 1);
       }
-      out.push({ publication: pubOf(r.pid).pub, subscriberId: r.sid, seen: r.seen });
+      out.push({ publication: pubOf(r.pid).pub, subscriberId: r.sid, seen: r.seen, grp: r.grp });
     }
     return out;
+  }
+
+  /**
+   * Which picks of a batch each member gets when picks go by group (see owedPicks).
+   *   1. Count the messages each group still needs: groups are sent in order, so that gives the
+   *      moment each group's turn ends.
+   *   2. A group's order of the batch's picks: by kickoff, starting one pick further for each
+   *      group (so groups differ), with the picks that leave time to bet after its turn first.
+   *   3. The first `perBatch` of that order are the group's picks: stored once (group_picks), so a
+   *      later run gives the rest of the group the same ones, and they are the group's record.
+   *   4. Each member takes from their group's order, skipping what they already have; a pick that
+   *      started before their turn is replaced by the next one in the order.
+   */
+  private chooseByGroup(
+    perMember: Map<string, Array<{ pid: number; sid: number; grp: number | null }>>,
+    pubOf: (pid: number) => { pub: Publication; deadline: number },
+    chosen: Set<string>,
+    perBatch: number,
+    speed: { perSecond: number; leadMs: number },
+    now: Date,
+  ): void {
+    // Members who joined after the last regroup have no group yet: a group of their own, sent last.
+    const last = (this.db.prepare(`SELECT COALESCE(MAX(grp), 0) AS g FROM subscribers`).get() as { g: number }).g + 1;
+    const leftOf = new Map<string, number>();
+    const messages = new Map<number, number>();
+    const batchPubs = new Map<string, Set<number>>();
+    for (const [key, list] of perMember) {
+      const first = list[0]!;
+      const batch = pubOf(first.pid).pub.batch_id;
+      let open = batchPubs.get(batch);
+      if (!open) batchPubs.set(batch, (open = new Set()));
+      for (const r of list) open.add(r.pid);
+      const left = perBatch - this.freePicksReceivedInBatch(first.sid, batch);
+      if (left <= 0) continue;
+      leftOf.set(key, left);
+      const g = first.grp ?? last;
+      messages.set(g, (messages.get(g) ?? 0) + Math.min(left, list.length));
+    }
+    let ahead = 0;
+    const turnEnds = new Map<number, number>();
+    for (const g of [...messages.keys()].sort((a, b) => a - b)) {
+      ahead += messages.get(g)!;
+      turnEnds.set(g, now.getTime() + (ahead / speed.perSecond) * 1000);
+    }
+    const orders = new Map<string, number[]>();
+    const orderOf = (batch: string, g: number): number[] => {
+      const key = `${batch}|${g}`;
+      let order = orders.get(key);
+      if (order) return order;
+      const open = [...batchPubs.get(batch)!].sort((a, b) => pubOf(a).deadline - pubOf(b).deadline || a - b);
+      const turn = (g - 1) % open.length;
+      const rotated = [...open.slice(turn), ...open.slice(0, turn)];
+      const end = turnEnds.get(g) ?? now.getTime();
+      const byTime = [
+        ...rotated.filter((pid) => pubOf(pid).deadline >= end + speed.leadMs), // time to bet after the group's turn
+        ...rotated.filter((pid) => pubOf(pid).deadline > end && pubOf(pid).deadline < end + speed.leadMs), // little time
+        ...rotated.filter((pid) => pubOf(pid).deadline <= end), // may start during the turn: last resort
+      ];
+      const given = this.groupPicks(batch, g);
+      for (const pid of byTime) {
+        if (given.length >= perBatch) break;
+        if (given.includes(pid)) continue;
+        this.addGroupPick(batch, g, pid, given.length);
+        given.push(pid);
+      }
+      order = [...given, ...byTime.filter((pid) => !given.includes(pid))];
+      orders.set(key, order);
+      return order;
+    };
+    for (const [key, list] of perMember) {
+      const left = leftOf.get(key);
+      if (!left) continue;
+      const first = list[0]!;
+      const mine = new Set(list.map((r) => r.pid));
+      let n = 0;
+      for (const pid of orderOf(pubOf(first.pid).pub.batch_id, first.grp ?? last)) {
+        if (n >= left) break;
+        if (!mine.has(pid)) continue;
+        chosen.add(`${first.sid}|${pid}`);
+        n++;
+      }
+    }
   }
 
   /** True when this pick or result already reached the member (a successful delivery of that kind). */

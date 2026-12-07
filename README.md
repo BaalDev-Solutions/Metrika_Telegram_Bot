@@ -112,7 +112,7 @@ Imported members stay silent until an owner activates them, wave by wave, with *
 
 - The panel shows how many are waiting, by how recently ManyChat saw them (30 days, 90 days, a year, everyone), how many are already activated, and how many picks can be bet on now. Only members of the bot that is running count: each member keeps the bot they started.
 - **👀 Preview** sends you the promo exactly as members get it. A wave starts only after a second tap, runs in the background, and ends with a report: activated, had blocked the bot, not reached.
-- Each member gets **the Spanish intro clip with the promo as its caption** (`activationPromo` in `src/telegram/templates.ts`, the owner's text) and two buttons, **🌐 Visita Metrika.tips Gratis** and **🌍 Cambia tu idioma**, then **3 open picks in their own random order**. From then on they are members in Spanish: picks, results and offers like everybody.
+- Each member gets **the Spanish intro clip with the promo as its caption** (`activationPromo` in `src/telegram/templates.ts`, the owner's text) and two buttons, **🌐 Visita Metrika.tips Gratis** and **🌍 Cambia tu idioma**, then **3 open picks, the same for each group of the wave** (the wave is cut into groups of 5,000 in its own order, most recently active first; each group's picks are chosen for its turn). From then on they are members in Spanish: picks, results and offers like everybody.
 - The record lines of the promo come from Metrika's live record when it is sent; the ROI only when positive.
 - A wave needs 3 picks that can be bet on, and stops if they run out (run it again after the next batch). Each member is activated once; a restart in the middle never sends anyone the promo twice. Members who blocked the bot are marked and never tried again.
 - About 4 messages per member: 2,790 members take about 8 minutes, all 57,874 about 2.5 hours.
@@ -130,12 +130,23 @@ Every link to metrika.tips the bot sends is tagged, so Metrika's analytics count
 
 Example: `https://www.metrika.tips/?utm_source=telegram&utm_medium=bot&utm_campaign=apuestas_deportivass_bot&utm_content=activation`
 
+## Groups
+
+Picks go out **by group** (owner's decision, 2026-12-07; `GROUP_SIZE`, default 5,000; 0 = a different set per member, as before).
+
+- **Who is in each group.** Active members are ordered by priority (Premium, then buyers, then the most recently active) and cut every 5,000. Group 1 is sent first. The groups are made again when each new batch arrives (`Repo.regroup`), so a member who buys or becomes active moves up. A member who joined since has no group until the next batch.
+- **What each group gets.** Everyone in a group gets the same `PICKS_PER_BATCH` picks of a batch. Each group starts one pick further in the batch (by kickoff), so groups differ and the batch is spread. Premium members get every pick, whatever their group.
+- **Later groups, later kickoffs.** The bot works out when each group's turn ends (messages ahead of it at 25 a second) and gives it picks that still leave 30 minutes to bet after that. Measured with 57,872 members and picks kicking off 50 min to 5 h away: 12 groups, the last one ends at +80 min, and every group has at least 30 minutes for both of its picks.
+- **Stable.** A group's picks are stored the first time (`group_picks`): a member served later (catch-up, restart) gets the same ones, and if one has started by then, the next in the group's order.
+- **Record.** `/groups` (owners) shows each group's members and the record of the picks it was given in the last 7 days. Each member still has their own record (they join on different days and skip picks), and sales still act on the member's own wins.
+- **A group wins or loses together**, so a winning run starts sales for a whole group at once.
+
 ## Sending to many members
 
 Telegram lets a bot send about 30 messages a second in all, and one a second to the same chat. Everything about big sends follows from that:
 
 - **Speed.** The bot sends 25 messages a second and serves 25 members at the same time (`src/core/pool.ts`); one member at a time would take about 3 seconds each. A batch of 2 picks for 50,000 members takes about 70 minutes, and so do its results. The activation (4 messages each) takes about 2.5 hours for 57,872.
-- **Order.** In a broadcast Premium members go first, then the most recently active: whoever is last has the least time to bet.
+- **Order.** In a broadcast Premium members go first, then group by group (see Groups): whoever is last has the least time to bet, so later groups get picks that start later.
 - **Never a pick that has started.** Each pick is checked again right before it is sent; one that has kicked off is skipped. The activation only uses picks at least 30 minutes from kickoff.
 - **Never twice.** Broadcasts run one at a time (a second call waits and looks again), each send is checked against what already arrived, and pick sends to one member are serialised, so the 3-open-picks rule holds whatever runs at once.
 - **Light on the machine.** Deliveries are indexed, compiled queries are reused, and members who cannot get a free pick now are left out in SQL. Measured with 57,872 members: the every-minute catch-up takes about 0.25 s, a new batch about 1.4 s, the broadcast list 19 MB.

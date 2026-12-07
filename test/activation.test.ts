@@ -17,7 +17,7 @@ const mk = (id: string): Pick => ({
 const member = (id: string, lastSeenAt: string | null): ImportedMember => ({ externalId: id, username: null, firstName: 'Ana', lastName: null, joinedAt: '2025-01-01 10:00:00', lastSeenAt });
 const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString().replace('T', ' ').slice(0, 19);
 
-function setup(open: Pick[], blocked: string[] = []) {
+function setup(open: Pick[], blocked: string[] = [], groupSize?: number) {
   const repo = new Repo(openDb(':memory:'));
   const picks: string[] = [];
   const promos: string[] = [];
@@ -28,7 +28,7 @@ function setup(open: Pick[], blocked: string[] = []) {
     sendResult: noop, sendSummary: noop, sendOffer: noop, sendImage: noop, sendPlans: noop, sendShareable: noop, sendText: noop,
   };
   const engine = { name: 'fake', getLatestBatch: async () => null, getPick: async () => null, getOpenPicks: async () => [...open], getRecord: async () => ({ settled: 18, wins: 11, losses: 7, hitRate: 61, roiPct: 20.3 }) } as any;
-  const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 2, randomPerMember: true, minLeadMinutes: 30, summaryMinRun: 99, summaryWindow: 18, freeLimits: { maxOpen: 3, waitForResults: true } }); // as live
+  const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 2, randomPerMember: true, minLeadMinutes: 30, summaryMinRun: 99, summaryWindow: 18, freeLimits: { maxOpen: 3, waitForResults: true }, groupSize }); // as live
   const activation = new Activation(repo, publisher, engine, async (sub, caption) => {
     if (blocked.includes(sub.external_id)) throw new Error("Call to 'sendAnimation' failed! (403: Forbidden: bot was blocked by the user)");
     promos.push(`${sub.external_id}:${caption.slice(0, 40)}`);
@@ -128,4 +128,16 @@ test('activation: nobody ends up with more than 3 open picks', async () => {
   // Full: nothing more goes out.
   assert.equal((await publisher.sendWelcomePicks(repo.getSubscriber('1')!, 3, [mk('p1'), mk('p2'), mk('p3')])).length, 0);
   void activation;
+});
+
+test('activation: each group of the wave gets the same three picks, and groups differ', async () => {
+  const at = (id: string, hours: number): Pick => ({ ...mk(id), kickoffAt: new Date(Date.now() + hours * 3600_000).toISOString() });
+  const { repo, activation, picks } = setup([at('p1', 5), at('p2', 6), at('p3', 7), at('p4', 8), at('p5', 9)], [], 3);
+  repo.importMembers([1, 2, 3, 4, 5, 6].map((i) => member(String(i), daysAgo(i))), 'einstein', BOT);
+  const report = await activation.run(BOT, null);
+  assert.equal(report.sent, 6);
+  const got = (id: string) => picks.filter((p) => p.startsWith(`${id}:`)).map((p) => p.split(':')[1]).sort().join('+');
+  assert.deepEqual([got('1'), got('2'), got('3')], ['p1+p2+p3', 'p1+p2+p3', 'p1+p2+p3'], 'the three most recently active: group 1');
+  assert.deepEqual([got('4'), got('5'), got('6')], ['p2+p3+p4', 'p2+p3+p4', 'p2+p3+p4'], 'group 2 starts one pick further');
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map((i) => repo.getSubscriber(String(i))!.grp), [1, 1, 1, 2, 2, 2], 'and they join the groups for the next batch');
 });

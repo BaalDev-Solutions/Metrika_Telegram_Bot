@@ -128,6 +128,14 @@ export interface PublisherSettings {
    * a second per chat, so speed comes from serving many members at once. Default 25.
    */
   concurrency?: number;
+  /**
+   * Picks by group: members are split into groups of this size by priority (Premium, buyers, most
+   * recently active), everyone in a group gets the same `picksPerBatch` picks of a batch, and a group
+   * sent later gets picks that start later. Needs `randomPerMember`. Not set = a different set per member.
+   */
+  groupSize?: number;
+  /** Messages a second the bot sends (to work out when each group's turn comes). Default 25. */
+  sendRate?: number;
 }
 
 export interface PublishReport {
@@ -199,6 +207,7 @@ export class Publisher {
       if (!this.repo.getPublicationByPick(pick.id)) this.repo.insertPublication(pick, batch.id, 'free', this.settings.randomPerMember || i < freeCount ? 'all' : 'premium');
     });
     this.repo.markBatchPublished(batch.id, this.engine.name, batch.generatedAt);
+    this.regroup(); // a new batch: the groups take in who bought and who was active since the last one
     // `send: false` only stores the picks: the catch-up that runs every minute sends them.
     const { deliveries, errors } = opts.send === false ? { deliveries: 0, errors: 0 } : await this.sendOwedPicks();
     return { batchId: batch.id, selected, deliveries, errors };
@@ -228,6 +237,16 @@ export class Publisher {
     return { published: missed, ...(opts.send === false ? { deliveries: 0, errors: 0 } : await this.sendOwedPicks()) };
   }
 
+  /** How the bot sends, for whoever plans a long send: members per group (0 = no groups), messages a second, time left to bet. */
+  get pace(): { groupSize: number; perSecond: number; leadMs: number } {
+    return { groupSize: this.settings.groupSize ?? 0, perSecond: this.settings.sendRate ?? 25, leadMs: this.settings.minLeadMinutes * 60_000 };
+  }
+
+  /** Splits the members into groups again (see PublisherSettings.groupSize). Returns the number of groups; 0 = no groups. */
+  regroup(): number {
+    return this.settings.groupSize && this.settings.randomPerMember ? this.repo.regroup(this.settings.groupSize) : 0;
+  }
+
   /**
    * Sends every broadcast pick still owed to a subscriber (skips picks that can no longer be bet on).
    * One run at a time: a call made while another runs waits for it and then looks again, so a
@@ -243,7 +262,13 @@ export class Publisher {
     let deliveries = 0;
     let errors = 0;
     if (this.repo.flag('publishing_paused')) return { deliveries, errors }; // admin switch; results are still sent
-    const rows = this.repo.owedPicks(this.settings.premiumDailyCap ?? 10, new Date(), this.settings.freeLimits, this.settings.randomPerMember ? this.settings.picksPerBatch : undefined);
+    const rows = this.repo.owedPicks(
+      this.settings.premiumDailyCap ?? 10,
+      new Date(),
+      this.settings.freeLimits,
+      this.settings.randomPerMember ? this.settings.picksPerBatch : undefined,
+      this.settings.groupSize ? { perSecond: this.settings.sendRate ?? 25, leadMs: this.settings.minLeadMinutes * 60_000 } : undefined,
+    );
     if (rows.length === 0) return { deliveries, errors };
     // One list per member (their picks go one after another), many members at the same time.
     const byMember = new Map<number, typeof rows>();
@@ -253,14 +278,20 @@ export class Publisher {
       else byMember.set(r.subscriberId, [r]);
     }
     // A broadcast to tens of thousands takes a long time (Telegram allows about 30 messages a second),
-    // and whoever is last has the least time to bet: Premium first, then the most recently active.
+    // and whoever is last has the least time to bet: Premium first, then group by group (the groups are
+    // made by priority, and each group's picks were chosen for its turn), then the most recently active.
     const now = new Date();
-    const rank = new Map<number, number>();
+    const rank = new Map<number, [number, number, number]>();
     for (const [id, list] of byMember) {
       const seen = Date.parse(list[0]!.seen.replace(' ', 'T') + 'Z') || 0;
-      rank.set(id, (this.repo.activeSubscription(id, now) ? 1e15 : 0) + seen);
+      rank.set(id, [this.repo.activeSubscription(id, now) ? 0 : 1, list[0]!.grp ?? Number.MAX_SAFE_INTEGER, -seen]);
     }
-    const order = [...byMember.entries()].sort((a, b) => rank.get(b[0])! - rank.get(a[0])!).map(([, list]) => list);
+    const order = [...byMember.entries()]
+      .sort((a, b) => {
+        const [x, y] = [rank.get(a[0])!, rank.get(b[0])!];
+        return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+      })
+      .map(([, list]) => list);
     const snapshots = new Map<number, Pick>();
     const started = Date.now();
     await pool(order, this.settings.concurrency ?? 25, async (list) => {
@@ -430,22 +461,23 @@ export class Publisher {
   }
 
   /**
-   * Up to `n` of the given picks for one member, always in the member's own random order
-   * (random share), skipping any they already have, and never past the open-pick limit. Published picks are reused, so results
+   * Up to `n` of the given picks for one member, in the member's own random order or, with
+   * `inOrder`, in the order given; skipping any they already have, never past the open-pick limit. Published picks are reused, so results
    * reach them like everybody else. Stops if the member turns out to have blocked the bot.
    */
-  sendWelcomePicks(sub: Subscriber, n: number, picks: Pick[], meta: Record<string, unknown> = {}): Promise<Pick[]> {
-    return this.locked(sub.id, () => this.sendWelcomePicksNow(sub, n, picks, meta));
+  sendWelcomePicks(sub: Subscriber, n: number, picks: Pick[], meta: Record<string, unknown> = {}, inOrder = false): Promise<Pick[]> {
+    return this.locked(sub.id, () => this.sendWelcomePicksNow(sub, n, picks, meta, inOrder));
   }
 
-  private async sendWelcomePicksNow(sub: Subscriber, n: number, picks: Pick[], meta: Record<string, unknown>): Promise<Pick[]> {
+  private async sendWelcomePicksNow(sub: Subscriber, n: number, picks: Pick[], meta: Record<string, unknown>, inOrder: boolean): Promise<Pick[]> {
     // The free-pick limits hold here too: never more than `maxOpen` open picks (3), none while a paid one is pending.
     const f = this.settings.freeLimits;
     if (f && !this.repo.activeSubscription(sub.id)) {
       const open = this.repo.openPicksOf(sub.id);
       n = open.paid > 0 ? 0 : Math.min(n, Math.max(0, f.maxOpen - open.free));
     }
-    const ordered = [...picks].sort((a, b) => memberOrder(sub.id, a.id) - memberOrder(sub.id, b.id));
+    // `inOrder`: the caller chose the order (the same for a whole group); otherwise the member's own shuffle.
+    const ordered = inOrder ? picks : [...picks].sort((a, b) => memberOrder(sub.id, a.id) - memberOrder(sub.id, b.id));
     const sent: Pick[] = [];
     for (const pick of ordered) {
       if (sent.length >= n) break;
