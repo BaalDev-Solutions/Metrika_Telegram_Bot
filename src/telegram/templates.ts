@@ -185,7 +185,7 @@ export function activationButtons(l: Lang = 'es'): { text: string; url?: string;
 /**
  * The answer to anything a member writes that we did not ask for (owner's text, 2026-12-07): the bot
  * does not chat; Metrika's AI at metrika.tips does. Sent with the Metrika Intelligence clip and one
- * button. The support line is ours: someone with a payment problem must still find where to write.
+ * button. Exactly the owner's message: nothing is added to it.
  */
 export function metrikaReply(l: Lang): string {
   return [
@@ -193,11 +193,9 @@ export function metrikaReply(l: Lang): string {
     '',
     tx(
       l,
-      'To talk with an <b>AI expert in sports betting</b>, go to <b>metrika.tips</b>',
-      'Si quieres hablar con una <b>IA experta en apuestas deportivas</b>, entra en <b>metrika.tips</b>',
+      'If you want to talk with an <b>AI expert in sports betting</b>, go to <b>www.metrika.tips</b>',
+      'Si quieres hablar con una <b>IA experta en apuestas deportivas</b>, entra en <b>www.metrika.tips</b>',
     ),
-    '',
-    tx(l, '🆘 A problem with the bot? /support', '🆘 ¿Un problema con el bot? /support'),
   ].join('\n');
 }
 

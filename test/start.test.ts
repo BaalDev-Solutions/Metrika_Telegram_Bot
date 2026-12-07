@@ -123,6 +123,7 @@ test('start: a member who writes instead of answering the country question gets 
   const reply = calls.find((c) => c.method === 'sendAnimation')!;
   assert.ok(reply, 'the Metrika clip is sent');
   assert.ok(String(reply.payload.caption).includes('Aquí no respondo a mensajes') && String(reply.payload.caption).includes('metrika.tips'));
+  assert.ok(!String(reply.payload.caption).includes('/support'), 'exactly the owner\'s message, nothing added');
   const button = reply.payload.reply_markup.inline_keyboard[0][0];
   assert.equal(button.text, '🚀 IR A METRIKA');
   assert.ok(String(button.url).startsWith('https://www.metrika.tips/') && String(button.url).includes('utm_content=chat_reply'));
