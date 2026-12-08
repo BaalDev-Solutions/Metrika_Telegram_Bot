@@ -366,7 +366,7 @@ export function registerAdminPanel(bot: Bot, deps: AdminDeps): void {
     const lines = groups.map((g) => {
       const settled = g.won + g.lost;
       const rate = settled ? ` · ${Math.round((g.won / settled) * 100)}%` : '';
-      return `<b>Group ${g.grp}</b> · ${g.members.toLocaleString('en-US')} members · ${g.won}W-${g.lost}L${rate}${g.open ? ` · ${g.open} open` : ''}`;
+      return `<b>Group ${g.grp}</b> · ${g.members.toLocaleString('en-US')} members · ${g.won}W-${g.lost}L${rate}${g.streak ? ` · streak ${Math.abs(g.streak)}${g.streak > 0 ? 'W' : 'L'}` : ''}${g.open ? ` · ${g.open} open` : ''}`;
     });
     await ctx.reply(
       [

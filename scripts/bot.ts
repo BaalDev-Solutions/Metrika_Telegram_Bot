@@ -79,7 +79,7 @@ switch (command) {
     console.log(`GROUPS · ${n(g.groupSize)} members each · picks of the last 7 days`);
     for (const x of g.groups) {
       const settled = x.won + x.lost;
-      console.log(`  Group ${x.grp}: ${n(x.members)} members · ${x.won}W-${x.lost}L${settled ? ` · ${Math.round((x.won / settled) * 100)}%` : ''}${x.open ? ` · ${x.open} open` : ''}`);
+      console.log(`  Group ${x.grp}: ${n(x.members)} members · ${x.won}W-${x.lost}L${settled ? ` · ${Math.round((x.won / settled) * 100)}%` : ''}${x.streak ? ` · streak ${Math.abs(x.streak)}${x.streak > 0 ? 'W' : 'L'}` : ''}${x.open ? ` · ${x.open} open` : ''}`);
     }
     if (!g.groups.length) console.log('  none yet: they are made when the next batch arrives');
     break;

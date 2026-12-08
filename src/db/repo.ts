@@ -453,7 +453,7 @@ export class Repo {
   }
 
   /** Every group: how many members it has, and the record of the picks it was given in the last `days`. */
-  groupOverview(days = 7): Array<{ grp: number; members: number; won: number; lost: number; void: number; open: number }> {
+  groupOverview(days = 7): Array<{ grp: number; members: number; won: number; lost: number; void: number; open: number; streak: number }> {
     const sizes = this.db
       .prepare(`SELECT grp, COUNT(*) AS members FROM subscribers WHERE channel = ? AND status = 'active' AND language IS NOT NULL AND grp IS NOT NULL GROUP BY grp ORDER BY grp`)
       .all(DEST) as Array<{ grp: number; members: number }>;
@@ -465,9 +465,26 @@ export class Repo {
       )
       .all(`-${days} days`) as Array<{ grp: number; won: number; lost: number; void: number; open: number }>;
     const byGroup = new Map(records.map((r) => [r.grp, r]));
+    // The streak: how many of the group's latest settled picks in a row ended the same way
+    // (+3 = three wins in a row, -2 = two losses in a row). Voids neither count nor break it.
+    const settled = this.db
+      .prepare(
+        `SELECT g.grp, p.status FROM group_picks g JOIN publications p ON p.id = g.publication_id
+          WHERE g.created_at > datetime('now', ?) AND p.status IN ('won', 'lost')
+          ORDER BY g.grp, p.resolved_at DESC, p.id DESC`,
+      )
+      .all(`-${days} days`) as Array<{ grp: number; status: 'won' | 'lost' }>;
+    const streaks = new Map<number, { status: string; n: number; done: boolean }>();
+    for (const r of settled) {
+      const s = streaks.get(r.grp);
+      if (!s) streaks.set(r.grp, { status: r.status, n: 1, done: false });
+      else if (!s.done && s.status === r.status) s.n++;
+      else s.done = true;
+    }
     return sizes.map((s) => {
       const r = byGroup.get(s.grp);
-      return { grp: s.grp, members: s.members, won: r?.won ?? 0, lost: r?.lost ?? 0, void: r?.void ?? 0, open: r?.open ?? 0 };
+      const k = streaks.get(s.grp);
+      return { grp: s.grp, members: s.members, won: r?.won ?? 0, lost: r?.lost ?? 0, void: r?.void ?? 0, open: r?.open ?? 0, streak: k ? (k.status === 'won' ? k.n : -k.n) : 0 };
     });
   }
 

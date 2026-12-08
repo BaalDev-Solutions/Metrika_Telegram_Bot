@@ -103,7 +103,7 @@ test('groups: the record of each group comes from the picks it was given', async
   await publisher.resolve({ pickId: 'p1', status: 'won' }); // group 1 has p1+p2, group 2 has p2+p3
   await publisher.resolve({ pickId: 'p3', status: 'lost' });
   assert.deepEqual(repo.groupOverview(), [
-    { grp: 1, members: 10, won: 1, lost: 0, void: 0, open: 1 },
-    { grp: 2, members: 10, won: 0, lost: 1, void: 0, open: 1 },
+    { grp: 1, members: 10, won: 1, lost: 0, void: 0, open: 1, streak: 1 },
+    { grp: 2, members: 10, won: 0, lost: 1, void: 0, open: 1, streak: -1 },
   ]);
 });
