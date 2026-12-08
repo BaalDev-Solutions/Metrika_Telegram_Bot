@@ -142,6 +142,12 @@ The clip (`media/metrika-ai-es.mp4`, `media/metrika-ai.mp4`; 720 × 720, 11 s) s
 
 Welcomes cut short by the older flow (it waited for the country answer) are sent once after a start.
 
+## Button taps
+
+- **Side by side.** Updates of different members are handled at the same time (`@grammyjs/runner`), so one slow answer does not keep everybody waiting; those of one chat stay in order.
+- **Loading notice.** A tap that is not finished in half a second shows "⏳ Cargando…" on the member's screen. The answer to a tap skips the sending queue, so it arrives even during a broadcast.
+- **One tap at a time.** While a member's tap is being worked on, their other taps are refused with "⏳ Un momento, sigo con tu toque anterior…" and change nothing (for at most a minute).
+
 ## Funnel stages
 
 Every member is in one of ten stages (owner's funnel, 2026-12-07; `src/core/funnel.ts`). The stage says what we should be doing with that member, and every sales or retention feature should name the stage it serves.

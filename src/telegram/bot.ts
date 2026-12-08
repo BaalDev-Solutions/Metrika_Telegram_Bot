@@ -1,6 +1,7 @@
 import { Bot, GrammyError, InlineKeyboard, InputFile } from 'grammy';
 import { autoRetry } from '@grammyjs/auto-retry';
 import { apiThrottler } from '@grammyjs/transformer-throttler';
+import { sequentialize } from '@grammyjs/runner';
 import { existsSync, readFileSync } from 'node:fs';
 import { stake10CardPng } from '../images/stake10Card.js';
 import { winStampPng } from '../images/winStamp.js';
@@ -87,9 +88,66 @@ interface Deps {
   supportDrafter?: SupportDrafter | null;
 }
 
+/** A tap not answered within this time shows "Loading…" to the member. */
+const LOADING_AFTER_MS = 500;
+
 /** Telegram module: transport (Sender) + user commands + admin test commands. */
 export function createTelegramBot({ token, stats, runtime, simulation, repo, publisher, engine, metrikaUrl, supportDrafter = null }: Deps) {
   const bot = new Bot(token);
+
+  // One tap at a time per member (owner): while a tap is being worked on, any other tap by the same
+  // member is refused with a short notice, so nobody starts the same thing twice by tapping again.
+  // And a tap that takes long says so: after half a second without an answer the member sees
+  // "Loading…" on screen. (Updates of different members run side by side, see `run` in index.ts.)
+  const busy = new Map<number, number>();
+  const BUSY_MAX_MS = 60_000; // a tap stuck for longer no longer blocks its member
+  bot.use(async (ctx, next) => {
+    const q = ctx.callbackQuery;
+    if (!q) return next();
+    const who = q.from.id;
+    const l = langOf(repo.getSubscriber(String(who))?.language ?? q.from.language_code);
+    const since = busy.get(who);
+    if (since !== undefined && Date.now() - since < BUSY_MAX_MS) {
+      await ctx.api.answerCallbackQuery(q.id, { text: tx(l, '⏳ One moment, still working on your last tap…', '⏳ Un momento, sigo con tu toque anterior…') }).catch(() => undefined);
+      return;
+    }
+    const mark = Date.now();
+    busy.set(who, mark);
+    let answered = false;
+    const answer = ctx.answerCallbackQuery.bind(ctx);
+    const loading = setTimeout(() => {
+      if (answered) return;
+      answered = true;
+      answer({ text: tx(l, '⏳ Loading…', '⏳ Cargando…') }).catch(() => undefined);
+    }, LOADING_AFTER_MS);
+    // A tap can be answered once. A handler's notice goes out at once; its empty acknowledgement
+    // waits (it is sent when the handler ends), so a handler that acknowledges first and then
+    // works for long still shows "Loading…". If "Loading…" already went out, the handler's notice
+    // is sent as a message instead, so it is never lost.
+    ctx.answerCallbackQuery = (async (other?: string | { text?: string }, signal?: AbortSignal) => {
+      const text = typeof other === 'string' ? other : other?.text;
+      if (!text) return true as const;
+      if (!answered) {
+        answered = true;
+        clearTimeout(loading);
+        return answer(other as never, signal as never);
+      }
+      await ctx.reply(text).catch(() => undefined);
+      return true as const;
+    }) as typeof ctx.answerCallbackQuery;
+    try {
+      await next();
+    } finally {
+      clearTimeout(loading);
+      if (busy.get(who) === mark) busy.delete(who);
+      if (!answered) {
+        answered = true;
+        await answer().catch(() => undefined);
+      }
+    }
+  });
+  // Updates of one chat are still handled in the order they came, one after another.
+  bot.use(sequentialize((ctx) => (ctx.chat ? String(ctx.chat.id) : ctx.from ? String(ctx.from.id) : undefined)));
 
   // Every user action is logged (commands, button taps, messages) and the profile kept fresh.
   bot.use(async (ctx, next) => {
@@ -180,7 +238,10 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
   // wait-and-retry when Telegram answers "too many requests" or the network hiccups.
   // 25 a second overall, not 30: a broadcast to tens of thousands runs at the limit for hours,
   // and the margin keeps it clear of Telegram's "too many requests".
-  bot.api.config.use(apiThrottler({ global: { reservoir: 25, reservoirRefreshAmount: 25, reservoirRefreshInterval: 1000 } }));
+  // The answer to a tap skips the queue: Telegram does not count it as a message, and behind a
+  // broadcast it would reach the member seconds late.
+  const throttle = apiThrottler({ global: { reservoir: 25, reservoirRefreshAmount: 25, reservoirRefreshInterval: 1000 } });
+  bot.api.config.use((prev, method, payload, signal) => (method === 'answerCallbackQuery' ? prev(method, payload, signal) : throttle(prev, method, payload, signal)));
   bot.api.config.use(autoRetry({ maxRetryAttempts: 3, maxDelaySeconds: 60 }));
   // A tap made while the bot was restarting (or busy) reaches us after Telegram's deadline to
   // acknowledge it. The acknowledgement then fails, but the tap itself is still good: without this

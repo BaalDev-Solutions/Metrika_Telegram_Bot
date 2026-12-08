@@ -1,3 +1,4 @@
+import { run } from '@grammyjs/runner';
 import { createHash } from 'node:crypto';
 import { config } from './config.js';
 import { openDb } from './db/index.js';
@@ -280,8 +281,14 @@ if (config.engine !== 'mock') {
   setInterval(tick, 5 * 60_000);
 }
 
-process.once('SIGINT', () => bot.stop());
-process.once('SIGTERM', () => bot.stop());
+
 
 console.log(`Metrika Publisher running (engine: ${engine.name}, payments: ${payments.name}, db: ${config.dbPath})`);
-await bot.start({ onStart: (me) => console.log(`Bot @${me.username} is polling`) });
+// Updates of different members are handled side by side (one slow answer no longer keeps everybody
+// waiting); those of one chat stay in order (`sequentialize` in telegram/bot.ts).
+const runner = run(bot);
+const stop = () => void (runner.isRunning() && runner.stop());
+process.once('SIGINT', stop);
+process.once('SIGTERM', stop);
+console.log(`Bot @${bot.botInfo.username} is polling`);
+await runner.task();

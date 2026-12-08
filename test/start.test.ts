@@ -29,7 +29,11 @@ function setup() {
   bot.botInfo = { id: 1, is_bot: true, first_name: 'Metrika', username: 'Metrika_Test_Bot', can_join_groups: false, can_read_all_group_messages: false, supports_inline_queries: false, can_connect_to_business: false, has_main_web_app: false } as any;
   const calls: Array<{ method: string; payload: any }> = [];
   let id = 100;
+  /** `slow.on = 'sendMessage'` makes calls of that method wait for `slow.release()`. */
+  const slow: { on?: string; release: () => void; gate: Promise<void> } = { release: () => undefined, gate: Promise.resolve() };
+  slow.gate = new Promise<void>((r) => (slow.release = r));
   bot.api.config.use(async (_prev, method, payload: any) => {
+    if (slow.on === method) await slow.gate;
     calls.push({ method, payload });
     const message = { message_id: ++id, chat: { id: payload.chat_id ?? MEMBER, type: 'private' }, date: 0 };
     if (method === 'sendAnimation') return { ok: true, result: { ...message, caption: payload.caption, animation: { file_id: 'CLIP_ID' } } } as any;
@@ -43,7 +47,7 @@ function setup() {
     bot.handleUpdate({ update_id: ++u, message: { message_id: ++id, date: 0, chat, from, text: '/start', entities: [{ type: 'bot_command', offset: 0, length: 6 }] } } as any);
   const say = (text: string) => bot.handleUpdate({ update_id: ++u, message: { message_id: ++id, date: 0, chat, from, text } } as any);
   const tap = (data: string, message: object) => bot.handleUpdate({ update_id: ++u, callback_query: { id: String(++id), from, chat_instance: 'x', data, message: { date: 0, chat, ...message } } } as any);
-  return { repo, calls, start, tap, say, welcomeOwed };
+  return { repo, calls, start, tap, say, welcomeOwed, slow };
 }
 
 test('start: the first /start plays the intro clip with the language buttons; later ones get text only', async () => {
@@ -157,4 +161,27 @@ test('start: a welcome that was cut short is sent once, and not to imported memb
   assert.ok(calls.some((c) => c.method === 'sendMessage' && c.payload.chat_id === 333 && String(c.payload.text).includes('BIENVENIDO')));
   assert.ok(!calls.some((c) => c.payload.chat_id === 444));
   assert.equal(await welcomeOwed(), 0, 'only once');
+});
+
+test('taps: a slow tap shows "Cargando…", and another tap by the same member meanwhile is refused', async () => {
+  const { repo, calls, start, tap, slow } = setup();
+  await start();
+  calls.length = 0;
+  const clip = { message_id: 101, caption: 'welcome', animation: { file_id: 'CLIP_ID' } };
+  slow.on = 'editMessageCaption'; // the language tap gets stuck on its first call to Telegram
+  const first = tap('lang:es', clip);
+  await new Promise((r) => setTimeout(r, 700));
+  const answers = () => calls.filter((c) => c.method === 'answerCallbackQuery').map((c) => String(c.payload.text ?? ''));
+  assert.deepEqual(answers(), ['⏳ Cargando…'], 'after half a second the member is told it is loading');
+  await tap('lang:en', clip);
+  assert.match(answers()[1]!, /Un momento/, 'the second tap is refused with a notice');
+  slow.release();
+  await first;
+  assert.equal(repo.getSubscriber(String(MEMBER))!.language, 'es', 'the refused tap changed nothing');
+  assert.equal(answers().length, 2, 'a tap is answered once only');
+  // Once it is done, the member can tap again.
+  calls.length = 0;
+  await tap('act:lang', clip);
+  assert.ok(calls.some((c) => c.method === 'sendMessage'), 'free again');
+  assert.deepEqual(answers(), [''], 'a quick tap gets no loading notice');
 });
