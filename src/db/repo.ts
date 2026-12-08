@@ -1415,7 +1415,7 @@ export class Repo {
    * Result replies still owed: resolved publications × subscribers who got the pick but
    * no result yet (fewer than 3 failed attempts). Only results after 'reconcile_since'.
    */
-  owedResults(publicationId?: number): Array<{ publication: Publication; subscriber: Subscriber; messageId: number }> {
+  owedResults(publicationId?: number): Array<{ publication: Publication; subscriberId: number; messageId: number }> {
     const since = this.getMeta('reconcile_since') ?? '9999';
     const rows = this.db
       .prepare(
@@ -1433,11 +1433,12 @@ export class Repo {
     // One copy of each publication (and its snapshot), however many members it went to.
     const pubs = new Map<number, Publication>();
     const pubOf = (pid: number) => pubs.get(pid) ?? (pubs.set(pid, this.getPublication(pid)!), pubs.get(pid)!);
-    return rows.map((r) => ({ publication: pubOf(r.pid), subscriber: this.getSubscriberById(r.sid)!, messageId: r.mid }));
+    // Members go out as ids: a full record per reply took about 2 KB each (the sender reads each member fresh on their turn).
+    return rows.map((r) => ({ publication: pubOf(r.pid), subscriberId: Number(r.sid), messageId: r.mid }));
   }
 
   /** Lost results of the last day not yet told to the user (they may be waiting for a win or a pick to follow). */
-  owedLosses(subscriberId?: number): Array<{ publication: Publication; subscriber: Subscriber; messageId: number }> {
+  owedLosses(subscriberId?: number): Array<{ publication: Publication; subscriberId: number; messageId: number }> {
     const rows = this.db
       .prepare(
         `SELECT p.id AS pid, s.id AS sid, MAX(d.message_id) AS mid FROM publications p
@@ -1451,7 +1452,8 @@ export class Repo {
     // One copy of each publication (and its snapshot), however many members it went to.
     const pubs = new Map<number, Publication>();
     const pubOf = (pid: number) => pubs.get(pid) ?? (pubs.set(pid, this.getPublication(pid)!), pubs.get(pid)!);
-    return rows.map((r) => ({ publication: pubOf(r.pid), subscriber: this.getSubscriberById(r.sid)!, messageId: r.mid }));
+    // Members go out as ids: a full record per reply took about 2 KB each (the sender reads each member fresh on their turn).
+    return rows.map((r) => ({ publication: pubOf(r.pid), subscriberId: Number(r.sid), messageId: r.mid }));
   }
 
   // Sale follow-ups ---------------------------------------------------------------

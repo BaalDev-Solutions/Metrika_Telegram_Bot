@@ -95,7 +95,7 @@ export function pickMeta(pick: Pick, product: string): Record<string, unknown> {
   };
 }
 
-type OwedResult = { publication: Publication; subscriber: Subscriber; messageId: number };
+type OwedResult = { publication: Publication; subscriberId: number; messageId: number };
 
 export interface PublisherSettings {
   minOdds: number;
@@ -601,13 +601,13 @@ export class Publisher {
     let summarySent = false;
     const rows = new Map<string, OwedResult>();
     for (const r of [...this.repo.owedResults(publicationId), ...this.repo.owedLosses()]) {
-      rows.set(`${r.publication.id}:${r.subscriber.id}`, r);
+      rows.set(`${r.publication.id}:${r.subscriberId}`, r);
     }
     const bySub = new Map<number, OwedResult[]>();
     for (const r of rows.values()) {
-      const list = bySub.get(r.subscriber.id);
+      const list = bySub.get(r.subscriberId);
       if (list) list.push(r);
-      else bySub.set(r.subscriber.id, [r]);
+      else bySub.set(r.subscriberId, [r]);
     }
     if (bySub.size === 0) return { replies, summarySent };
     // The overall record is the same for every member of this run: worked out once, not per reply.
@@ -636,19 +636,22 @@ export class Publisher {
     for (const row of this.repo.owedLosses(sub.id)) await this.sendResultRow(row);
   }
 
-  private async sendResultRow({ publication: pub, subscriber: sub, messageId }: OwedResult, overall?: Stats): Promise<{ summarySent: boolean } | null> {
+  private async sendResultRow({ publication: pub, subscriberId, messageId }: OwedResult, overall?: Stats): Promise<{ summarySent: boolean } | null> {
     // Never twice: not while another path is sending this same reply, nor once it has arrived.
-    const key = `${pub.id}:${sub.id}`;
-    if (this.sendingResults.has(key) || this.repo.hasDelivery(pub.id, sub.id, 'result')) return null;
+    const key = `${pub.id}:${subscriberId}`;
+    if (this.sendingResults.has(key) || this.repo.hasDelivery(pub.id, subscriberId, 'result')) return null;
+    // The member as they are now (the list holds ids only): gone or blocked since the list was made, no reply.
+    const sub = this.repo.getSubscriberById(subscriberId);
+    if (!sub || sub.status !== 'active') return null;
     this.sendingResults.add(key);
     try {
-      return await this.sendResultRowNow({ publication: pub, subscriber: sub, messageId }, overall);
+      return await this.sendResultRowNow(pub, sub, messageId, overall);
     } finally {
       this.sendingResults.delete(key);
     }
   }
 
-  private async sendResultRowNow({ publication: pub, subscriber: sub, messageId }: OwedResult, overall?: Stats): Promise<{ summarySent: boolean } | null> {
+  private async sendResultRowNow(pub: Publication, sub: Subscriber, messageId: number, overall?: Stats): Promise<{ summarySent: boolean } | null> {
     const status = pub.status as Resolution['status'];
     const pick = this.resolvedPick(pub);
     const product = pub.product === 'free' ? undefined : this.productOf(pub.product);
