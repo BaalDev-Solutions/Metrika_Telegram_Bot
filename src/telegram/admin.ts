@@ -293,7 +293,7 @@ export function adminViews(deps: Pick<AdminDeps, 'repo' | 'stats' | 'runtime'>):
         '',
         '<b>Messages</b>',
         '/broadcast &lt;text&gt; — message to every active user (asks to confirm)',
-        '/activate — send the promo and 3 picks to imported members, wave by wave (asks to confirm)',
+        '/activate — send the promo and 2 picks to imported members, wave by wave (asks to confirm)',
         '/funnel — members in each of the 10 funnel stages, and today\'s moves',
         '/activity [hours] — what members did: who interacted, which buttons and commands (default: last 24 hours)',
         '/groups — the groups picks are sent by: members and record of each',

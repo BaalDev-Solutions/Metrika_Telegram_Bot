@@ -5,7 +5,7 @@ import { activationPromo } from '../telegram/templates.js';
 import { pool } from './pool.js';
 
 /** Picks each activated member gets right after the promo. */
-export const ACTIVATION_PICKS = 3;
+export const ACTIVATION_PICKS = 2;
 /** How often the open picks and the record are fetched again during a wave. */
 const REFRESH_MS = 2 * 60_000;
 
@@ -29,7 +29,7 @@ export interface ActivationReport {
  * the promo (the intro clip with the owner's text and two buttons), then 3 open picks,
  * the same for each group of the wave (see Publisher's groups). They become members in Spanish: from then on they get
  * picks, results and offers like everybody. Each member is activated once.
- * A wave starts only with at least 3 picks that can be bet on, and stops if they run out.
+ * A wave starts only with at least ACTIVATION_PICKS (2) picks that can be bet on, and stops if they run out.
  * Nothing runs by itself: an owner starts each wave with /activate.
  */
 /** A progress line in the log every this many members, so a wave can be followed from Render. */
@@ -93,7 +93,7 @@ export class Activation {
     report.picks += sent.length;
   }
 
-  /** Sends the promo and 3 picks to every pending member of `bot` seen in the last `days` (null = all). */
+  /** Sends the promo and ACTIVATION_PICKS picks to every pending member of `bot` seen in the last `days` (null = all). */
   async run(bot: string, days: number | null, now: () => number = Date.now): Promise<ActivationReport> {
     if (this.running) throw new Error('A wave is already running');
     this.runningSince = now();

@@ -34,7 +34,7 @@ Admin commands are open to everyone while `ADMIN_IDS` is empty.
 
 ## Rules (from `.env`)
 
-- `MIN_ODDS=1.40` inclusive, `PICKS_PER_BATCH=3`, picks starting within 30 minutes are skipped.
+- `MIN_ODDS=1.40` inclusive, `PICKS_PER_BATCH=2`, picks starting within 30 minutes are skipped.
 - Record = wins/(wins+losses); draws excluded; a draw does not break the win run, a loss resets it.
 - Streak shown to members: the best run ending at the newest result, 20 results at most; under 66% with three losses in a row it restarts (`streakWindow` in `src/core/stats.ts`). `/stats` also shows the record of all picks.
 - Summary when the win run ≥ `SUMMARY_MIN_RUN` (4), listing the streak, once per window.
@@ -114,7 +114,7 @@ Imported members stay silent until an owner activates them, wave by wave, with *
 - **👀 Preview** sends you the promo exactly as members get it. A wave starts only after a second tap, runs in the background, and ends with a report: activated, had blocked the bot, not reached.
 - Each member gets **the Spanish intro clip with the promo as its caption** (`activationPromo` in `src/telegram/templates.ts`, the owner's text) and two buttons, **🌐 Visita Metrika.tips Gratis** and **🌍 Cambia tu idioma**, then **3 open picks, the same for each group of the wave** (the wave is cut into groups of 5,000 in its own order, most recently active first; each group's picks are chosen for its turn). From then on they are members in Spanish: picks, results and offers like everybody.
 - The record lines of the promo come from Metrika's live record when it is sent; the ROI only when positive.
-- A wave needs 3 picks that can be bet on, and stops if they run out (run it again after the next batch). Each member is activated once; a restart in the middle never sends anyone the promo twice. Members who blocked the bot are marked and never tried again.
+- A wave needs 2 picks that can be bet on, and stops if they run out (run it again after the next batch). Each member is activated once; a restart in the middle never sends anyone the promo twice. Members who blocked the bot are marked and never tried again.
 - About 4 messages per member: 2,790 members take about 8 minutes, all 57,874 about 2.5 hours.
 
 ## Links to metrika.tips (analytics)

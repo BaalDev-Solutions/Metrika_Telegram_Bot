@@ -37,13 +37,13 @@ function setup(open: Pick[], blocked: string[] = [], groupSize?: number) {
   return { repo, activation, picks, promos, publisher };
 }
 
-test('activation: promo then 3 picks in Spanish, most recently active first, each member once', async () => {
+test('activation: promo then 2 picks in Spanish, most recently active first, each member once', async () => {
   const { repo, activation, picks, promos } = setup([mk('p1'), mk('p2'), mk('p3'), mk('p4')], ['3']);
   repo.importMembers([member('1', daysAgo(40)), member('2', daysAgo(2)), member('3', daysAgo(5))], 'einstein', BOT);
   const report = await activation.run(BOT, null);
-  assert.deepEqual({ ...report, stopped: report.stopped ?? null }, { planned: 3, sent: 2, blocked: 1, failed: 0, picks: 6, stopped: null });
+  assert.deepEqual({ ...report, stopped: report.stopped ?? null }, { planned: 3, sent: 2, blocked: 1, failed: 0, picks: 4, stopped: null });
   assert.deepEqual(promos.map((p) => p.split(':')[0]), ['2', '1'], 'most recently active first; the blocked one gets nothing');
-  assert.equal(picks.filter((p) => p.startsWith('2:')).length, 3);
+  assert.equal(picks.filter((p) => p.startsWith('2:')).length, 2);
   assert.ok(picks.every((p) => p.endsWith(':es')), 'picks go out in Spanish');
   const a = repo.getSubscriber('2')!;
   assert.equal(a.language, 'es');
@@ -69,13 +69,13 @@ test('activation: waves by recency, and members who pressed Start themselves are
   assert.equal(repo.activationCounts(BOT).activated, 1);
 });
 
-test('activation: no wave without 3 picks that can be bet on', async () => {
+test('activation: no wave without 2 picks that can be bet on', async () => {
   const soon = new Date(Date.now() + 10 * 60_000).toISOString();
-  const { repo, activation, promos } = setup([mk('p1'), mk('p2'), { ...mk('p3'), kickoffAt: soon }]);
+  const { repo, activation, promos } = setup([mk('p1'), { ...mk('p2'), kickoffAt: soon }]);
   repo.importMembers([member('1', daysAgo(1))], 'einstein', BOT);
   const r = await activation.run(BOT, null);
   assert.equal(r.sent, 0);
-  assert.match(r.stopped ?? '', /only 2 picks/);
+  assert.match(r.stopped ?? '', /only 1 pick/);
   assert.equal(promos.length, 0);
   assert.equal(repo.getSubscriber('1')!.activated_at, null, 'still pending for the next wave');
 });
@@ -130,14 +130,14 @@ test('activation: nobody ends up with more than 3 open picks', async () => {
   void activation;
 });
 
-test('activation: each group of the wave gets the same three picks, and groups differ', async () => {
+test('activation: each group of the wave gets the same two picks, and groups differ', async () => {
   const at = (id: string, hours: number): Pick => ({ ...mk(id), kickoffAt: new Date(Date.now() + hours * 3600_000).toISOString() });
   const { repo, activation, picks } = setup([at('p1', 5), at('p2', 6), at('p3', 7), at('p4', 8), at('p5', 9)], [], 3);
   repo.importMembers([1, 2, 3, 4, 5, 6].map((i) => member(String(i), daysAgo(i))), 'einstein', BOT);
   const report = await activation.run(BOT, null);
   assert.equal(report.sent, 6);
   const got = (id: string) => picks.filter((p) => p.startsWith(`${id}:`)).map((p) => p.split(':')[1]).sort().join('+');
-  assert.deepEqual([got('1'), got('2'), got('3')], ['p1+p2+p3', 'p1+p2+p3', 'p1+p2+p3'], 'the three most recently active: group 1');
-  assert.deepEqual([got('4'), got('5'), got('6')], ['p2+p3+p4', 'p2+p3+p4', 'p2+p3+p4'], 'group 2 starts one pick further');
+  assert.deepEqual([got('1'), got('2'), got('3')], ['p1+p2', 'p1+p2', 'p1+p2'], 'the three most recently active: group 1');
+  assert.deepEqual([got('4'), got('5'), got('6')], ['p2+p3', 'p2+p3', 'p2+p3'], 'group 2 starts one pick further');
   assert.deepEqual([1, 2, 3, 4, 5, 6].map((i) => repo.getSubscriber(String(i))!.grp), [1, 1, 1, 2, 2, 2], 'and they join the groups for the next batch');
 });

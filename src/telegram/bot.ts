@@ -166,7 +166,7 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     return sent;
   };
 
-  // Imported members (ManyChat): the promo with the Spanish clip and 3 picks, wave by wave (/activate).
+  // Imported members (ManyChat): the promo with the Spanish clip and 2 picks, wave by wave (/activate).
   const activation = new Activation(repo, publisher, engine, async (sub, caption) =>
     (await sendClip(sub.external_id, 'es', { caption, parse_mode: 'HTML', reply_markup: track(sub, { inline_keyboard: activationButtons('es') }) })).message_id,
   );
