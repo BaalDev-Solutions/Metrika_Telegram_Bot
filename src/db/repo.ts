@@ -197,6 +197,9 @@ export interface Delivery {
 
 const DEST = 'telegram_bot';
 
+/** One member's picks of one batch that are still owed to them (see Repo.owedPicks). */
+type MemberBatch = { sid: number; grp: number | null; batch: string; pids: number[] };
+
 export class Repo {
   /** Events logged while this is true are flagged as test data (kept out of learning and reports). */
   testMode = false;
@@ -989,32 +992,9 @@ export class Repo {
      */
     byGroup?: { perSecond: number; leadMs: number },
   ): Array<{ publication: Publication; subscriberId: number; seen: string; grp: number | null }> {
-    const rows = this.db
-      .prepare(
-        `SELECT p.id AS pid, s.id AS sid, s.grp AS grp, COALESCE(s.last_seen_at, s.created_at) AS seen,
-                (p.audience = 'all' AND s.created_at <= p.published_at) AS basic
-         FROM publications p JOIN subscribers s
-           ON s.channel = p.destination AND s.status = 'active' AND s.language IS NOT NULL
-         WHERE p.audience IN ('all', 'premium') AND p.status = 'open' AND p.published_at > datetime('now', '-1 day')
-           AND ((p.audience = 'all' AND s.created_at <= p.published_at)
-                OR EXISTS (SELECT 1 FROM subscriptions u WHERE u.subscriber_id = s.id AND u.ends_at > ?))
-           AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.publication_id = p.id AND d.subscriber_id = s.id
-                           AND d.kind = 'pick' AND d.message_id IS NOT NULL)
-           AND (SELECT COUNT(*) FROM deliveries d WHERE d.publication_id = p.id AND d.subscriber_id = s.id
-                AND d.kind = 'pick' AND d.message_id IS NULL) < 3
-           -- "No free pick while any is still open": between batches that is nearly every member, so they
-           -- are left out here and the catch-up that runs every minute stays light. Premium has no such limit.
-           AND (? = 0
-                OR EXISTS (SELECT 1 FROM subscriptions u WHERE u.subscriber_id = s.id AND u.ends_at > ?)
-                OR NOT EXISTS (SELECT 1 FROM publications po JOIN deliveries dd
-                                 ON dd.publication_id = po.id AND dd.subscriber_id = s.id AND dd.kind = 'pick' AND dd.message_id IS NOT NULL
-                               WHERE po.status = 'open'))
-         ORDER BY p.id, s.id`,
-      )
-      .all(now.toISOString(), free?.waitForResults ? 1 : 0, now.toISOString()) as Array<{ pid: number; sid: number; grp: number | null; seen: string; basic: number }>;
-    // With tens of thousands of members there is a row per member and open pick: each publication
-    // (and its snapshot) is read once and shared, never copied per row, and members go out as ids
-    // (the sender reads each one fresh when their turn comes).
+    // This runs every minute with tens of thousands of members, so it must stay small: a row per
+    // member and pick, held in memory all at once, took more memory than the server has.
+    // 1) Only picks that can still be bet on (a pick stays 'open' until its result arrives, long after kickoff).
     const pubs = new Map<number, { pub: Publication; deadline: number }>();
     const pubOf = (pid: number) => {
       let hit = pubs.get(pid);
@@ -1026,34 +1006,92 @@ export class Repo {
       }
       return hit;
     };
+    const live = (
+      this.db
+        .prepare(`SELECT id FROM publications WHERE audience IN ('all', 'premium') AND status = 'open' AND published_at > datetime('now', '-1 day') ORDER BY id`)
+        .all() as Array<{ id: number }>
+    )
+      .map((r) => Number(r.id))
+      .filter((id) => pubOf(id).deadline > now.getTime());
+    if (live.length === 0) return [];
+    // 2) Only members who can get a free pick now: between batches nearly everybody already has all the
+    // open picks they may hold, and they are left out before any row is made. Premium has no such limit.
+    const maxOpen = free ? (free.waitForResults ? 1 : free.maxOpen) : null;
+    const iso = now.toISOString();
+    const query = this.db.prepare(
+      `WITH m AS MATERIALIZED (
+         SELECT s.id AS id, s.channel AS channel, s.created_at AS created_at,
+                EXISTS (SELECT 1 FROM subscriptions u WHERE u.subscriber_id = s.id AND u.ends_at > ?) AS premium
+         FROM subscribers s
+         WHERE s.status = 'active' AND s.language IS NOT NULL
+           AND (? IS NULL
+                OR EXISTS (SELECT 1 FROM subscriptions u WHERE u.subscriber_id = s.id AND u.ends_at > ?)
+                OR (SELECT COUNT(*) FROM publications po
+                    WHERE po.status = 'open' AND po.product = 'free'
+                      AND EXISTS (SELECT 1 FROM deliveries dd WHERE dd.publication_id = po.id AND dd.subscriber_id = s.id
+                                  AND dd.kind = 'pick' AND dd.message_id IS NOT NULL)) < ?)
+       )
+       SELECT p.id AS pid, m.id AS sid, (p.audience = 'all' AND m.created_at <= p.published_at) AS basic
+       FROM publications p JOIN m ON m.channel = p.destination
+       WHERE p.id IN (${live.join(',')})
+         AND ((p.audience = 'all' AND m.created_at <= p.published_at) OR m.premium)
+         AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.publication_id = p.id AND d.subscriber_id = m.id
+                         AND d.kind = 'pick' AND d.message_id IS NOT NULL)
+         AND (SELECT COUNT(*) FROM deliveries d WHERE d.publication_id = p.id AND d.subscriber_id = m.id
+              AND d.kind = 'pick' AND d.message_id IS NULL) < 3
+       ORDER BY p.id, m.id`,
+    );
+    // 3) Three numbers per row, read one at a time; what is known per member (group, last seen) is
+    // looked up once per member, not copied into every row.
+    const pids: number[] = [];
+    const sids: number[] = [];
+    const basics: number[] = [];
+    for (const r of query.iterate(iso, maxOpen, iso, maxOpen) as Iterable<{ pid: number; sid: number; basic: number }>) {
+      pids.push(Number(r.pid));
+      sids.push(Number(r.sid));
+      basics.push(Number(r.basic));
+    }
+    const memberStmt = this.db.prepare(`SELECT grp, COALESCE(last_seen_at, created_at) AS seen FROM subscribers WHERE id = ?`);
+    const memberOf = (sid: number) => memberStmt.get(sid) as { grp: number | null; seen: string };
     // Every pick of a batch is equally good, so each member without Premium gets `randomPerBatch`
     // of them, not all: by group (the same picks for a whole group, different between groups) or,
     // without groups, a different pair for each member. Either way the batch is spread, so some
     // members always have a winning day. Picks that can no longer be bet on are not chosen.
     const premium = new Map<number, boolean>();
     const isPremium = (sid: number) => premium.get(sid) ?? (premium.set(sid, !!this.activeSubscription(sid, now)), premium.get(sid)!);
-    const chosen = new Set<string>();
+    const chosen = new Map<number, number[]>(); // member → the picks chosen for them
+    const choose = (sid: number, pid: number) => {
+      const list = chosen.get(sid);
+      if (list) list.push(pid);
+      else chosen.set(sid, [pid]);
+    };
     if (randomPerBatch !== undefined) {
-      const groups = new Map<string, typeof rows>();
-      for (const r of rows) {
-        if (!r.basic || isPremium(r.sid)) continue;
-        const { pub, deadline } = pubOf(r.pid);
-        if (deadline <= now.getTime()) continue;
-        const k = `${r.sid}|${pub.batch_id}`;
-        const group = groups.get(k);
-        if (group) group.push(r);
-        else groups.set(k, [r]);
+      // One entry per member and batch, with the picks of that batch still owed to them.
+      const perBatch = new Map<string, Map<number, MemberBatch>>();
+      const entries: MemberBatch[] = [];
+      for (let i = 0; i < pids.length; i++) {
+        const sid = sids[i]!;
+        if (!basics[i] || isPremium(sid)) continue;
+        const { pub } = pubOf(pids[i]!);
+        let members = perBatch.get(pub.batch_id);
+        if (!members) perBatch.set(pub.batch_id, (members = new Map()));
+        let entry = members.get(sid);
+        if (!entry) {
+          entry = { sid, grp: memberOf(sid).grp, batch: pub.batch_id, pids: [] };
+          members.set(sid, entry);
+          entries.push(entry);
+        }
+        entry.pids.push(pids[i]!);
       }
-      if (byGroup) this.chooseByGroup(groups, pubOf, chosen, randomPerBatch, byGroup, now);
+      if (byGroup) this.chooseByGroup(entries, pubOf, choose, randomPerBatch, byGroup, now);
       else {
-        for (const group of groups.values()) {
-          const sid = group[0]!.sid;
-          const left = randomPerBatch - this.freePicksReceivedInBatch(sid, pubOf(group[0]!.pid).pub.batch_id);
+        for (const entry of entries) {
+          const left = randomPerBatch - this.freePicksReceivedInBatch(entry.sid, entry.batch);
           if (left <= 0) continue;
-          group
-            .sort((a, b) => memberOrder(sid, pubOf(a.pid).pub.pick_id) - memberOrder(sid, pubOf(b.pid).pub.pick_id))
+          entry.pids
+            .sort((a, b) => memberOrder(entry.sid, pubOf(a).pub.pick_id) - memberOrder(entry.sid, pubOf(b).pub.pick_id))
             .slice(0, left)
-            .forEach((r) => chosen.add(`${r.sid}|${r.pid}`));
+            .forEach((pid) => choose(entry.sid, pid));
         }
       }
     }
@@ -1062,27 +1100,31 @@ export class Repo {
     const out: Array<{ publication: Publication; subscriberId: number; seen: string; grp: number | null }> = [];
     // Free members: too much free content hurts sales, so free picks are rationed (see `free`).
     const room = new Map<number, number>(); // free picks this subscriber may still get in this round
-    for (const r of rows) {
-      if (randomPerBatch !== undefined && r.basic && !isPremium(r.sid) && !chosen.has(`${r.sid}|${r.pid}`)) continue;
+    for (let i = 0; i < pids.length; i++) {
+      const pid = pids[i]!;
+      const sid = sids[i]!;
+      const basic = !!basics[i];
+      if (randomPerBatch !== undefined && basic && !isPremium(sid) && !chosen.get(sid)?.includes(pid)) continue;
       // With the random share every pick is for everybody, so Premium's daily cap counts them all.
-      if (!r.basic || (randomPerBatch !== undefined && isPremium(r.sid))) {
-        const n = sentToday.get(r.sid) ?? this.picksToday(r.sid);
+      if (!basic || (randomPerBatch !== undefined && isPremium(sid))) {
+        const n = sentToday.get(sid) ?? this.picksToday(sid);
         if (n >= premiumDailyCap) continue;
-        sentToday.set(r.sid, n + 1);
-      } else if (free && !this.activeSubscription(r.sid, now)) {
-        let left = room.get(r.sid);
+        sentToday.set(sid, n + 1);
+      } else if (free && !isPremium(sid)) {
+        let left = room.get(sid);
         if (left === undefined) {
-          const open = this.openPicksOf(r.sid);
-          const blocked = open.paid > 0 || this.pendingJobs(r.sid, 'deliver') > 0 || (free.waitForResults && open.free > 0);
+          const open = this.openPicksOf(sid);
+          const blocked = open.paid > 0 || this.pendingJobs(sid, 'deliver') > 0 || (free.waitForResults && open.free > 0);
           left = blocked ? 0 : Math.max(0, free.maxOpen - open.free);
         }
         if (left <= 0) {
-          room.set(r.sid, 0);
+          room.set(sid, 0);
           continue;
         }
-        room.set(r.sid, left - 1);
+        room.set(sid, left - 1);
       }
-      out.push({ publication: pubOf(r.pid).pub, subscriberId: r.sid, seen: r.seen, grp: r.grp });
+      const member = memberOf(sid);
+      out.push({ publication: pubOf(pid).pub, subscriberId: sid, seen: member.seen, grp: member.grp });
     }
     return out;
   }
@@ -1099,29 +1141,27 @@ export class Repo {
    *      started before their turn is replaced by the next one in the order.
    */
   private chooseByGroup(
-    perMember: Map<string, Array<{ pid: number; sid: number; grp: number | null }>>,
+    entries: MemberBatch[],
     pubOf: (pid: number) => { pub: Publication; deadline: number },
-    chosen: Set<string>,
+    choose: (sid: number, pid: number) => void,
     perBatch: number,
     speed: { perSecond: number; leadMs: number },
     now: Date,
   ): void {
     // Members who joined after the last regroup have no group yet: a group of their own, sent last.
     const last = (this.db.prepare(`SELECT COALESCE(MAX(grp), 0) AS g FROM subscribers`).get() as { g: number }).g + 1;
-    const leftOf = new Map<string, number>();
+    const leftOf = new Map<MemberBatch, number>();
     const messages = new Map<number, number>();
     const batchPubs = new Map<string, Set<number>>();
-    for (const [key, list] of perMember) {
-      const first = list[0]!;
-      const batch = pubOf(first.pid).pub.batch_id;
-      let open = batchPubs.get(batch);
-      if (!open) batchPubs.set(batch, (open = new Set()));
-      for (const r of list) open.add(r.pid);
-      const left = perBatch - this.freePicksReceivedInBatch(first.sid, batch);
+    for (const entry of entries) {
+      let open = batchPubs.get(entry.batch);
+      if (!open) batchPubs.set(entry.batch, (open = new Set()));
+      for (const pid of entry.pids) open.add(pid);
+      const left = perBatch - this.freePicksReceivedInBatch(entry.sid, entry.batch);
       if (left <= 0) continue;
-      leftOf.set(key, left);
-      const g = first.grp ?? last;
-      messages.set(g, (messages.get(g) ?? 0) + Math.min(left, list.length));
+      leftOf.set(entry, left);
+      const g = entry.grp ?? last;
+      messages.set(g, (messages.get(g) ?? 0) + Math.min(left, entry.pids.length));
     }
     let ahead = 0;
     const turnEnds = new Map<number, number>();
@@ -1154,16 +1194,14 @@ export class Repo {
       orders.set(key, order);
       return order;
     };
-    for (const [key, list] of perMember) {
-      const left = leftOf.get(key);
+    for (const entry of entries) {
+      const left = leftOf.get(entry);
       if (!left) continue;
-      const first = list[0]!;
-      const mine = new Set(list.map((r) => r.pid));
       let n = 0;
-      for (const pid of orderOf(pubOf(first.pid).pub.batch_id, first.grp ?? last)) {
+      for (const pid of orderOf(entry.batch, entry.grp ?? last)) {
         if (n >= left) break;
-        if (!mine.has(pid)) continue;
-        chosen.add(`${first.sid}|${pid}`);
+        if (!entry.pids.includes(pid)) continue;
+        choose(entry.sid, pid);
         n++;
       }
     }
