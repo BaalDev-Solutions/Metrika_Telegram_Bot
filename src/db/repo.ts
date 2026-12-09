@@ -1439,16 +1439,33 @@ export class Repo {
 
   /** Lost results of the last day not yet told to the user (they may be waiting for a win or a pick to follow). */
   owedLosses(subscriberId?: number): Array<{ publication: Publication; subscriberId: number; messageId: number }> {
-    const rows = this.db
-      .prepare(
-        `SELECT p.id AS pid, s.id AS sid, MAX(d.message_id) AS mid FROM publications p
-           JOIN deliveries d ON d.publication_id = p.id AND d.kind = 'pick' AND d.message_id IS NOT NULL
-           JOIN subscribers s ON s.id = d.subscriber_id AND s.status = 'active'
-         WHERE p.status = 'lost' AND p.resolved_at > datetime('now', '-1 day') AND (? IS NULL OR s.id = ?)
-           AND NOT EXISTS (SELECT 1 FROM deliveries r WHERE r.publication_id = p.id AND r.subscriber_id = s.id AND r.kind = 'result')
-         GROUP BY p.id, s.id ORDER BY p.id, s.id`,
-      )
-      .all(subscriberId ?? null, subscriberId ?? null) as Array<{ pid: number; sid: number; mid: number }>;
+    // For one member (asked before every pick that goes out) the search starts from that member's own
+    // deliveries: starting from the lost picks, it read every delivery of each of them for each message sent.
+    const rows = (
+      subscriberId === undefined
+        ? this.db
+            .prepare(
+              `SELECT p.id AS pid, s.id AS sid, MAX(d.message_id) AS mid FROM publications p
+                 JOIN deliveries d ON d.publication_id = p.id AND d.kind = 'pick' AND d.message_id IS NOT NULL
+                 JOIN subscribers s ON s.id = d.subscriber_id AND s.status = 'active'
+               WHERE p.status = 'lost' AND p.resolved_at > datetime('now', '-1 day')
+                 AND NOT EXISTS (SELECT 1 FROM deliveries r WHERE r.publication_id = p.id AND r.subscriber_id = s.id AND r.kind = 'result')
+               GROUP BY p.id, s.id ORDER BY p.id, s.id`,
+            )
+            .all()
+        : this.db
+            .prepare(
+              `SELECT p.id AS pid, d.subscriber_id AS sid, MAX(d.message_id) AS mid
+                 FROM deliveries d INDEXED BY deliveries_sub
+                 CROSS JOIN publications p ON p.id = d.publication_id
+                 CROSS JOIN subscribers s ON s.id = d.subscriber_id AND s.status = 'active'
+               WHERE d.subscriber_id = ? AND d.kind = 'pick' AND d.message_id IS NOT NULL
+                 AND p.status = 'lost' AND p.resolved_at > datetime('now', '-1 day')
+                 AND NOT EXISTS (SELECT 1 FROM deliveries r WHERE r.publication_id = p.id AND r.subscriber_id = d.subscriber_id AND r.kind = 'result')
+               GROUP BY p.id ORDER BY p.id`,
+            )
+            .all(subscriberId)
+    ) as Array<{ pid: number; sid: number; mid: number }>;
     // One copy of each publication (and its snapshot), however many members it went to.
     const pubs = new Map<number, Publication>();
     const pubOf = (pid: number) => pubs.get(pid) ?? (pubs.set(pid, this.getPublication(pid)!), pubs.get(pid)!);
