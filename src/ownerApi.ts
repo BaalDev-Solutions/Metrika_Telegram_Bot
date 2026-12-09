@@ -4,6 +4,7 @@ import type { Publisher } from './core/publisher.js';
 import { STAGES, refreshFunnel } from './core/funnel.js';
 import type { Repo } from './db/repo.js';
 import { authorized } from './export.js';
+import { cpuProfile } from './profile.js';
 import type { ReadHandler, WebhookHandler } from './webhooks.js';
 
 /**
@@ -17,6 +18,7 @@ import type { ReadHandler, WebhookHandler } from './webhooks.js';
  *   GET  /owner/wave              a running activation wave, who is still waiting, open picks
  *   GET  /owner/overview          members, picks, revenue, Premium, and the pause switches
  *   GET  /owner/system?hours=24   every wave and broadcast (how many, how long, failures)
+ *   GET  /owner/profile?seconds=20 where the processor time goes right now (function names only)
  *   POST /owner/switch            { name: 'sales' | 'picks', paused: boolean }
  *
  * Numbers only: no names, usernames or Telegram ids leave the bot. And nothing here sends a
@@ -51,7 +53,9 @@ export function ownerApi(
           openPicks: activation ? (await activation.eligiblePicks().catch(() => [])).length : null,
         };
       }),
-      '/owner/overview': guarded(() => ({ ...stats.overview(new Date()), switches: switches() })),
+      '/owner/overview': guarded(() => ({ ...stats.overview(new Date()), pendingCheckouts: repo.pendingCheckouts().length, switches: switches() })),
+      // Where the processor time goes, measured for a few seconds on the running bot.
+      '/owner/profile': guarded((url) => cpuProfile(Math.min(60, Math.max(5, Number(url.searchParams.get('seconds')) || 20)))),
       '/owner/system': guarded((url) => {
         const hours = Math.min(24 * 30, Math.max(1, Number(url.searchParams.get('hours')) || 24));
         return { hours, ...repo.systemRuns(new Date(Date.now() - hours * 3600_000)) };

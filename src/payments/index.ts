@@ -222,15 +222,34 @@ export class KunfupayPayments implements PaymentProvider {
   }
 
   /** Fallback for missed webhooks: check every pending checkout once. */
-  async pollPending(): Promise<number> {
+  /** Where the last round stopped, so the next one goes on from there. */
+  private pollCursor = 0;
+  private polling = false;
+
+  /**
+   * Checks pending checkouts, at most `max` a round (Kunfupay allows 60 requests a minute per
+   * endpoint, and this runs every 30 s). Each round goes on where the last one stopped: starting
+   * from the first every time, the oldest used up the limit and the newest were never checked.
+   */
+  async pollPending(max = 20): Promise<number> {
+    if (this.polling) return 0; // one round at a time: two at once double the requests
+    this.polling = true;
     let paid = 0;
-    for (const c of this.repo.pendingCheckouts()) {
-      try {
-        if (await this.refresh(c.session_id)) paid++;
-      } catch (e) {
-        console.error('Kunfupay poll failed', e instanceof Error ? e.message : e);
-        break; // most likely a rate limit: try again next round
+    try {
+      const all = this.repo.pendingCheckouts();
+      const from = all.findIndex((c) => c.id > this.pollCursor);
+      const turn = from <= 0 ? all : [...all.slice(from), ...all.slice(0, from)];
+      for (const c of turn.slice(0, max)) {
+        try {
+          if (await this.refresh(c.session_id)) paid++;
+          this.pollCursor = c.id;
+        } catch (e) {
+          console.error('Kunfupay poll failed', e instanceof Error ? e.message : e);
+          break; // most likely a rate limit: this one is first in the next round
+        }
       }
+    } finally {
+      this.polling = false;
     }
     return paid;
   }

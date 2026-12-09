@@ -6,6 +6,7 @@
  *   pnpm bot wave              a running activation wave, who is still waiting, open picks
  *   pnpm bot overview          members, picks, revenue, Premium, the pause switches
  *   pnpm bot system [hours]    every wave and broadcast: how many, how long, what failed
+ *   pnpm bot profile [seconds] where the bot's processor time goes right now (default 20 s)
  *   pnpm bot pause sales|picks      pnpm bot resume sales|picks
  * Add --json for the raw answer (to build analytics on). Needs EXPORT_TOKEN in .env, the same as
  * in Render; BOT_URL defaults to the Render service. Numbers only: no names or Telegram ids.
@@ -108,7 +109,7 @@ switch (command) {
     console.log(`Members: ${n(o.users.active)} active · ${n(o.users.noLanguage)} not activated · ${n(o.users.blocked)} blocked · new today ${n(o.users.newToday)}`);
     console.log(`Picks: sent today ${n(o.picks.sentToday)} · open ${n(o.picks.open)} · last 7 days ${o.picks.won7d}W-${o.picks.lost7d}L${settled ? ` (${Math.round((o.picks.won7d / settled) * 100)}%)` : ''}`);
     console.log(`Revenue: today €${Number(o.revenue.today.real).toFixed(2)} · 7 days €${Number(o.revenue.d7.real).toFixed(2)} · 30 days €${Number(o.revenue.d30.real).toFixed(2)}`);
-    console.log(`Premium active: ${n(o.premium.active)} · paying members (30 days): ${n(o.payers.real30d)}`);
+    console.log(`Premium active: ${n(o.premium.active)} · paying members (30 days): ${n(o.payers.real30d)}${o.pendingCheckouts !== undefined ? ` · open checkouts ${n(o.pendingCheckouts)}` : ''}`);
     console.log(`Switches: sales ${o.switches.salesPaused ? 'PAUSED' : 'on'} · picks ${o.switches.picksPaused ? 'PAUSED' : 'on'}`);
     break;
   }
@@ -129,6 +130,19 @@ switch (command) {
     }
     if (!s.runs.length) console.log('  no wave or broadcast recorded');
     console.log(`Sends that failed: ${s.failedSends.map((f: any) => `${n(f.n)} × ${f.reason}`).join(' · ') || 'none'}`);
+    break;
+  }
+  case 'profile': {
+    const p = await call(`/owner/profile?seconds=${Number(arg) || 20}`);
+    if (json) {
+      console.log(JSON.stringify(p, null, 2));
+      break;
+    }
+    console.log(`PROFILE · ${p.seconds} s · working ${p.busyPct}% of the time`);
+    console.log('\nOur functions (time inside them, what they call included)');
+    for (const f of p.own) console.log(`  ${String(f.pct).padStart(5)}%  ${f.fn}`);
+    console.log('\nWhere the time is actually spent');
+    for (const f of p.self) console.log(`  ${String(f.pct).padStart(5)}%  ${f.fn}`);
     break;
   }
   case 'pause':

@@ -121,3 +121,23 @@ test('kunfupay: each checkout sends the running bot as the return address', asyn
   await kp.checkoutButton(offer, other, 'Get it', 14.99);
   assert.equal(calls.filter((c) => c.method === 'POST').at(-1)!.body.successUrl, 'https://t.me/Other_Bot');
 });
+
+test('kunfupay: the payment check takes turns, so no checkout is left unchecked', async () => {
+  const { repo, offer, kp } = setup();
+  for (let i = 1; i <= 50; i++) {
+    const s = repo.upsertSubscriber(String(100 + i), null);
+    repo.insertCheckout({ provider: 'kunfupay', sessionId: `s${i}`, offerId: offer.id, subscriberId: s.id, url: 'https://x' });
+  }
+  const calls = fakeFetch(() => 'pending');
+  const asked = () => calls.map((c) => c.url.split('/').pop());
+  await kp.pollPending();
+  assert.equal(calls.length, 20, 'at most 20 a round');
+  await kp.pollPending();
+  await kp.pollPending();
+  assert.equal(new Set(asked()).size, 50, 'three rounds reach all 50');
+  assert.deepEqual(asked().slice(50), Array.from({ length: 10 }, (_, i) => `s${i + 1}`), 'then it starts again from the first');
+  // Two rounds started together: only one runs.
+  calls.length = 0;
+  await Promise.all([kp.pollPending(), kp.pollPending()]);
+  assert.equal(calls.length, 20);
+});
