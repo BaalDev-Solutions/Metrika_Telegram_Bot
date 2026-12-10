@@ -102,7 +102,7 @@ test('start: the welcome and first pick come right after the language, before th
   await tap('lang:es', { message_id: 101, caption: 'welcome', animation: { file_id: 'CLIP_ID' } });
   const texts = calls.filter((c) => c.method === 'sendMessage').map((c) => String(c.payload.text));
   const welcome = texts.findIndex((t) => t.includes('BIENVENIDO A METRIKA'));
-  const country = texts.findIndex((t) => t.includes('¿De dónde eres?'));
+  const country = texts.findIndex((t) => t.includes('de dónde eres'));
   assert.ok(welcome >= 0, 'the welcome is sent without waiting for anything');
   assert.ok(country > welcome, 'the country question comes after it');
   assert.ok(repo.hasEventType(repo.getSubscriber(String(MEMBER))!.id, 'user.welcomed'));
@@ -111,8 +111,37 @@ test('start: the welcome and first pick come right after the language, before th
   calls.length = 0;
   await tap('lang:es', { message_id: 101, caption: '✅ Idioma', animation: { file_id: 'CLIP_ID' } });
   const again = calls.filter((c) => c.method === 'sendMessage').map((c) => String(c.payload.text));
-  assert.ok(!again.some((t) => t.includes('¿De dónde eres?')), 'not asked twice');
+  assert.ok(!again.some((t) => t.includes('de dónde eres')), 'not asked twice');
   assert.ok(!again.some((t) => t.includes('BIENVENIDO')), 'not welcomed twice');
+});
+
+test('start: the country question has four regions and no way to skip; a region is saved and the country still asked', async () => {
+  const { repo, calls, start, tap, say } = setup();
+  await start();
+  calls.length = 0;
+  await tap('lang:es', { message_id: 101, caption: 'welcome', animation: { file_id: 'CLIP_ID' } });
+  const q = calls.find((c) => c.method === 'sendMessage' && String(c.payload.text).includes('de dónde eres'))!;
+  assert.ok(String(q.payload.text).includes('Escribe el nombre de tu país aquí abajo') && String(q.payload.text).includes('👇'));
+  const rows = q.payload.reply_markup.inline_keyboard;
+  assert.deepEqual(rows.map((r: any[]) => r.map((b) => b.callback_data)), [['country:r:eu', 'country:r:latam'], ['country:r:usa', 'country:r:africa']]);
+  assert.ok(!rows.flat().some((b: any) => b.callback_data === 'country:skip'), 'no "Ahora no"');
+
+  calls.length = 0;
+  await tap('country:r:latam', { message_id: 202, text: 'q' });
+  const m = repo.getSubscriber(String(MEMBER))!;
+  assert.equal(m.region, 'latam');
+  assert.equal(m.awaiting, 'country', 'the country is still expected');
+  assert.equal(calls.filter((c) => c.method.startsWith('send')).length, 0, 'no new message: the question itself changes');
+  const edit = calls.find((c) => c.method === 'editMessageText')!;
+  assert.ok(String(edit.payload.text).includes('Latam') && String(edit.payload.text).includes('Escribe el nombre de tu país'));
+  assert.equal(edit.payload.reply_markup, undefined, 'the buttons are gone');
+
+  await say('Colombia');
+  assert.equal(repo.getSubscriber(String(MEMBER))!.country, 'Colombia');
+  // With a region known, the question is not asked again on a later language tap.
+  calls.length = 0;
+  await tap('lang:es', { message_id: 101, caption: 'x', animation: { file_id: 'CLIP_ID' } });
+  assert.ok(!calls.some((c) => c.method === 'sendMessage' && String(c.payload.text).includes('de dónde eres')));
 });
 
 test('start: a member who writes instead of answering the country question gets an answer, not a saved country', async () => {

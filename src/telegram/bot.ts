@@ -606,22 +606,56 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     }
   };
 
-  // Asked after the welcome and the first pick. Free text: the list of countries is long, and the
-  // answers are standardised later. ("country:welcome" is the older flow, where the welcome waited
-  // for this answer: still honoured for members who were in the middle of it.)
+  // Asked after the welcome and the first pick. There is no way to say "not now": four region
+  // buttons for a one-tap answer, and the country itself as free text (the list is long; answers
+  // are standardised later). ("country:welcome" is the older flow, where the welcome waited for
+  // this answer: still honoured for members who were in the middle of it.)
+  const REGIONS: { code: string; en: string; es: string }[] = [
+    { code: 'eu', en: '🇪🇺 Europe', es: '🇪🇺 Europa' },
+    { code: 'latam', en: '🌎 Latam', es: '🌎 Latam' },
+    { code: 'usa', en: '🇺🇸 USA', es: '🇺🇸 USA' },
+    { code: 'africa', en: '🌍 Africa', es: '🌍 África' },
+  ];
+  const POINT_DOWN = '👇'.repeat(13);
+  const writeCountry = (l: Lang) => `${tx(l, '<b>Write the name of your country below</b>', '<b>Escribe el nombre de tu país aquí abajo</b>')}\n${POINT_DOWN}`;
   const askCountry = async (chatId: number, subId: number, l: Lang, thenWelcome = false) => {
     repo.setAwaiting(subId, thenWelcome ? 'country:welcome' : 'country');
+    const kb = new InlineKeyboard();
+    REGIONS.forEach((r, i) => {
+      if (i === 2) kb.row();
+      kb.text(tx(l, r.en, r.es), `country:r:${r.code}`);
+    });
     await bot.api.sendMessage(
       chatId,
-      tx(
-        l,
-        '🌍 <b>Where are you from?</b>\nWrite your country here, so we can give you the best bets.',
-        '🌍 <b>¿De dónde eres?</b>\nEscribe aquí tu país, para darte las mejores apuestas.',
-      ),
-      { parse_mode: 'HTML', reply_markup: new InlineKeyboard().text(tx(l, 'Skip', 'Ahora no'), 'country:skip') },
+      [
+        tx(
+          l,
+          '🌍 To give you the <b>best picks possible</b>, we need to know <b>where you are from</b>.',
+          '🌍 Para darte los <b>mejores picks posibles</b>, necesitamos saber <b>de dónde eres</b>.',
+        ),
+        '',
+        writeCountry(l),
+      ].join('\n'),
+      { parse_mode: 'HTML', reply_markup: kb },
     );
   };
 
+  // A region button: saved at once, and the same message now asks only for the country (no new
+  // message). The question stays open, so what they write next is their country.
+  bot.callbackQuery(/^country:r:(\w+)$/, async (ctx) => {
+    const region = REGIONS.find((r) => r.code === ctx.match[1]);
+    const sub = repo.getSubscriber(String(ctx.chat!.id));
+    await ctx.answerCallbackQuery();
+    if (!sub || !region) return;
+    const l = langOf(sub.language);
+    repo.setRegion(sub.id, region.code);
+    repo.logEvent(sub.id, 'user.country', { region: region.code });
+    if (!sub.country && !sub.awaiting) repo.setAwaiting(sub.id, 'country');
+    const text = sub.country ? `✅ <b>${tx(l, region.en, region.es)}</b>` : `✅ <b>${tx(l, region.en, region.es)}</b>\n\n${writeCountry(l)}`;
+    await ctx.editMessageText(text, { parse_mode: 'HTML' }).catch(() => {});
+  });
+
+  // "Ahora no" is no longer offered; the handler stays for the questions already in members' chats.
   bot.callbackQuery('country:skip', async (ctx) => {
     const sub = repo.getSubscriber(String(ctx.chat!.id));
     const welcome = sub?.awaiting === 'country:welcome';
@@ -661,19 +695,19 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       repo.logEvent(sub.id, 'user.returned', {});
       await ctx.reply(tx(l, '👋 <b>Welcome back!</b> Your picks are on again.', '👋 <b>¡Bienvenido de nuevo!</b> Tus picks vuelven a estar activos.'), { parse_mode: 'HTML' });
       await publisher.sendFirstPick(repo.getSubscriberById(sub.id)!).catch(() => null);
-      if (!sub.country) await askCountry(ctx.chat!.id, sub.id, l).catch(() => undefined);
+      if (!sub.country && !sub.region) await askCountry(ctx.chat!.id, sub.id, l).catch(() => undefined);
       return;
     }
     if (!firstTime) {
       await settle(langSet);
       // Members from before the country question are asked the first time they pass through here.
       // Not again while the question is already waiting for them (a second tap on the language).
-      if (!sub.country && !sub.awaiting?.startsWith('country')) await askCountry(ctx.chat!.id, sub.id, l).catch(() => undefined);
+      if (!sub.country && !sub.region && !sub.awaiting?.startsWith('country')) await askCountry(ctx.chat!.id, sub.id, l).catch(() => undefined);
       return;
     }
     await settle(langSet);
     // A pick right away: the welcome and the first pick come first, whatever the member does next.
-    // The country question follows and is optional; it never stands between a newcomer and a pick.
+    // The country question follows; it never stands between a newcomer and a pick.
     await sendWelcome(ctx.chat!.id, sub.id, l).catch((e) => console.error('welcome failed', e instanceof Error ? e.message : e));
     await askCountry(ctx.chat!.id, sub.id, l).catch(() => undefined);
   });

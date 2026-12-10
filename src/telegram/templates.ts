@@ -527,7 +527,7 @@ export function profileMessage(p: UserProfile): string {
     '<b>Profile</b>',
     `State: ${esc(u.state)} · status: ${esc(u.status)}`,
     `Language: ${esc(u.language ?? '—')} (Telegram app: ${esc(u.tg_language ?? '—')})`,
-    `Country: ${esc(u.country ?? '—')}`,
+    `Country: ${esc(u.country ?? '—')} · region: ${esc(u.region ?? '—')}`,
     `Joined: ${u.created_at.slice(0, 16)} UTC (${p.daysSinceJoin} days ago) · source: ${esc(u.source ?? '—')}`,
     `Last seen: ${p.lastSeen ? p.lastSeen.slice(0, 16) + ' UTC' : '—'}`,
     `Most active hours (UTC): ${p.activeHours.length ? p.activeHours.map((h) => `${h}h`).join(', ') : '—'}`,

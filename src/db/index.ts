@@ -289,6 +289,7 @@ export function openDb(path: string): DB {
   addColumn(db, 'subscribers', 'last_name', 'TEXT');
   addColumn(db, 'subscribers', 'tg_language', 'TEXT'); // language of their Telegram app
   addColumn(db, 'subscribers', 'country', 'TEXT'); // as the member typed it; standardised later
+  addColumn(db, 'subscribers', 'region', 'TEXT'); // the region button they tapped: eu | latam | usa | africa
   addColumn(db, 'subscribers', 'is_premium', 'INTEGER');
   addColumn(db, 'subscribers', 'source', 'TEXT'); // campaign tag from the /start link, or 'referral'
   addColumn(db, 'subscribers', 'last_seen_at', 'TEXT');

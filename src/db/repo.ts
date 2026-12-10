@@ -29,6 +29,8 @@ export interface Subscriber {
   tg_language: string | null;
   /** Country as the member typed it (free text, not standardised yet). */
   country: string | null;
+  /** The region button they tapped on the country question: eu | latam | usa | africa. */
+  region: string | null;
   is_premium: number | null;
   source: string | null;
   last_seen_at: string | null;
@@ -1738,6 +1740,10 @@ export class Repo {
 
   setCountry(id: number, country: string): void {
     this.db.prepare(`UPDATE subscribers SET country = ? WHERE id = ?`).run(country, id);
+  }
+
+  setRegion(id: number, region: string): void {
+    this.db.prepare(`UPDATE subscribers SET region = ? WHERE id = ?`).run(region, id);
   }
 
   setAwaiting(id: number, awaiting: string | null): void {
