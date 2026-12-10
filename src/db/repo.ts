@@ -31,6 +31,8 @@ export interface Subscriber {
   country: string | null;
   /** The region button they tapped on the country question: eu | latam | usa | africa. */
   region: string | null;
+  /** When the last offer was sent to them (ISO), or null. */
+  offered_at: string | null;
   is_premium: number | null;
   source: string | null;
   last_seen_at: string | null;
@@ -692,6 +694,22 @@ export class Repo {
     this.db.prepare(`UPDATE subscribers SET language = ?, status = CASE WHEN banned = 1 THEN status ELSE 'active' END, state = CASE WHEN banned = 1 THEN state ELSE 'free' END WHERE id = ?`).run(language, id);
   }
 
+  /**
+   * After an offer the chat is left to the sale: no free pick reaches that member for this long
+   * (nor while the warm-up before the offer is running). Results and paid picks are not held.
+   */
+  offerQuietMs = 60 * 60_000;
+
+  /** An offer was just sent to this member (starts the quiet time for free picks). */
+  markOffered(id: number, now = new Date()): void {
+    this.db.prepare(`UPDATE subscribers SET offered_at = ? WHERE id = ?`).run(now.toISOString(), id);
+  }
+
+  /** In a sale right now: the warm-up is running, or an offer was sent less than `offerQuietMs` ago. */
+  inSaleQuiet(sub: { state: string; offered_at?: string | null }, now = new Date()): boolean {
+    return sub.state === 'warming' || (!!sub.offered_at && Date.parse(sub.offered_at) > now.getTime() - this.offerQuietMs);
+  }
+
   setState(id: number, state: string): void {
     this.db.prepare(`UPDATE subscribers SET state = ? WHERE id = ?`).run(state, id);
   }
@@ -879,10 +897,11 @@ export class Repo {
   }
 
   /** Newest offer for a product that is still open (before deadline, under cap). */
-  activeOffer(productId: string, reason: Offer['reason'], now = new Date()): Offer | undefined {
+  /** `minLeftMs`: only an offer with at least this much time left (a member must not get one that is about to close). */
+  activeOffer(productId: string, reason: Offer['reason'], now = new Date(), minLeftMs = 0): Offer | undefined {
     const offers = this.db
       .prepare(`SELECT * FROM offers WHERE product_id = ? AND reason = ? AND deadline > ? ORDER BY id DESC`)
-      .all(productId, reason, now.toISOString()) as unknown as Offer[];
+      .all(productId, reason, new Date(now.getTime() + minLeftMs).toISOString()) as unknown as Offer[];
     return offers.find((o) => this.purchaseCount(o.id) < o.cap);
   }
 
@@ -1043,6 +1062,7 @@ export class Repo {
                 EXISTS (SELECT 1 FROM subscriptions u WHERE u.subscriber_id = s.id AND u.ends_at > ?) AS premium
          FROM subscribers s
          WHERE s.status = 'active' AND s.language IS NOT NULL
+           AND s.state != 'warming' AND (s.offered_at IS NULL OR s.offered_at <= ?)
            AND (? IS NULL
                 OR EXISTS (SELECT 1 FROM subscriptions u WHERE u.subscriber_id = s.id AND u.ends_at > ?)
                 OR (SELECT COUNT(*) FROM publications po
@@ -1065,7 +1085,7 @@ export class Repo {
     const pids: number[] = [];
     const sids: number[] = [];
     const basics: number[] = [];
-    for (const r of query.iterate(iso, maxOpen, iso, maxOpen) as Iterable<{ pid: number; sid: number; basic: number }>) {
+    for (const r of query.iterate(iso, new Date(now.getTime() - this.offerQuietMs).toISOString(), maxOpen, iso, maxOpen) as Iterable<{ pid: number; sid: number; basic: number }>) {
       pids.push(Number(r.pid));
       sids.push(Number(r.sid));
       basics.push(Number(r.basic));

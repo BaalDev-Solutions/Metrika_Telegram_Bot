@@ -5,7 +5,10 @@ import type { Followup } from '../db/repo.js';
  * The agent does not invent sequences; it learns which of these sells best (policy.ts).
  * Add, edit or retire playbooks here. Times are in "units": minutes in production,
  * seconds in fast test mode.
+ * Every playbook reinforces the offer 15 to 25 units after it is posted (REINFORCE_WINDOW): the
+ * sale is never left alone, and never pushed in its first minutes.
  */
+export const REINFORCE_WINDOW = { from: 15, to: 25 };
 export interface PlaybookStep {
   kind: Followup['kind'];
   /** Units after the offer was sent, or before its deadline. */
@@ -22,34 +25,34 @@ export interface Playbook {
 export const PLAYBOOKS: Playbook[] = [
   {
     id: 'ask-proof-urgency',
-    description: 'Interested? (10) → record (30) → expiring (30 before close)',
+    description: 'Interested? (15) → record (40) → expiring (30 before close)',
     steps: [
-      { kind: 'interest', at: 10, from: 'offer' },
-      { kind: 'record', at: 30, from: 'offer' },
+      { kind: 'interest', at: 15, from: 'offer' },
+      { kind: 'record', at: 40, from: 'offer' },
       { kind: 'expiring', at: 30, from: 'deadline' },
     ],
   },
   {
     id: 'proof-urgency',
-    description: 'Record (5) → expiring (30 before close)',
+    description: 'Record (20) → expiring (30 before close)',
     steps: [
-      { kind: 'record', at: 5, from: 'offer' },
+      { kind: 'record', at: 20, from: 'offer' },
       { kind: 'expiring', at: 30, from: 'deadline' },
     ],
   },
   {
     id: 'ask-early',
-    description: 'Interested? (5) → expiring (15 before close)',
+    description: 'Interested? (15) → expiring (15 before close)',
     steps: [
-      { kind: 'interest', at: 5, from: 'offer' },
+      { kind: 'interest', at: 15, from: 'offer' },
       { kind: 'expiring', at: 15, from: 'deadline' },
     ],
   },
   {
     id: 'double-urgency',
-    description: 'Expiring (60 before close) → expiring (15 before close)',
+    description: 'Expiring (20) → expiring (15 before close)',
     steps: [
-      { kind: 'expiring', at: 60, from: 'deadline' },
+      { kind: 'expiring', at: 20, from: 'offer' },
       { kind: 'expiring', at: 15, from: 'deadline' },
     ],
   },

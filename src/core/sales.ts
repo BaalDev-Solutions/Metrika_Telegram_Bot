@@ -1,6 +1,6 @@
 import type { Followup, Offer, Repo, Subscriber } from '../db/repo.js';
 import { computeStats, streakWindow } from './stats.js';
-import { PLAYBOOKS, scheduleTimes } from './playbooks.js';
+import { PLAYBOOKS, REINFORCE_WINDOW, scheduleTimes } from './playbooks.js';
 import { EXPERIMENTS, getExperiment, type Experiment, type Variant } from './experiments.js';
 import { chooseArm, probabilityBest } from './policy.js';
 import { PRICING, STAKE10_PRICING, choosePrice, type PriceDecision, type PricingPolicy } from './pricing.js';
@@ -609,7 +609,9 @@ export class Sales implements ResolutionListener {
     }
     const { product, pick } = choice;
     const offer =
-      this.repo.activeOffer(product.id, reason) ??
+      // An offer that many members share, but never one that is about to close: whoever gets it
+      // has at least half of the offer's time, so the deadline is real and the follow-ups fit.
+      this.repo.activeOffer(product.id, reason, new Date(), (this.settings.offerMinutes * this.settings.timeUnitMs) / 2) ??
       this.repo.createOffer({
         product_id: product.id,
         price: product.price,
@@ -641,6 +643,7 @@ export class Sales implements ResolutionListener {
     );
     if (ok) {
       this.repo.setState(sub.id, 'offered');
+      this.repo.markOffered(sub.id); // free picks wait: the chat is left to the sale
       this.scheduleFollowups(sub, offer);
     }
   }
@@ -793,12 +796,21 @@ export class Sales implements ResolutionListener {
   private scheduleFollowups(sub: Subscriber, offer: Offer): void {
     const fresh = !this.repo.getDecision(sub.id, offer.id, FOLLOWUP_POLICY);
     const variant = this.assignVariant(sub, offer, FOLLOWUP_POLICY);
-    if (!fresh || !variant?.playbook) return; // offer shown again (e.g. after "Yes"): keep the running playbook
-    const pb = PLAYBOOKS.find((p) => p.id === variant.playbook);
-    if (!pb) return;
-    scheduleTimes(pb, Date.now(), Date.parse(offer.deadline), this.settings.timeUnitMs).forEach((step, i) =>
-      this.repo.scheduleFollowup(sub.id, offer.id, i, step.kind, new Date(step.at)),
-    );
+    if (!fresh) return; // offer shown again (e.g. after "Yes"): keep the running playbook
+    const pb = PLAYBOOKS.find((p) => p.id === variant?.playbook);
+    const now = Date.now();
+    const deadline = Date.parse(offer.deadline);
+    const steps = pb ? scheduleTimes(pb, now, deadline, this.settings.timeUnitMs) : [];
+    // Never an offer left alone: one reinforcement 15 to 25 minutes after it is posted. Every
+    // playbook has one; if it did not fit (or there is no playbook), a reminder goes in that window.
+    const unit = this.settings.timeUnitMs;
+    const inWindow = (at: number) => at >= now + REINFORCE_WINDOW.from * unit && at <= now + REINFORCE_WINDOW.to * unit;
+    if (!steps.some((s) => inWindow(s.at))) {
+      const at = Math.min(now + 20 * unit, now + (deadline - now) / 2); // an offer shorter than usual: half-way
+      steps.push({ kind: 'expiring', at });
+      steps.sort((a, b) => a.at - b.at);
+    }
+    steps.forEach((step, i) => this.repo.scheduleFollowup(sub.id, offer.id, i, step.kind, new Date(step.at)));
   }
 
   /** What the agent has learned, per experiment and variant. */

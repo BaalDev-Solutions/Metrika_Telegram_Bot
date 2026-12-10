@@ -103,9 +103,9 @@ test('sales: follow-ups after the offer, stopped by a purchase', async () => {
   const offer = repo.activeOffer('stake10', 'streak')!;
   const at = (min: number) => new Date(Date.now() + min * 60_000);
 
-  assert.equal(await sales.processFollowups(at(5)), 0);
-  assert.equal(await sales.processFollowups(at(11)), 1, 'interest after 10 min');
-  assert.equal(await sales.processFollowups(at(31)), 0, 'record skipped: no results yet');
+  assert.equal(await sales.processFollowups(at(14)), 0, 'nothing in the first minutes');
+  assert.equal(await sales.processFollowups(at(16)), 1, 'interest after 15 min');
+  assert.equal(await sales.processFollowups(at(41)), 0, 'record skipped: no results yet');
   assert.equal(await sales.processFollowups(at(91)), 1, 'expiring 30 min before the 120 min deadline');
   assert.equal(log.filter((l) => l === 'text').length, 2);
 
@@ -529,4 +529,43 @@ test('sales: with bettors only, a member who tapped "La juego" goes straight to 
   // The offer is recorded with the member's stage at that moment.
   const offer = repo.userEvents(sub.id).find((e) => e.type === 'sent.offer')!;
   assert.ok('stage' in JSON.parse(offer.data));
+});
+
+test('sales: after an offer no free pick for an hour, the offer is never about to close, and it always gets a follow-up', async () => {
+  const { engine, publisher, repo, sub, log, sales } = setup();
+  for (let i = 0; i < 4; i++) {
+    engine.generateBatch(10);
+    const [pick] = (await publisher.publishLatest()).selected;
+    await publisher.resolve({ pickId: pick!.id, status: 'won' });
+    await sales.processJobs();
+  }
+  assert.ok(log.some((l) => l.startsWith('offer ')), 'the offer went out');
+  const due = ((repo as any).db.prepare(`SELECT due_at FROM followups WHERE subscriber_id = ? AND status = 'pending' ORDER BY due_at`).all(sub.id) as Array<{ due_at: string }>).map((f) => (Date.parse(f.due_at) - Date.now()) / 60_000);
+  assert.ok(due.some((m) => m > 14.5 && m <= 25), `a follow-up 15 to 25 minutes after the offer (got ${due.map((m) => m.toFixed(0))})`);
+  assert.ok(!due.some((m) => m < 14.5), 'none earlier than that');
+  for (const pb of PLAYBOOKS) assert.ok(pb.steps.some((s) => s.from === 'offer' && s.at >= 15 && s.at <= 25), `${pb.id} reinforces in the window`);
+
+  // A new batch right after the offer: the free pick is held.
+  log.length = 0;
+  engine.generateBatch(10);
+  await publisher.publishLatest();
+  await publisher.reconcile();
+  assert.ok(!log.includes('pick free'), 'no free pick right after the offer');
+  assert.equal(publisher.mayGetFreePick(repo.getSubscriberById(sub.id)!), false);
+  // An hour later it is sent.
+  repo.markOffered(sub.id, new Date(Date.now() - 61 * 60_000));
+  await publisher.reconcile();
+  assert.ok(log.includes('pick free'), 'the free pick arrives once the hour has passed');
+
+  // A second member who reaches the sale when the shared offer is past half its time gets a new
+  // offer with the full time, not one about to close; and a follow-up even if no playbook step fits.
+  const first = repo.activeOffer('stake10', 'streak')!;
+  (repo as any).db.prepare(`UPDATE offers SET deadline = ? WHERE id = ?`).run(new Date(Date.now() + 3 * 60_000).toISOString(), first.id);
+  const late = repo.upsertSubscriber('2', 'v');
+  repo.setLanguage(late.id, 'en');
+  await sales.makeOffer(repo.getSubscriberById(late.id)!, 'streak', 4);
+  const mine = (repo as any).db.prepare(`SELECT o.* FROM sale_decisions d JOIN offers o ON o.id = d.offer_id WHERE d.subscriber_id = ? ORDER BY o.id DESC`).get(late.id);
+  assert.notEqual(mine.id, first.id, 'not the offer that closes in 3 minutes');
+  assert.ok(Date.parse(mine.deadline) > Date.now() + 100 * 60_000, 'the full offer time');
+  assert.ok((repo as any).db.prepare(`SELECT COUNT(*) AS n FROM followups WHERE subscriber_id = ?`).get(late.id).n >= 1);
 });

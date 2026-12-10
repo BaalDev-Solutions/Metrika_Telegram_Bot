@@ -336,7 +336,10 @@ export class Publisher {
     if (!fresh || fresh.status !== 'active' || fresh.banned || !fresh.language) return null;
     if (this.repo.hasDelivery(pub.id, subscriberId, 'pick')) return null;
     const f = this.settings.freeLimits;
-    if (f && !this.repo.activeSubscription(subscriberId)) {
+    const premium = !!this.repo.activeSubscription(subscriberId);
+    // An offer may have gone out since the list was made (a win in this same run): the pick waits.
+    if (!premium && this.repo.inSaleQuiet(fresh)) return null;
+    if (f && !premium) {
       const open = this.repo.openPicksOf(subscriberId);
       if (open.paid > 0 || open.free >= f.maxOpen) return null;
     }
@@ -496,7 +499,9 @@ export class Publisher {
   /** The free-pick limits for one member (see PublisherSettings.freeLimits). Premium members have none. */
   mayGetFreePick(sub: Subscriber): boolean {
     const f = this.settings.freeLimits;
-    if (!f || this.repo.activeSubscription(sub.id)) return true;
+    if (this.repo.activeSubscription(sub.id)) return true;
+    if (this.repo.inSaleQuiet(this.repo.getSubscriberById(sub.id) ?? sub)) return false; // the chat is left to the sale
+    if (!f) return true;
     const open = this.repo.openPicksOf(sub.id);
     if (open.paid > 0 || this.repo.pendingJobs(sub.id, 'deliver') > 0) return false;
     if (f.waitForResults && open.free > 0) return false;
