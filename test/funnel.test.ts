@@ -83,6 +83,19 @@ test('funnel: every member is placed from what the bot recorded, and moves are c
   again = refreshFunnel(repo);
   assert.deepEqual([again.left, again.leftBuyers], [2, 1]);
 
+  // Day by day, worked back from the moves: undoing yesterday's moves gives the day before.
+  db.exec(`UPDATE funnel_moves SET day = date('now', '-1 day')`);
+  db.exec(`INSERT INTO funnel_moves (day, from_stage, to_stage, n) VALUES (date('now', '-2 days'), 0, 1, 1)`);
+  assert.deepEqual(
+    repo.funnelHistory(30).map((h) => h.stages.slice(0, 8)),
+    [
+      [null, null, 1, 1, 1, 0, 0, 0],
+      [null, null, 0, 2, 0, 0, 0, 1],
+      [null, null, 0, 2, 0, 0, 0, 1],
+    ],
+    'betting, free winner and new buyer before the moves; two free winners and a happy repeat buyer after',
+  );
+
   const text = funnelMessage(again);
   assert.ok(text.includes('3 · Free winner: <b>2</b>') && text.includes('Not activated yet: 1') && text.includes('buyers lost: 1'));
   assert.ok(text.includes('2→3: <b>1</b>'));

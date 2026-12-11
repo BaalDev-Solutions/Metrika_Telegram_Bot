@@ -38,6 +38,10 @@ export function ownerApi(
   return {
     reads: {
       '/owner/funnel': guarded(() => ({ stageNames: STAGES.map((s) => s.name), ...refreshFunnel(repo) })),
+      // Stages 2 and up at the end of each day, worked back from the moves counted per day.
+      '/owner/funnel-history': guarded((url) => ({ history: repo.funnelHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30))) })),
+      // Every real sale with the offer, the picks and the reminders the member was sent around it.
+      '/owner/sales': guarded(() => ({ sales: repo.salesDetail() })),
       '/owner/activity': guarded((url) => {
         const hours = Math.min(24 * 30, Math.max(1, Number(url.searchParams.get('hours')) || 24));
         return { hours, ...repo.activity(new Date(Date.now() - hours * 3600_000)) };

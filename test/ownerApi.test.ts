@@ -120,3 +120,21 @@ test('owner API: sources counts members by campaign tag, numbers only', async ()
   ]);
   assert.ok(!JSON.stringify(r).includes('555000') && !JSON.stringify(r).includes('secret_username'));
 });
+
+test('owner API: sales shows what a buyer was sent, without who they are', async () => {
+  const { repo, get, member } = setup();
+  const a = member('5550001');
+  const offer = repo.createOffer({ product_id: 'stake10', price: 19.99, currency: 'EUR', cap: 50, deadline: new Date(Date.now() + 3600_000).toISOString(), reason: 'after_win' });
+  repo.logEvent(a, 'user.message', { text: 'my private words' });
+  repo.logEvent(a, 'user.tap', { data: 'interest:1:yes' });
+  repo.insertPurchase({ offerId: offer.id, subscriberId: a, provider: 'kunfupay', paymentRef: 'pay_secret', amount: 19.99, currency: 'EUR' });
+  repo.insertPurchase({ offerId: offer.id, subscriberId: member('5550002'), provider: 'simulated', paymentRef: null, amount: 19.99, currency: 'EUR' });
+  const r = (await get('/owner/sales')).body as any;
+  assert.equal(r.sales.length, 1, 'simulated purchases are left out');
+  assert.equal(r.sales[0].product, 'stake10');
+  assert.equal(r.sales[0].amount, 19.99);
+  assert.ok(r.sales[0].eventsBefore.some((e: any) => e.type === 'user.tap' && e.data.data === 'interest:1:yes'));
+  const all = JSON.stringify(r);
+  assert.ok(!all.includes('5550001') && !all.includes('secret_username') && !all.includes('private words') && !all.includes('pay_secret'));
+  assert.equal((await get('/owner/funnel-history?days=7')).status, 200);
+});

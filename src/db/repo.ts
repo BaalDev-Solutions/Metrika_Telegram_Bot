@@ -332,6 +332,86 @@ export class Repo {
     }
   }
 
+  /**
+   * The funnel day by day, worked back from today's stages and the moves counted each day:
+   * how many members were in each stage from 2 (placing free bets) up at the end of each day (UTC).
+   * Members who later left the bot stay in the stage they reached. Stages 0 and 1 are not given:
+   * new members enter them without a counted move, so they cannot be worked back.
+   */
+  funnelHistory(days: number, now = new Date()): Array<{ day: string; stages: Array<number | null> }> {
+    const cur: Array<number | null> = [null, null, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (const r of this.db.prepare(`SELECT stage, COUNT(*) AS n FROM subscribers WHERE stage >= 2 GROUP BY stage`).all() as Array<{ stage: number; n: number }>)
+      if (r.stage < cur.length) cur[r.stage] = r.n;
+    const moves = this.db.prepare(`SELECT day, from_stage AS "from", to_stage AS "to", n FROM funnel_moves`).all() as Array<{ day: string; from: number; to: number; n: number }>;
+    const byDay = new Map<string, Array<{ from: number; to: number; n: number }>>();
+    for (const m of moves) byDay.set(m.day, [...(byDay.get(m.day) ?? []), m]);
+    const first = moves.reduce((a, m) => (m.day < a ? m.day : a), now.toISOString().slice(0, 10));
+    const out: Array<{ day: string; stages: Array<number | null> }> = [];
+    for (let t = now.getTime(), i = 0; i < days; t -= 86_400_000, i++) {
+      const day = new Date(t).toISOString().slice(0, 10);
+      if (day < first) break;
+      out.push({ day, stages: [...cur] });
+      for (const m of byDay.get(day) ?? []) {
+        if (m.to >= 2) cur[m.to] = (cur[m.to] ?? 0) - m.n;
+        if (m.from >= 2) cur[m.from] = (cur[m.from] ?? 0) + m.n;
+      }
+    }
+    return out.reverse();
+  }
+
+  /**
+   * Every real sale with what the member was sent around it: the offer, its reminders, the paid
+   * picks delivered after paying, and what the member was sent and did in the day before paying.
+   * Numbers and bot content only: no names, usernames, Telegram ids or anything the member wrote.
+   */
+  salesDetail(): Array<Record<string, unknown>> {
+    const pick = (snapshot: string) => {
+      const p = JSON.parse(snapshot) as Pick;
+      const one = (x: Pick) => ({ league: x.league, match: `${x.homeTeam} - ${x.awayTeam}`, market: x.market, selection: x.selection, odds: x.odds, kickoffAt: x.kickoffAt });
+      return { ...one(p), ...(p.legs?.length ? { legs: p.legs.map(one) } : {}) };
+    };
+    const purchases = this.db
+      .prepare(
+        `SELECT pu.id, pu.subscriber_id AS sid, pu.offer_id AS offerId, pu.provider, pu.amount, pu.currency, pu.status, pu.created_at AS at,
+                o.product_id AS product, o.price, o.reason, o.created_at AS offerAt, o.deadline, o.cap,
+                s.language, s.source, s.stage, s.created_at AS joinedAt, s.status AS memberStatus
+           FROM purchases pu JOIN offers o ON o.id = pu.offer_id JOIN subscribers s ON s.id = pu.subscriber_id
+          WHERE pu.provider != 'simulated' ORDER BY pu.id`,
+      )
+      .all() as Array<Record<string, any>>;
+    return purchases.map(({ sid, ...p }) => {
+      const sent = (where: string, ...params: Array<string | number>) =>
+        (
+          this.db
+            .prepare(
+              `SELECT d.kind, d.sent_at AS at, d.error, pb.product, pb.status, pb.score, pb.resolved_at AS resolvedAt, pb.snapshot
+                 FROM deliveries d JOIN publications pb ON pb.id = d.publication_id WHERE d.subscriber_id = ? AND ${where} ORDER BY d.id`,
+            )
+            .all(sid, ...params) as Array<Record<string, any>>
+        ).map(({ snapshot, ...d }) => ({ ...d, pick: pick(snapshot) }));
+      const dayBefore = `datetime(?, '-1 day')`;
+      return {
+        ...p,
+        shown: this.db.prepare(`SELECT arm AS playbook, outcome, created_at AS at, outcome_at AS outcomeAt FROM sale_decisions WHERE subscriber_id = ? AND offer_id = ? ORDER BY id`).all(sid, p.offerId),
+        followups: this.db.prepare(`SELECT step, kind, due_at AS dueAt, status FROM followups WHERE subscriber_id = ? AND offer_id = ? ORDER BY step`).all(sid, p.offerId),
+        paidPicks: sent(`pb.product != 'free' AND d.sent_at >= ?`, p.at),
+        sentBefore: sent(`d.sent_at >= ${dayBefore} AND d.sent_at < ?`, p.at, p.at),
+        eventsBefore: (
+          this.db
+            .prepare(
+              `SELECT type, created_at AS at, data FROM events WHERE subscriber_id = ? AND created_at >= ${dayBefore} AND created_at <= datetime(?, '+10 minutes')
+                  AND type NOT IN ('user.message', 'reply.free_text') ORDER BY id`,
+            )
+            .all(sid, p.at, p.at) as Array<{ type: string; at: string; data: string }>
+        ).map((e) => {
+          // What the member typed (command arguments, a country name) stays in the bot.
+          const { args: _args, country: _country, text: _text, ...data } = JSON.parse(e.data) as Record<string, unknown>;
+          return { type: e.type, at: e.at, data };
+        }),
+      };
+    });
+  }
+
   /** Moves between stages on the days from `sinceDay` (YYYY-MM-DD) on, added up. */
   funnelMoves(sinceDay: string): Array<{ from: number; to: number; n: number }> {
     const rows = this.db

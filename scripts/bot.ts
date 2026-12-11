@@ -1,6 +1,8 @@
 /**
  * Follow and steer the live bot from here (it reads the bot's own database through its owner API).
  *   pnpm bot funnel            members in each funnel stage, who left, today's moves
+ *   pnpm bot history [days]    members placing free bets, free winners and buyers at the end of each day
+ *   pnpm bot sales             every real sale: the offer, reminders and picks the member was sent
  *   pnpm bot activity [hours]  who interacted, and with which buttons, links and commands (default 24)
  *   pnpm bot sources [prefix]  members by campaign tag (the start value of the link), e.g. vb_
  *   pnpm bot groups            size and record of each group
@@ -24,7 +26,7 @@ const [command, arg] = args;
 const n = (v: unknown) => Number(v ?? 0).toLocaleString('en-US');
 
 if (!token) fail('EXPORT_TOKEN is not set in .env (it must match the one in Render).');
-if (!command) fail('Usage: pnpm bot funnel | activity [hours] | sources [prefix] | groups | wave | overview | system [hours] | pause sales|picks | resume sales|picks   [--json]');
+if (!command) fail('Usage: pnpm bot funnel | history [days] | sales | activity [hours] | sources [prefix] | groups | wave | overview | system [hours] | pause sales|picks | resume sales|picks   [--json]');
 
 function fail(message: string): never {
   console.error(message);
@@ -49,6 +51,22 @@ switch (command) {
   case 'funnel': {
     const o = (await call('/owner/funnel')) as FunnelOverview;
     console.log(json ? JSON.stringify(o, null, 2) : funnelMessage(o).replace(/<[^>]+>/g, ''));
+    break;
+  }
+  case 'history': {
+    const h = await call(`/owner/funnel-history?days=${Number(arg) || 30}`);
+    if (json) {
+      console.log(JSON.stringify(h, null, 2));
+      break;
+    }
+    console.log('FUNNEL HISTORY · end of each day (UTC), members who later left included');
+    console.log('day · placing free bets · free winners · buyers');
+    for (const d of h.history) console.log(`  ${d.day}: ${n(d.stages[2])} · ${n(d.stages[3])} · ${n(d.stages.slice(4).reduce((a: number, b: number) => a + b, 0))}`);
+    break;
+  }
+  case 'sales': {
+    // The detail is nested (offer, reminders, picks, events), so it is always printed raw.
+    console.log(JSON.stringify(await call('/owner/sales'), null, 2));
     break;
   }
   case 'activity': {
