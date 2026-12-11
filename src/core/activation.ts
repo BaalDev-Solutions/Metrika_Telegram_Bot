@@ -157,6 +157,10 @@ export class Activation {
           }
           if (refreshing) await refreshing;
           if (report.stopped) return;
+          if (!this.publisher.storageOk()) {
+            report.stopped = 'the bot cannot save: nothing is sent until it can';
+            return;
+          }
           // Only picks already published for everybody: a pick first sent here would never reach the others.
           const picks = this.publisher.eligible(raw, now()).filter((p) => this.repo.getPublicationByPick(p.id)?.audience === 'all');
           if (picks.length < ACTIVATION_PICKS) {

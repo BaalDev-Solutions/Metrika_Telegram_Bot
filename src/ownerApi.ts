@@ -26,7 +26,15 @@ import type { ReadHandler, WebhookHandler } from './webhooks.js';
  */
 export function ownerApi(
   token: string,
-  deps: { repo: Repo; stats: AdminStats; publisher: Publisher; activation: () => Activation | undefined; botUsername: () => string },
+  deps: {
+    repo: Repo;
+    stats: AdminStats;
+    publisher: Publisher;
+    activation: () => Activation | undefined;
+    botUsername: () => string;
+    /** How full the disk with the database is (see core/alerts.ts). */
+    disk?: () => { totalBytes: number; usedBytes: number; pct: number } | null;
+  },
 ): { reads: Record<string, ReadHandler>; writes: Record<string, WebhookHandler> } {
   const { repo, stats, publisher } = deps;
   const guarded =
@@ -67,7 +75,9 @@ export function ownerApi(
       '/owner/profile': guarded((url) => cpuProfile(Math.min(60, Math.max(5, Number(url.searchParams.get('seconds')) || 20)))),
       '/owner/system': guarded((url) => {
         const hours = Math.min(24 * 30, Math.max(1, Number(url.searchParams.get('hours')) || 24));
-        return { hours, ...repo.systemRuns(new Date(Date.now() - hours * 3600_000)) };
+        // The disk, and whether sending is stopped because the bot cannot save (since when, or null).
+        const stopped = publisher.savingStoppedAt;
+        return { hours, disk: deps.disk?.() ?? null, savingStoppedAt: stopped === null ? null : new Date(stopped).toISOString(), ...repo.systemRuns(new Date(Date.now() - hours * 3600_000)) };
       }),
     },
     writes: {

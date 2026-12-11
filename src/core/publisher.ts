@@ -263,6 +263,7 @@ export class Publisher {
     let deliveries = 0;
     let errors = 0;
     if (this.repo.flag('publishing_paused')) return { deliveries, errors }; // admin switch; results are still sent
+    if (!this.readyToSend()) return { deliveries, errors }; // the bot cannot save: nothing goes out
     const rows = this.repo.owedPicks(
       this.settings.premiumDailyCap ?? 10,
       new Date(),
@@ -305,9 +306,10 @@ export class Publisher {
           return subscriber ? this.deliver(subscriber, publication.id, 'pick', () => this.sender.sendPick(subscriber, pick!), pickMeta(pick!, 'free')) : null;
         });
         if (ok === null) continue;
+        if (this.storageDownAt !== null) return; // saving just failed: the run ends here
         ok ? deliveries++ : errors++;
       }
-    });
+    }, () => this.storageDownAt !== null);
     const seconds = Math.round((Date.now() - started) / 1000);
     if (order.length >= 500) console.log(`picks broadcast: ${deliveries} sent, ${errors} failed, ${order.length} members, ${seconds} s`);
     // How the system performed, kept for analytics: one record per broadcast that sent something.
@@ -608,6 +610,7 @@ export class Publisher {
   private async sendOwedResultsNow(publicationId?: number): Promise<{ replies: number; summarySent: boolean }> {
     let replies = 0;
     let summarySent = false;
+    if (!this.readyToSend()) return { replies, summarySent }; // the bot cannot save: nothing goes out
     const rows = new Map<string, OwedResult>();
     for (const r of [...this.repo.owedResults(publicationId), ...this.repo.owedLosses()]) {
       rows.set(`${r.publication.id}:${r.subscriberId}`, r);
@@ -632,7 +635,7 @@ export class Publisher {
         replies++;
         if (r.summarySent) summarySent = true;
       }
-    });
+    }, () => this.storageDownAt !== null);
     const seconds = Math.round((Date.now() - started) / 1000);
     // Only when something went out: with losses on hold this runs every minute and sends nothing.
     if (bySub.size >= 500 && replies > 0) console.log(`results broadcast: ${replies} sent, ${bySub.size} members, ${seconds} s`);
@@ -752,7 +755,57 @@ export class Publisher {
     return true;
   }
 
-  /** Sends one message, records it (delivery + event log). `meta` adds details to the event. */
+  // --- Never send what cannot be recorded --------------------------------------------------
+
+  /** When a save failed: since then nothing is sent (see storageOk). Null while saving works. */
+  private storageDownAt: number | null = null;
+  private lastStorageProbe = 0;
+  /** Called when saving stops working ('down', with the error) and when it works again ('up', with how long it was). */
+  onStorage?: (state: 'down' | 'up', detail: string) => void;
+
+  /** Since when sending is stopped because the bot cannot save (a time in ms), or null. */
+  get savingStoppedAt(): number | null {
+    return this.storageDownAt;
+  }
+
+  /**
+   * Whether the bot may send. A message that cannot be recorded must not go out: the bot would
+   * not know it was sent and would send it again on every run (2026-12-10: the disk filled and
+   * one pick went to 13,000 members every ten minutes, all night). After a failed save nothing
+   * is sent until a test save works; the test is repeated every 30 seconds.
+   */
+  storageOk(now = Date.now()): boolean {
+    if (this.storageDownAt === null) return true;
+    if (now - this.lastStorageProbe < 30_000) return false;
+    this.lastStorageProbe = now;
+    if (this.repo.saveError() !== null) return false;
+    const minutes = Math.max(1, Math.round((now - this.storageDownAt) / 60_000));
+    this.storageDownAt = null;
+    this.onStorage?.('up', `${minutes} min`);
+    return true;
+  }
+
+  /** A save failed: sending stops here and the owners are told (once). */
+  private storageFailed(err: unknown, now = Date.now()): void {
+    if (this.storageDownAt !== null) return;
+    this.storageDownAt = now;
+    this.lastStorageProbe = now;
+    this.onStorage?.('down', err instanceof Error ? err.message : String(err));
+  }
+
+  /** Before sending to many: a real test save, so a full disk is found before the first message, not after. */
+  readyToSend(): boolean {
+    if (!this.storageOk()) return false;
+    const error = this.repo.saveError();
+    if (error === null) return true;
+    this.storageFailed(new Error(error));
+    return false;
+  }
+
+  /**
+   * Sends one message, records it (delivery + event log). `meta` adds details to the event.
+   * Nothing is sent while the bot cannot save (see storageOk): false, as for a failed send.
+   */
   async deliver(
     sub: Subscriber,
     publicationId: number | null,
@@ -760,9 +813,24 @@ export class Publisher {
     send: () => Promise<number>,
     meta: Record<string, unknown> = {},
   ): Promise<boolean> {
+    if (!this.storageOk()) return false;
     if (kind === 'pick') await this.flushHeldLosses(sub).catch((e) => console.error('held losses failed', e instanceof Error ? e.message : e));
+    let messageId: number;
     try {
-      const messageId = await send();
+      messageId = await send();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      try {
+        this.repo.insertDelivery({ publication_id: publicationId, subscriber_id: sub.id, kind, message_id: null, error: message });
+        this.repo.logEvent(sub.id, 'send.failed', { kind, publicationId, error: message.slice(0, 200) });
+        // 403 = the user blocked the bot: stop sending to them.
+        if (message.includes('403')) this.repo.setBlocked(sub.id);
+      } catch (e) {
+        this.storageFailed(e);
+      }
+      return false;
+    }
+    try {
       // Each push is recorded with the member's funnel stage at that moment: together with the stage
       // changes (funnel.moved) it is what the sales agent learns from (which action moved whom).
       this.repo.insertDelivery({ publication_id: publicationId, subscriber_id: sub.id, kind, message_id: messageId, stage: sub.stage ?? null });
@@ -772,14 +840,10 @@ export class Publisher {
       const bulk = (kind === 'pick' || kind === 'result') && meta.product === 'free';
       if (kind === 'pick' && meta.product === 'free') this.repo.countFreePick(sub.id); // what the daily limit reads
       if (!bulk && (kind !== 'text' || meta.what)) this.repo.logEvent(sub.id, `sent.${kind}`, { publicationId, messageId, ...meta, stage: sub.stage ?? null });
-      return true;
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      this.repo.insertDelivery({ publication_id: publicationId, subscriber_id: sub.id, kind, message_id: null, error: message });
-      this.repo.logEvent(sub.id, 'send.failed', { kind, publicationId, error: message.slice(0, 200) });
-      // 403 = the user blocked the bot: stop sending to them.
-      if (message.includes('403')) this.repo.setBlocked(sub.id);
-      return false;
+    } catch (e) {
+      // It went out and could not be recorded: the one thing that must not repeat. Everything stops here.
+      this.storageFailed(e);
     }
+    return true;
   }
 }

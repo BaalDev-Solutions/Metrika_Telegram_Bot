@@ -1,11 +1,13 @@
 import { run } from '@grammyjs/runner';
 import { createHash } from 'node:crypto';
+import { dirname } from 'node:path';
 import { config } from './config.js';
 import { openDb } from './db/index.js';
 import { ClaudeDrafter, supportAgentConfigured } from './core/supportAgent.js';
 import { SubscriptionManager } from './core/subscriptions.js';
 import { Retention } from './core/retention.js';
 import { Ops } from './core/ops.js';
+import { Alerter, alertOnErrors, diskAlert, diskUsage, storageAlert } from './core/alerts.js';
 import { botDescription, botShortDescription, commandMenu, setUtmBot } from './telegram/templates.js';
 import { recapCardPng } from './images/recapCard.js';
 import { getPlan } from './core/plans.js';
@@ -124,6 +126,20 @@ const sales = new Sales(repo, publisher, sender, payments, candidates, {
 const alertOwners = async (html: string) => {
   for (const id of config.adminIds) await bot.api.sendMessage(id, html, { parse_mode: 'HTML' }).catch(() => undefined);
 };
+// Problems reach the owners in Telegram, not only the host's logs (owner, 2026-12-11):
+//  - the bot cannot save: all sending stops until it can, and they are told when it starts and ends;
+//  - the disk is 80% full, and again at 90%;
+//  - any error the bot logs, once, and again every 30 minutes while it goes on.
+const alerter = new Alerter(alertOwners);
+alertOnErrors(alerter);
+const dataDisk = () => diskUsage(dirname(config.dbPath));
+publisher.onStorage = (state, detail) => alerter.urgent(storageAlert(state, detail, dataDisk()));
+const checkDisk = () => {
+  const alert = diskAlert(dataDisk());
+  if (alert) alerter.problem(alert.key, alert.html, 12 * 3_600_000);
+};
+setInterval(checkDisk, 10 * 60_000);
+setTimeout(checkDisk, 15_000);
 // Retention: weekly recap (Mondays 09:00 UTC) and one win-back after 7 silent days. Checked every 10 minutes.
 const retention = new Retention(repo, publisher, sender, { recap: recapCardPng });
 setRetention(retention);
@@ -259,7 +275,7 @@ if (config.exportToken) {
   // Taps on link buttons, counted per member and sent on (links only go through here with LINK_BASE_URL set).
   readRoutes['/go'] = goHandler(config.exportToken, repo);
   // Following and steering the bot from outside Telegram (`pnpm bot …`): numbers and the pause switches.
-  const owner = ownerApi(config.exportToken, { repo, stats: adminStats, publisher, activation: () => activation, botUsername: () => bot.botInfo.username ?? '' });
+  const owner = ownerApi(config.exportToken, { repo, stats: adminStats, publisher, activation: () => activation, botUsername: () => bot.botInfo.username ?? '', disk: dataDisk });
   Object.assign(readRoutes, owner.reads);
   Object.assign(webhookRoutes, owner.writes);
 }
@@ -291,4 +307,7 @@ const stop = () => void (runner.isRunning() && runner.stop());
 process.once('SIGINT', stop);
 process.once('SIGTERM', stop);
 console.log(`Bot @${bot.botInfo.username} is polling`);
+// Every start is told to the owners: after a deploy it is expected, without one the bot stopped on its own.
+const version = process.env.RENDER_GIT_COMMIT?.slice(0, 7);
+void alertOwners(`🔄 <b>Bot started</b>${version ? ` · version ${version}` : ''}\nIf nobody deployed just now, it stopped on its own: see Render → Events.`);
 await runner.task();

@@ -1143,6 +1143,16 @@ export class Repo {
     this.db.prepare(`INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)`).run(key, value);
   }
 
+  /** A test save. Null when it worked; otherwise why the database cannot be written (disk full, read-only, damaged). */
+  saveError(): string | null {
+    try {
+      this.setMeta('write_probe', new Date().toISOString());
+      return null;
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+  }
+
   /** Admin switch stored in meta ('1' = on). */
   flag(key: 'sales_paused' | 'publishing_paused'): boolean {
     return this.getMeta(key) === '1';

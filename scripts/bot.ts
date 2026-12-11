@@ -151,6 +151,8 @@ switch (command) {
       break;
     }
     console.log(`SYSTEM · last ${s.hours} h`);
+    if (s.disk) console.log(`Disk: ${(s.disk.usedBytes / 1024 ** 3).toFixed(1)} of ${(s.disk.totalBytes / 1024 ** 3).toFixed(1)} GB used (${s.disk.pct}%)`);
+    if (s.savingStoppedAt !== undefined) console.log(s.savingStoppedAt ? `SAVING FAILS since ${String(s.savingStoppedAt).slice(0, 16).replace('T', ' ')} UTC: all sending is stopped` : 'Saving: works');
     for (const r of s.runs) {
       const d = r.data;
       console.log(

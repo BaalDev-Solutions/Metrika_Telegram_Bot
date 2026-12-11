@@ -607,3 +607,77 @@ test('free picks: when the daily count is added to an existing database, today\'
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('saving: a pick that cannot be recorded is never sent twice; sending stops until a test save works', async () => {
+  const repo = new Repo(openDb(':memory:'));
+  const engine = new MockEngine();
+  const got = new Map<string, string[]>();
+  let id = 100;
+  const sender = {
+    sendPick: async (s: any, pick: Pick) => (got.set(s.external_id, [...(got.get(s.external_id) ?? []), pick.id]), ++id),
+    sendResult: async () => ++id, sendSummary: async () => ++id, sendShareable: async () => ++id,
+    sendOffer: async () => ++id, sendImage: async () => 0, sendPlans: async () => ++id, sendText: async () => ++id,
+  } as unknown as Sender;
+  const publisher = new Publisher(repo, engine, sender, {
+    minOdds: 1.4, picksPerBatch: 2, minLeadMinutes: 30, summaryMinRun: 99, summaryWindow: 18, randomPerMember: true, concurrency: 1,
+  });
+  const told: string[] = [];
+  publisher.onStorage = (state, detail) => void told.push(`${state}: ${detail}`);
+  for (let i = 1; i <= 20; i++) repo.setLanguage(repo.upsertSubscriber(String(i), `u${i}`).id, 'en');
+  const sends = () => [...got.values()].flat().length;
+
+  // The disk fills in the middle of a send: the message goes out, and recording it fails.
+  const insert = repo.insertDelivery.bind(repo);
+  let full = true;
+  let probe: string | null = null; // the test save still passes at first: the failure shows on a real delivery
+  repo.insertDelivery = (d) => {
+    if (full) throw new Error('database or disk is full');
+    insert(d);
+  };
+  const saveError = repo.saveError.bind(repo);
+  repo.saveError = () => (full ? probe : saveError());
+  engine.generateBatch(10);
+  await publisher.publishLatest();
+  assert.equal(sends(), 1, 'one message went out unrecorded, and the run ended there');
+  assert.deepEqual(told, ['down: database or disk is full'], 'the owners are told once');
+  assert.ok(publisher.savingStoppedAt !== null);
+
+  // Run after run, nothing is sent while saving fails (on 2026-12-10 this loop sent 900,000 messages).
+  probe = 'database or disk is full';
+  for (let i = 0; i < 5; i++) await publisher.sendOwedPicks();
+  assert.equal(sends(), 1);
+  assert.equal(publisher.storageOk(Date.now() + 31_000), false, 'the test save is tried again after 30 seconds, and still fails');
+  assert.equal(await publisher.deliver(repo.getSubscriberById(5)!, null, 'text', async () => ++id), false, 'nor a single message');
+  assert.deepEqual(told, ['down: database or disk is full']);
+
+  // The disk is enlarged: the next test save works, the owners are told, and everybody gets their two picks.
+  full = false;
+  assert.equal(publisher.storageOk(Date.now() + 62_000), true);
+  assert.equal(told.length, 2);
+  assert.match(told[1]!, /^up: \d+ min$/);
+  await publisher.sendOwedPicks();
+  assert.equal(got.size, 20);
+  const counts = [...got.values()].map((p) => p.length).sort((a, b) => a - b);
+  assert.deepEqual(counts, [...Array(19).fill(2), 3], 'two each; only the one unrecorded pick went out a second time');
+});
+
+test('saving: a full disk found by the test save before a send means not one message goes out', async () => {
+  const repo = new Repo(openDb(':memory:'));
+  const engine = new MockEngine();
+  let sent = 0;
+  const sender = {
+    sendPick: async () => ++sent, sendResult: async () => ++sent, sendSummary: async () => ++sent, sendShareable: async () => ++sent,
+    sendOffer: async () => ++sent, sendImage: async () => 0, sendPlans: async () => ++sent, sendText: async () => ++sent,
+  } as unknown as Sender;
+  const publisher = new Publisher(repo, engine, sender, { minOdds: 1.4, picksPerBatch: 2, minLeadMinutes: 30, summaryMinRun: 99, summaryWindow: 18 });
+  const told: string[] = [];
+  publisher.onStorage = (state, detail) => void told.push(`${state}: ${detail}`);
+  for (let i = 1; i <= 20; i++) repo.setLanguage(repo.upsertSubscriber(String(i), `u${i}`).id, 'en');
+  engine.generateBatch(10);
+  await publisher.publishLatest({ send: false });
+  repo.saveError = () => 'database or disk is full';
+  for (let i = 0; i < 3; i++) await publisher.sendOwedPicks();
+  await publisher.sendOwedResults();
+  assert.equal(sent, 0);
+  assert.deepEqual(told, ['down: database or disk is full']);
+});
