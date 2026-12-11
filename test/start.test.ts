@@ -32,9 +32,13 @@ function setup() {
   /** `slow.on = 'sendMessage'` makes calls of that method wait for `slow.release()`. */
   const slow: { on?: string; release: () => void; gate: Promise<void> } = { release: () => undefined, gate: Promise.resolve() };
   slow.gate = new Promise<void>((r) => (slow.release = r));
+  /** `fail.when` makes Telegram refuse a call: it returns the reason, as Telegram words it. */
+  const fail: { when?: (method: string, payload: any) => string | undefined } = {};
   bot.api.config.use(async (_prev, method, payload: any) => {
     if (slow.on === method) await slow.gate;
     calls.push({ method, payload });
+    const refused = fail.when?.(method, payload);
+    if (refused) return { ok: false, error_code: 400, description: refused } as any;
     const message = { message_id: ++id, chat: { id: payload.chat_id ?? MEMBER, type: 'private' }, date: 0 };
     if (method === 'sendAnimation') return { ok: true, result: { ...message, caption: payload.caption, animation: { file_id: 'CLIP_ID' } } } as any;
     if (method.startsWith('send')) return { ok: true, result: { ...message, text: payload.text } } as any;
@@ -43,11 +47,11 @@ function setup() {
   const from = { id: MEMBER, is_bot: false, first_name: 'Ana', language_code: 'es' };
   const chat = { id: MEMBER, type: 'private' as const, first_name: 'Ana' };
   let u = 0;
-  const start = () =>
-    bot.handleUpdate({ update_id: ++u, message: { message_id: ++id, date: 0, chat, from, text: '/start', entities: [{ type: 'bot_command', offset: 0, length: 6 }] } } as any);
+  const start = (payload = '') =>
+    bot.handleUpdate({ update_id: ++u, message: { message_id: ++id, date: 0, chat, from, text: payload ? `/start ${payload}` : '/start', entities: [{ type: 'bot_command', offset: 0, length: 6 }] } } as any);
   const say = (text: string) => bot.handleUpdate({ update_id: ++u, message: { message_id: ++id, date: 0, chat, from, text } } as any);
   const tap = (data: string, message: object) => bot.handleUpdate({ update_id: ++u, callback_query: { id: String(++id), from, chat_instance: 'x', data, message: { date: 0, chat, ...message } } } as any);
-  return { repo, calls, start, tap, say, welcomeOwed, slow };
+  return { repo, calls, start, tap, say, welcomeOwed, slow, fail };
 }
 
 test('start: the first /start plays the intro clip with the language buttons; later ones get text only', async () => {
@@ -213,4 +217,40 @@ test('taps: a slow tap shows "Cargando…", and another tap by the same member m
   await tap('act:lang', clip);
   assert.ok(calls.some((c) => c.method === 'sendMessage'), 'free again');
   assert.deepEqual(answers(), [''], 'a quick tap gets no loading notice');
+});
+
+test('summary link: the bot points at the pick, and tells it in a few lines when the member no longer has that post', async () => {
+  const { repo, calls, start, fail } = setup();
+  const sub = repo.upsertSubscriber(String(MEMBER), 'ana');
+  repo.setLanguage(sub.id, 'es');
+  const pick = {
+    id: 'pk1', sport: 'football', league: 'Serbia SuperLiga', market: 'Total de goles', selection: 'Over 2.5', homeTeam: 'Radnički <K>', awayTeam: 'Partizan',
+    kickoffAt: new Date(Date.now() + 3_600_000).toISOString(), odds: 1.67, confidence: 66, stakePct: 1, analysis: '', status: 'open' as const,
+    operator: { id: 'op', name: 'Op', affiliateUrl: 'https://op.example' },
+  };
+  const pub = repo.insertPublication(pick, 'b1', 'free', 'all');
+  repo.insertDelivery({ publication_id: pub, subscriber_id: sub.id, kind: 'pick', message_id: 555 });
+  repo.resolvePublication(pub, 'won', '1-3');
+
+  // The post is there: the bot answers on it.
+  await start(`p${pub}`);
+  const pointer = calls.find((c) => c.method === 'sendMessage' && c.payload.text === '👆 Este es el pick');
+  assert.equal(pointer?.payload.reply_parameters.message_id, 555);
+
+  // The member deleted it (or emptied the chat): Telegram refuses the reply, and the pick is told instead.
+  calls.length = 0;
+  fail.when = (method, payload) => (method === 'sendMessage' && payload.reply_parameters ? 'Bad Request: message to be replied not found' : undefined);
+  await start(`p${pub}`);
+  const told = calls.filter((c) => c.method === 'sendMessage' && !c.payload.reply_parameters);
+  assert.equal(told.length, 1, 'one message, not an error');
+  assert.equal(
+    told[0]!.payload.text,
+    'Ese mensaje ya no está en este chat. Este era el pick:\n\n✅ <b>Radnički &lt;K&gt; – Partizan</b> · Total de goles: Over 2.5 · Cuota 1.67',
+  );
+
+  // A pick they never received: said as before.
+  calls.length = 0;
+  fail.when = undefined;
+  await start('p999');
+  assert.ok(calls.some((c) => c.method === 'sendMessage' && c.payload.text === 'Este pick se envió antes de que te unieras.'));
 });

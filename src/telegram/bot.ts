@@ -73,6 +73,7 @@ import {
   resultReply,
   statsMessage,
   summaryPost,
+  pickGone,
 } from './templates.js';
 
 interface Deps {
@@ -553,7 +554,15 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       await ctx.deleteMessage().catch(() => {});
       const messageId = repo.pickMessageId(Number(deep[1]), sub.id);
       if (!messageId) return ctx.reply(tx(L(ctx), 'This pick was sent before you joined.', 'Este pick se envió antes de que te unieras.'));
-      return ctx.reply(tx(L(ctx), '👆 This is the pick', '👆 Este es el pick'), { reply_parameters: { message_id: messageId } });
+      try {
+        return await ctx.reply(tx(L(ctx), '👆 This is the pick', '👆 Este es el pick'), { reply_parameters: { message_id: messageId } });
+      } catch (e) {
+        // The member deleted that post or emptied the chat: nothing to point at, so the pick is told in a few lines.
+        const pub = repo.getPublication(Number(deep[1]));
+        if (!pub || !(e instanceof GrammyError) || !/repl(y|ied)/i.test(e.description)) throw e;
+        const l = L(ctx);
+        return ctx.reply(pickGone(await inLang(JSON.parse(pub.snapshot) as Pick, l), pub.status, l), { parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
+      }
     }
     const greeting = '👋 Welcome to Metrika Picks!\n\nChoose your language · Elige tu idioma:';
     // First /start: the intro clip (Spanish for Telegram apps in Spanish) with the language buttons
@@ -1260,7 +1269,15 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
 
   bot.catch((err) => {
     const e = err.error;
-    console.error('Bot error:', e instanceof GrammyError ? e.description : e);
+    // What the member was doing, so the owners' alert says where to look: the command or the
+    // kind of button, never what they wrote.
+    const u = err.ctx.update;
+    const what = u.callback_query?.data
+      ? `button ${u.callback_query.data.split(':')[0]}`
+      : u.message?.text?.startsWith('/')
+        ? `command ${u.message.text.split(/[\s@]/)[0]}`
+        : (Object.keys(u).find((k) => k !== 'update_id') ?? 'update');
+    console.error(`Bot error (${what}):`, e instanceof GrammyError ? e.description : e);
   });
 
   /**

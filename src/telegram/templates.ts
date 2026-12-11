@@ -415,6 +415,22 @@ export function summaryPost(window: SummaryRow[], stats: Stats, botUsername: str
   ].join('\n');
 }
 
+/**
+ * A pick told in a few lines, for a member who taps it in a summary when their own copy of the
+ * post is gone (they deleted it or emptied the chat): the bot cannot point at it, so it says so
+ * and tells the pick, with the same result mark as the summary line.
+ */
+export function pickGone(pick: Pick, status: Publication['status'], l: Lang = 'en'): string {
+  const odds = (p: Pick) => `${tx(l, 'Odds', 'Cuota')} ${p.odds.toFixed(2)}`;
+  const one = (p: Pick) => `<b>${esc(p.homeTeam)} – ${esc(p.awayTeam)}</b> · ${esc(p.market)}: ${esc(p.selection)} · ${odds(p)}`;
+  return [
+    tx(l, 'That post is no longer in this chat. This was the pick:', 'Ese mensaje ya no está en este chat. Este era el pick:'),
+    '',
+    pick.legs?.length ? `${ICON[status]} <b>${tx(l, 'Combo', 'Combinada')}</b> · ${odds(pick)}` : `${ICON[status]} ${one(pick)}`,
+    ...(pick.legs ?? []).map((leg) => `• ${one(leg)}`),
+  ].join('\n');
+}
+
 export function statsMessage(stats: Stats, last: Array<{ pick: Pick; status: Publication['status'] }>, l: Lang = 'en', all?: Stats): string {
   if (stats.total + stats.draws === 0) return tx(l, '📊 No results yet. Your first picks are on the way.', '📊 Aún no hay resultados. Tus primeros picks están en camino.');
   return [
