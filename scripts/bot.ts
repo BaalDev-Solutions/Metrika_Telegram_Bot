@@ -2,6 +2,7 @@
  * Follow and steer the live bot from here (it reads the bot's own database through its owner API).
  *   pnpm bot funnel            members in each funnel stage, who left, today's moves
  *   pnpm bot activity [hours]  who interacted, and with which buttons, links and commands (default 24)
+ *   pnpm bot sources [prefix]  members by campaign tag (the start value of the link), e.g. vb_
  *   pnpm bot groups            size and record of each group
  *   pnpm bot wave              a running activation wave, who is still waiting, open picks
  *   pnpm bot overview          members, picks, revenue, Premium, the pause switches
@@ -23,7 +24,7 @@ const [command, arg] = args;
 const n = (v: unknown) => Number(v ?? 0).toLocaleString('en-US');
 
 if (!token) fail('EXPORT_TOKEN is not set in .env (it must match the one in Render).');
-if (!command) fail('Usage: pnpm bot funnel | activity [hours] | groups | wave | overview | system [hours] | pause sales|picks | resume sales|picks   [--json]');
+if (!command) fail('Usage: pnpm bot funnel | activity [hours] | sources [prefix] | groups | wave | overview | system [hours] | pause sales|picks | resume sales|picks   [--json]');
 
 function fail(message: string): never {
   console.error(message);
@@ -69,6 +70,18 @@ switch (command) {
     console.log(`\nCommands: ${a.commands.map((c: any) => `/${c.command} ${n(c.members)}`).join(' · ') || 'none'}`);
     console.log(`Wrote a message: ${n(a.wrote)}`);
     console.log(`Blocked the bot: ${n(a.blockedSince)}`);
+    break;
+  }
+  case 'sources': {
+    const r = await call(`/owner/sources?prefix=${encodeURIComponent(arg ?? '')}`);
+    if (json) {
+      console.log(JSON.stringify(r, null, 2));
+      break;
+    }
+    console.log(`SOURCES · tags that begin with "${r.prefix}" · ${String(r.at).slice(0, 16).replace('T', ' ')} UTC`);
+    console.log('tag · started (new to the bot) · chose a language · blocked · came back a day later · already members');
+    for (const x of r.sources) console.log(`  ${x.tag}: ${n(x.started)} (${n(x.brandNew)}) · ${n(x.language)} · ${n(x.blocked)} · ${n(x.cameBack)} · ${n(x.returning)}`);
+    if (!r.sources.length) console.log('  none');
     break;
   }
   case 'groups': {

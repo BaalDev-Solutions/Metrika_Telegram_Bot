@@ -398,6 +398,46 @@ export class Repo {
   }
 
   /**
+   * Members by campaign tag (the `start` value of the link they came through) for tags that begin
+   * with `prefix`: how many started the bot through it, and what became of them. Numbers only.
+   * `returning` are members who were already here and opened the bot again through the link.
+   */
+  sources(prefix: string): Array<{ tag: string; started: number; brandNew: number; language: number; blocked: number; cameBack: number; returning: number }> {
+    const rows = this.db
+      .prepare(
+        `WITH j AS (
+           SELECT subscriber_id AS sid, json_extract(data, '$.payload') AS tag, MIN(created_at) AS at FROM events
+            WHERE type = 'user.joined' AND subscriber_id IS NOT NULL AND substr(json_extract(data, '$.payload'), 1, length(?)) = ?
+            GROUP BY subscriber_id)
+         SELECT j.tag AS tag, COUNT(*) AS started,
+                SUM(s.source = j.tag) AS brandNew,
+                SUM(s.language IS NOT NULL) AS language,
+                SUM(s.status = 'blocked') AS blocked,
+                SUM(EXISTS (SELECT 1 FROM events e WHERE e.subscriber_id = j.sid AND e.type IN ('user.tap', 'user.command', 'user.message', 'link.click')
+                             AND e.created_at >= datetime(j.at, '+1 day'))) AS cameBack
+           FROM j JOIN subscribers s ON s.id = j.sid GROUP BY j.tag`,
+      )
+      .all(prefix, prefix) as Array<{ tag: string; started: number; brandNew: number; language: number; blocked: number; cameBack: number }>;
+    const again = this.db
+      .prepare(
+        `SELECT json_extract(c.data, '$.args') AS tag, COUNT(DISTINCT c.subscriber_id) AS n FROM events c
+          WHERE c.type = 'user.command' AND c.subscriber_id IS NOT NULL AND json_extract(c.data, '$.command') = 'start'
+            AND substr(json_extract(c.data, '$.args'), 1, length(?)) = ?
+            AND NOT EXISTS (SELECT 1 FROM events j WHERE j.subscriber_id = c.subscriber_id AND j.type = 'user.joined'
+                             AND json_extract(j.data, '$.payload') = json_extract(c.data, '$.args'))
+          GROUP BY tag`,
+      )
+      .all(prefix, prefix) as Array<{ tag: string; n: number }>;
+    const byTag = new Map(rows.map((r) => [r.tag, { ...r, returning: 0 }]));
+    for (const a of again) {
+      const row = byTag.get(a.tag) ?? { tag: a.tag, started: 0, brandNew: 0, language: 0, blocked: 0, cameBack: 0, returning: 0 };
+      row.returning = a.n;
+      byTag.set(a.tag, row);
+    }
+    return [...byTag.values()].sort((a, b) => b.started - a.started || a.tag.localeCompare(b.tag));
+  }
+
+  /**
    * How the system performed since `since`: every wave and broadcast (how many, how long, how many
    * failed), and the sends that failed, by reason.
    */

@@ -42,6 +42,11 @@ export function ownerApi(
         const hours = Math.min(24 * 30, Math.max(1, Number(url.searchParams.get('hours')) || 24));
         return { hours, ...repo.activity(new Date(Date.now() - hours * 3600_000)) };
       }),
+      // Members by campaign tag (t.me/<bot>?start=<tag>), for tags that begin with ?prefix=.
+      '/owner/sources': guarded((url) => {
+        const prefix = (url.searchParams.get('prefix') ?? '').slice(0, 32);
+        return { prefix, sources: repo.sources(prefix) };
+      }),
       '/owner/groups': guarded(() => ({ groupSize: publisher.pace.groupSize, groups: repo.groupOverview(7) })),
       '/owner/wave': guarded(async () => {
         const activation = deps.activation();

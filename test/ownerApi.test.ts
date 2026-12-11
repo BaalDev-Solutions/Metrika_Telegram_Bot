@@ -94,3 +94,29 @@ test('links: a tap through /go is recorded for the member and sent on; unsigned 
   assert.equal(bad.status, 404);
   assert.equal(bad.redirect, undefined);
 });
+
+test('owner API: sources counts members by campaign tag, numbers only', async () => {
+  const { repo, get, member } = setup();
+  const a = member('5550001');
+  repo.setSource(a, 'vb_pronos_c');
+  repo.logEvent(a, 'user.joined', { payload: 'vb_pronos_c' });
+  const b = repo.upsertSubscriber('5550002', 'secret_username').id; // started, never chose a language, then blocked
+  repo.setSource(b, 'vb_pronos_c');
+  repo.logEvent(b, 'user.joined', { payload: 'vb_pronos_c' });
+  repo.setBlocked(b);
+  const c = member('5550003'); // imported before, first start through the link
+  repo.setSource(c, 'manychat');
+  repo.logEvent(c, 'user.joined', { payload: 'vb_acceso_h' });
+  const d = member('5550004'); // already a member, opened the bot again through the link (twice)
+  repo.logEvent(d, 'user.joined', { payload: '' });
+  repo.logEvent(d, 'user.command', { command: 'start', args: 'vb_pronos_c' });
+  repo.logEvent(d, 'user.command', { command: 'start', args: 'vb_pronos_c' });
+  const e = member('5550005'); // another campaign: left out by the prefix (the _ is not a wildcard)
+  repo.logEvent(e, 'user.joined', { payload: 'vbXother' });
+  const r = (await get('/owner/sources?prefix=vb_')).body as any;
+  assert.deepEqual(r.sources, [
+    { tag: 'vb_pronos_c', started: 2, brandNew: 2, language: 1, blocked: 1, cameBack: 0, returning: 1 },
+    { tag: 'vb_acceso_h', started: 1, brandNew: 0, language: 1, blocked: 0, cameBack: 0, returning: 0 },
+  ]);
+  assert.ok(!JSON.stringify(r).includes('555000') && !JSON.stringify(r).includes('secret_username'));
+});
