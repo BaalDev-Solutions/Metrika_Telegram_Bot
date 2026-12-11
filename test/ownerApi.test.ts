@@ -129,8 +129,14 @@ test('owner API: sales shows what a buyer was sent, without who they are', async
   repo.logEvent(a, 'user.tap', { data: 'interest:1:yes' });
   repo.insertPurchase({ offerId: offer.id, subscriberId: a, provider: 'kunfupay', paymentRef: 'pay_secret', amount: 19.99, currency: 'EUR' });
   repo.insertPurchase({ offerId: offer.id, subscriberId: member('5550002'), provider: 'simulated', paymentRef: null, amount: 19.99, currency: 'EUR' });
+  // What the buyer thought of it: written for the owners, so the report shows it.
+  const fb = repo.askFeedback(a, 1, 'stake10', 'lost')!;
+  repo.rateFeedback(fb, a, 2);
+  repo.writeFeedback(fb, a, 'too late in the day');
   const r = (await get('/owner/sales')).body as any;
   assert.equal(r.sales.length, 1, 'simulated purchases are left out');
+  assert.deepEqual(r.feedback, { asked: 1, rated: 1, written: 1, average: 2 });
+  assert.deepEqual([r.sales[0].feedback[0].stars, r.sales[0].feedback[0].text, r.sales[0].feedback[0].result], [2, 'too late in the day', 'lost']);
   assert.equal(r.sales[0].product, 'stake10');
   assert.equal(r.sales[0].amount, 19.99);
   assert.ok(r.sales[0].eventsBefore.some((e: any) => e.type === 'user.tap' && e.data.data === 'interest:1:yes'));

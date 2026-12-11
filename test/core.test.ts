@@ -87,6 +87,11 @@ test('publisher: publish once, reply to each pick post, summary after run of 4',
   assert.equal(await publisher.resolve({ pickId: picks[0]!.id, status: 'lost' }), null, 'already resolved');
   assert.ok(log.some((l) => l === 'summary 42 4/4'));
   assert.ok(log.some((l) => /^result 42 void ->\d+$/.test(l)));
+  // Free picks and results are recorded once, as deliveries: no event per message (it filled the disk).
+  const types = repo.userEvents(sub.id).map((e) => e.type);
+  assert.ok(!types.includes('sent.pick') && !types.includes('sent.result'), 'no event per free pick or result');
+  assert.ok(types.includes('sent.summary'), 'everything else is still an event');
+  assert.equal(log.filter((l) => l.startsWith('pick ') || l.startsWith('result ')).length, picks.length + statuses.length);
 });
 
 test('discount: against the usual (top) price, none when not cheaper', async () => {
@@ -514,4 +519,91 @@ test('pick post: no confidence line when the confidence is 0', async () => {
   const { pickPost } = await import('../src/telegram/templates.js');
   assert.ok(!pickPost(mk('z', 2, 0), 'https://www.metrika.tips', false, undefined, 'es').text.includes('Confianza'));
   assert.ok(pickPost(mk('c', 2, 62), 'https://www.metrika.tips', false, undefined, 'es').text.includes('Confianza 62%'));
+});
+
+test('free picks: two a day at most per member, however many batches arrive (Premium has no such limit)', async () => {
+  const run = async (perDay: number | undefined, premiumMember = false) => {
+    const db = openDb(':memory:');
+    const repo = new Repo(db);
+    const engine = new MockEngine();
+    const got = new Map<string, string[]>();
+    let id = 100;
+    const sender = {
+      sendPick: async (s: any, pick: Pick) => (got.set(s.external_id, [...(got.get(s.external_id) ?? []), pick.id]), ++id),
+      sendResult: async () => ++id, sendSummary: async () => ++id, sendShareable: async () => ++id,
+      sendOffer: async () => ++id, sendImage: async () => 0, sendPlans: async () => ++id, sendText: async () => ++id,
+    } as unknown as Sender;
+    const publisher = new Publisher(repo, engine, sender, {
+      minOdds: 1.4, picksPerBatch: 2, minLeadMinutes: 30, summaryMinRun: 99, summaryWindow: 18,
+      freeLimits: { maxOpen: 3, waitForResults: true, perDay }, randomPerMember: true,
+    });
+    for (let i = 1; i <= 12; i++) repo.setLanguage(repo.upsertSubscriber(String(i), `u${i}`).id, 'en');
+    if (premiumMember) repo.addSubscription({ subscriberId: repo.getSubscriber('12')!.id, planId: 'premium-week', days: 7, amount: 0, currency: 'EUR', provider: 'simulated' });
+    const settle = async () => {
+      for (const pickId of new Set([...got.values()].flat())) await publisher.resolve({ pickId, status: 'won' });
+    };
+    // Morning batch: two each. Its results arrive, then a second batch the same day.
+    engine.generateBatch(10);
+    await publisher.publishLatest();
+    await settle();
+    engine.generateBatch(10);
+    await publisher.publishLatest();
+    await publisher.sendOwedPicks();
+    return { db, repo, publisher, got, settle };
+  };
+
+  const free = await run(undefined);
+  for (const picks of free.got.values()) assert.equal(picks.length, 4, 'without a daily limit the second batch goes out too');
+
+  const capped = await run(2, true);
+  assert.equal(capped.got.size, 12);
+  const premium = capped.got.get('12')!;
+  capped.got.delete('12');
+  assert.ok(premium.length > 2, `Premium is not held to two a day (got ${premium.length})`);
+  for (const picks of capped.got.values()) assert.equal(picks.length, 2, 'two today, although nothing of theirs is open and a new batch is live');
+  assert.equal(capped.repo.freePicksToday(1), 2);
+  assert.equal(capped.publisher.mayGetFreePick(capped.repo.getSubscriberById(1)!), false);
+  assert.deepEqual(await capped.publisher.sendWelcomePicks(capped.repo.getSubscriberById(1)!, 3, [mk('w1', 2, 60), mk('w2', 2, 60), mk('w3', 2, 60)]), [], 'nor through the welcome path');
+  // A new day: the count starts again, and what is still live goes out.
+  capped.db.exec(`UPDATE subscribers SET free_day = date('now', '-1 day')`);
+  assert.equal(capped.repo.freePicksToday(1), 0);
+  await capped.publisher.sendOwedPicks();
+  for (const picks of capped.got.values()) assert.equal(picks.length, 4, 'two more the next day');
+
+  // A member who joins gets two at the welcome, not three, and nothing else that day.
+  const late = capped.repo.upsertSubscriber('99', 'late');
+  capped.repo.setLanguage(late.id, 'en');
+  const welcome = await capped.publisher.sendWelcomePicks(capped.repo.getSubscriberById(late.id)!, 3, [mk('n1', 2, 60), mk('n2', 2, 60), mk('n3', 2, 60)]);
+  assert.equal(welcome.length, 2, 'two at the welcome');
+  assert.equal(capped.publisher.mayGetFreePick(capped.repo.getSubscriberById(late.id)!), false);
+});
+
+test('free picks: when the daily count is added to an existing database, today\'s sends are counted', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'publisher-'));
+  try {
+    const file = join(dir, 'p.db');
+    const db = openDb(file);
+    const repo = new Repo(db);
+    const [a, b, c] = ['1', '2', '3'].map((x) => repo.upsertSubscriber(x, `u${x}`).id) as [number, number, number];
+    const free = repo.insertPublication(mk('f', 2, 60), 'b1', 'free', 'all');
+    const free2 = repo.insertPublication(mk('g', 2, 60), 'b1', 'free', 'all');
+    const paid = repo.insertPublication(mk('s', 2, 60), 'paid', 'stake10', 'direct');
+    repo.insertDelivery({ publication_id: free, subscriber_id: a, kind: 'pick', message_id: 1 });
+    repo.insertDelivery({ publication_id: free2, subscriber_id: a, kind: 'pick', message_id: 2 });
+    repo.insertDelivery({ publication_id: free, subscriber_id: a, kind: 'result', message_id: 3 }); // a result is not a pick
+    repo.insertDelivery({ publication_id: paid, subscriber_id: b, kind: 'pick', message_id: 4 }); // a paid pick is not a free one
+    repo.insertDelivery({ publication_id: free, subscriber_id: b, kind: 'pick', message_id: null, error: 'blocked' }); // never arrived
+    repo.insertDelivery({ publication_id: free, subscriber_id: c, kind: 'pick', message_id: 5 });
+    db.exec(`UPDATE deliveries SET sent_at = datetime('now', '-1 day') WHERE subscriber_id = ${c}`); // yesterday's
+    // The database as it was before the daily count existed.
+    db.exec('ALTER TABLE subscribers DROP COLUMN free_day; ALTER TABLE subscribers DROP COLUMN free_today');
+    db.close();
+    const again = new Repo(openDb(file));
+    assert.deepEqual([a, b, c].map((id) => again.freePicksToday(id)), [2, 0, 0]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

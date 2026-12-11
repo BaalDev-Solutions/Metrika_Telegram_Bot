@@ -113,10 +113,11 @@ export interface PublisherSettings {
   /**
    * Rationing of free picks for members without Premium. No free pick while a paid pick of
    * theirs (STAKE 10 and the others) is open or waiting to be delivered; never more than
-   * `maxOpen` free picks without a result; with `waitForResults`, none while any is still open.
-   * Not set = no limits.
+   * `maxOpen` free picks without a result; with `waitForResults`, none while any is still open;
+   * with `perDay`, never more than that many free picks in one day (UTC), however many batches
+   * arrive (owner, 2026-12-11: two a day). Not set = no limits.
    */
-  freeLimits?: { maxOpen: number; waitForResults: boolean };
+  freeLimits?: { maxOpen: number; waitForResults: boolean; perDay?: number };
   /**
    * Random share: every pick of a batch is treated as equally good, and each member without
    * Premium gets `picksPerBatch` of them chosen at random, a different set per member.
@@ -342,6 +343,7 @@ export class Publisher {
     if (f && !premium) {
       const open = this.repo.openPicksOf(subscriberId);
       if (open.paid > 0 || open.free >= f.maxOpen) return null;
+      if (f.perDay && this.repo.freePicksToday(subscriberId) >= f.perDay) return null;
     }
     return fresh;
   }
@@ -481,6 +483,7 @@ export class Publisher {
     if (f && !this.repo.activeSubscription(sub.id)) {
       const open = this.repo.openPicksOf(sub.id);
       n = open.paid > 0 ? 0 : Math.min(n, Math.max(0, f.maxOpen - open.free));
+      if (f.perDay) n = Math.min(n, Math.max(0, f.perDay - this.repo.freePicksToday(sub.id)));
     }
     // `inOrder`: the caller chose the order (the same for a whole group); otherwise the member's own shuffle.
     const ordered = inOrder ? picks : [...picks].sort((a, b) => memberOrder(sub.id, a.id) - memberOrder(sub.id, b.id));
@@ -505,6 +508,7 @@ export class Publisher {
     const open = this.repo.openPicksOf(sub.id);
     if (open.paid > 0 || this.repo.pendingJobs(sub.id, 'deliver') > 0) return false;
     if (f.waitForResults && open.free > 0) return false;
+    if (f.perDay && this.repo.freePicksToday(sub.id) >= f.perDay) return false;
     return open.free < f.maxOpen;
   }
 
@@ -759,10 +763,15 @@ export class Publisher {
     if (kind === 'pick') await this.flushHeldLosses(sub).catch((e) => console.error('held losses failed', e instanceof Error ? e.message : e));
     try {
       const messageId = await send();
-      this.repo.insertDelivery({ publication_id: publicationId, subscriber_id: sub.id, kind, message_id: messageId });
       // Each push is recorded with the member's funnel stage at that moment: together with the stage
       // changes (funnel.moved) it is what the sales agent learns from (which action moved whom).
-      if (kind !== 'text' || meta.what) this.repo.logEvent(sub.id, `sent.${kind}`, { publicationId, messageId, ...meta, stage: sub.stage ?? null });
+      this.repo.insertDelivery({ publication_id: publicationId, subscriber_id: sub.id, kind, message_id: messageId, stage: sub.stage ?? null });
+      // Free picks and their results go to every member, hundreds of thousands a day: the delivery
+      // row above is their whole record (the pick's details are in its publication). An event as well
+      // for each one filled the disk in five days (2026-12-10). Everything else is also kept as an event.
+      const bulk = (kind === 'pick' || kind === 'result') && meta.product === 'free';
+      if (kind === 'pick' && meta.product === 'free') this.repo.countFreePick(sub.id); // what the daily limit reads
+      if (!bulk && (kind !== 'text' || meta.what)) this.repo.logEvent(sub.id, `sent.${kind}`, { publicationId, messageId, ...meta, stage: sub.stage ?? null });
       return true;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

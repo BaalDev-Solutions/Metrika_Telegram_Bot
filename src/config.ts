@@ -51,6 +51,8 @@ export const config = {
   summaryWindow: num('SUMMARY_WINDOW', 18),
   /** Free members never hold more than this many free picks without a result. */
   freePicksMaxOpen: num('FREE_PICKS_MAX_OPEN', 3),
+  /** Free members get at most this many free picks a day (UTC), however many batches arrive. 0 = no daily limit. */
+  freePicksPerDay: num('FREE_PICKS_PER_DAY', 2),
   /** true = no new free pick while any pick of theirs is still open. */
   freePicksWaitForResults: (process.env.FREE_PICKS_WAIT_FOR_RESULTS ?? 'true') === 'true',
   /** A loss waits up to this long for a win, a draw or a new pick to follow it (0 = no wait). */

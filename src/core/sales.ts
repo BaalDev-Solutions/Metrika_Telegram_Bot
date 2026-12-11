@@ -1,4 +1,4 @@
-import type { Followup, Offer, Repo, Subscriber } from '../db/repo.js';
+import type { Feedback, Followup, Offer, Repo, Subscriber } from '../db/repo.js';
 import { computeStats, streakWindow } from './stats.js';
 import { PLAYBOOKS, REINFORCE_WINDOW, scheduleTimes } from './playbooks.js';
 import { EXPERIMENTS, getExperiment, type Experiment, type Variant } from './experiments.js';
@@ -214,14 +214,15 @@ export class Sales implements ResolutionListener {
 
       if (product?.type === 'paid') {
         if (status === 'won') {
-          // Won a paid product: ask for a testimonial, then try to sell the next one at once.
+          // Won a paid product: ask what they thought of it, then try to sell the next one at once.
           this.repo.setState(sub.id, 'buyer');
-          await this.askForTestimonial(sub, publication.id);
+          await this.askFeedback(sub, publication.id, product, 'won');
           await this.makeOffer(sub, 'after_win', this.publisher.userStats(sub.id).run);
         } else if (status === 'lost') {
-          // Lost: the result reply already showed the record; now offer the guarantee.
+          // Lost: the result reply already showed the record; now offer the guarantee, then ask what they thought.
           this.repo.setState(sub.id, 'buyer');
           await this.askGuarantee(sub, publication.id);
+          await this.askFeedback(sub, publication.id, product, 'lost');
         } else {
           this.repo.setState(sub.id, 'buyer');
         }
@@ -706,13 +707,63 @@ export class Sales implements ResolutionListener {
     return tx(l, 'Payment confirmed ✅', 'Pago confirmado ✅');
   }
 
-  /** After a paid win: invite the member to share a comment (used in future warm-ups, with consent). */
-  async askForTestimonial(sub: Subscriber, publicationId: number): Promise<void> {
-    await this.publisher.deliver(sub, null, 'text', () =>
-      this.sender.sendText(sub, tx(langOf(sub.language), '🙌 Congratulations! Want to tell other members how it went?', '🙌 ¡Enhorabuena! ¿Quieres contar a otros miembros cómo te ha ido?'), [
-        { text: tx(langOf(sub.language), '✍️ Share my win', '✍️ Contar mi victoria'), data: `testi:${publicationId}` },
-      ]),
+  // --- Feedback after the sale (owner, 2026-12-11) ---------------------------------------
+
+  /**
+   * Once a paid pick has settled, won or lost, its buyer is asked what they thought of it: five
+   * star buttons, then one written message. It is for the owners only and never shown to other
+   * members. Asked once per paid pick.
+   */
+  async askFeedback(sub: Subscriber, publicationId: number, product: Product, result: 'won' | 'lost'): Promise<void> {
+    const id = this.repo.askFeedback(sub.id, publicationId, product.id, result);
+    if (id === null) return; // already asked about this pick
+    const l = langOf(sub.language);
+    await this.publisher.deliver(
+      sub,
+      null,
+      'text',
+      () =>
+        this.sender.sendText(
+          sub,
+          tx(l, `⭐ <b>How was your ${esc(product.name)}?</b>\nRate it from 1 to 5.`, `⭐ <b>¿Qué te ha parecido tu ${esc(product.name)}?</b>\nPuntúalo del 1 al 5.`),
+          [1, 2, 3, 4, 5].map((n) => ({ text: `${n} ⭐`, data: `fb:${id}:${n}` })),
+        ),
+      { what: 'feedback.ask', feedbackId: id, product: product.id, result },
     );
+  }
+
+  /**
+   * The member tapped their stars. Returns the text that replaces the post (their stars and the
+   * invitation to write why), or null when the request is not theirs or they already wrote.
+   */
+  rateFeedback(sub: Subscriber, id: number, stars: number): { html: string; feedback: Feedback } | null {
+    if (!Number.isInteger(stars) || stars < 1 || stars > 5) return null;
+    if (!this.repo.rateFeedback(id, sub.id, stars)) return null;
+    this.repo.setAwaiting(sub.id, `feedback:${id}`);
+    this.repo.logEvent(sub.id, 'feedback.rated', { feedbackId: id, stars });
+    const l = langOf(sub.language);
+    const html = tx(
+      l,
+      `${'⭐'.repeat(stars)} <b>Thanks for your rating.</b>\n\n✍️ <b>Tell us why</b> in one message. Only our team reads it.`,
+      `${'⭐'.repeat(stars)} <b>Gracias por tu valoración.</b>\n\n✍️ <b>Cuéntanos por qué</b> en un solo mensaje. Solo lo lee nuestro equipo.`,
+    );
+    return { html, feedback: this.repo.getFeedback(id)! };
+  }
+
+  /**
+   * What the member wrote after their stars. Null when no rating is waiting for a message: then it
+   * is ordinary text. A rating waits one day; after that what the member writes is something else.
+   */
+  writeFeedback(sub: Subscriber, text: string, now = Date.now()): Feedback | null {
+    const id = Number(/^feedback:(\d+)$/.exec(sub.awaiting ?? '')?.[1]);
+    if (!id) return null;
+    this.repo.setAwaiting(sub.id, null);
+    const fb = this.repo.getFeedback(id);
+    if (!fb || fb.subscriber_id !== sub.id || !fb.rated_at) return null;
+    if (now - Date.parse(fb.rated_at.replace(' ', 'T') + 'Z') > 86_400_000) return null;
+    if (!this.repo.writeFeedback(id, sub.id, text.slice(0, 1000))) return null;
+    this.repo.logEvent(sub.id, 'feedback.written', { feedbackId: id, chars: text.length });
+    return this.repo.getFeedback(id)!;
   }
 
   // --- Follow-ups: pushes after the offer --------------------------------------------

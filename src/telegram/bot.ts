@@ -1027,6 +1027,28 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
     sales.startWarmUp(sub, publisher.userStats(sub.id).run); // the job runner sends the steps
   });
 
+  // --- Feedback after a paid pick settles: stars, then one written message, for the owners only ---
+
+  /** Every owner sees each rating and each message as it arrives. */
+  const feedbackToOwners = async (sub: { id: number; username: string | null; first_name: string | null; external_id: string }, fb: { product: string; result: string; stars: number | null; text: string | null }) => {
+    const who = sub.username ? `@${sub.username}` : (sub.first_name ?? sub.external_id);
+    const card = [
+      `${'⭐'.repeat(fb.stars ?? 0)} <b>Feedback</b> · ${esc(PRODUCTS[fb.product as keyof typeof PRODUCTS]?.name ?? fb.product)} (${fb.result})`,
+      `From ${esc(who)} (user ${sub.id})`,
+      ...(fb.text ? ['', esc(fb.text)] : []),
+    ].join('\n');
+    for (const owner of config.adminIds) await bot.api.sendMessage(owner, card, { parse_mode: 'HTML' }).catch(() => undefined);
+  };
+
+  bot.callbackQuery(/^fb:(\d+):([1-5])$/, async (ctx) => {
+    const sub = repo.getSubscriber(String(ctx.chat!.id));
+    const rated = sub ? sales.rateFeedback(sub, Number(ctx.match[1]), Number(ctx.match[2])) : null;
+    await ctx.answerCallbackQuery();
+    if (!sub || !rated) return void (await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {}));
+    await ctx.editMessageText(rated.html, { parse_mode: 'HTML' }).catch(() => {});
+    await feedbackToOwners(sub, rated.feedback);
+  });
+
   // --- Testimonials: real comments, shared only with consent and after admin approval ---
 
   bot.callbackQuery(/^testi:(\d+)$/, async (ctx) => {
@@ -1214,6 +1236,14 @@ export function createTelegramBot({ token, stats, runtime, simulation, repo, pub
       const l = langOf(sub.language);
       await ctx.reply(tx(l, `✅ Thanks! Country saved: <b>${esc(country)}</b>`, `✅ ¡Gracias! País guardado: <b>${esc(country)}</b>`), { parse_mode: 'HTML' });
       if (awaiting === 'country:welcome') await sendWelcome(ctx.chat.id, sub.id, l);
+      return;
+    }
+    // The message a buyer writes after rating a paid pick with stars.
+    if (sub && awaiting.startsWith('feedback:') && !said.startsWith('/')) {
+      const fb = sales.writeFeedback(sub, said);
+      if (!fb) return answerFreeText(ctx.chat.id, sub);
+      await ctx.reply(tx(langOf(sub.language), '🙏 <b>Thank you.</b> Our team has it.', '🙏 <b>Gracias.</b> Nuestro equipo ya lo tiene.'), { parse_mode: 'HTML' });
+      await feedbackToOwners(sub, fb);
       return;
     }
     if (sub && !awaiting.startsWith('testimonial:')) return answerFreeText(ctx.chat.id, sub);

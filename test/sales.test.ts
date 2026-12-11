@@ -569,3 +569,63 @@ test('sales: after an offer no free pick for an hour, the offer is never about t
   assert.ok(Date.parse(mine.deadline) > Date.now() + 100 * 60_000, 'the full offer time');
   assert.ok((repo as any).db.prepare(`SELECT COUNT(*) AS n FROM followups WHERE subscriber_id = ?`).get(late.id).n >= 1);
 });
+
+test('feedback: once a paid pick settles its buyer rates it with stars and writes why, for the owners only', async () => {
+  const { publisher, sales, repo, sub, sent } = setup();
+  const texts: Array<{ html: string; buttons?: Array<{ text: string; data?: string }> }> = [];
+  (sales as any).sender.sendText = async (_s: unknown, html: string, buttons?: Array<{ text: string; data?: string }>) => (texts.push({ html, buttons }), 500 + texts.length);
+  const asks = () => texts.filter((t) => t.buttons?.some((b) => b.data?.startsWith('fb:')));
+  await sales.makeOffer(sub, 'streak', 4);
+  await sales.confirmPurchase(sub, repo.activeOffer('stake10', 'streak')!.id, 'ref');
+  assert.equal(asks().length, 0, 'nothing is asked before the pick settles');
+  await publisher.resolve({ pickId: sent.stake10!.id, status: 'lost' });
+
+  // After the loss: the guarantee first, then the feedback post with five star buttons on one row.
+  assert.equal(asks().length, 1);
+  const ask = asks()[0]!;
+  assert.ok(texts.indexOf(ask) > texts.findIndex((t) => t.buttons?.some((b) => b.data?.startsWith('guar:'))), 'after the guarantee');
+  assert.match(ask.html, /How was your STAKE 10\?/);
+  assert.deepEqual(ask.buttons!.map((b) => b.text), ['1 ⭐', '2 ⭐', '3 ⭐', '4 ⭐', '5 ⭐']);
+  const id = Number(ask.buttons![0]!.data!.split(':')[1]);
+  const me = () => repo.getSubscriberById(sub.id)!;
+
+  // Text before any stars is ordinary text, and someone else's tap does nothing.
+  assert.equal(sales.writeFeedback(me(), 'hello'), null);
+  assert.equal(sales.rateFeedback(repo.upsertSubscriber('2', 'o'), id, 5), null);
+  assert.equal(sales.rateFeedback(sub, id, 6), null);
+  // Stars: the post becomes their rating and the invitation to write. They can still change them.
+  assert.match(sales.rateFeedback(sub, id, 1)!.html, /^⭐ <b>Thanks/);
+  const rated = sales.rateFeedback(sub, id, 2)!;
+  assert.match(rated.html, /^⭐⭐ <b>Thanks for your rating\.<\/b>[\s\S]*Only our team reads it\.$/);
+  assert.equal(me().awaiting, `feedback:${id}`);
+  // Their message is kept once. After it the stars are final and what they write is ordinary text again.
+  const fb = sales.writeFeedback(me(), 'The pick lost in the last minute')!;
+  assert.deepEqual([fb.product, fb.result, fb.stars, fb.text], ['stake10', 'lost', 2, 'The pick lost in the last minute']);
+  assert.equal(me().awaiting, null);
+  assert.equal(sales.rateFeedback(sub, id, 5), null);
+  assert.equal(sales.writeFeedback(me(), 'again'), null);
+  assert.deepEqual(repo.feedbackSummary(), { asked: 1, rated: 1, written: 1, average: 2 });
+  // Never asked twice about the same pick.
+  await sales.askFeedback(sub, fb.publication_id, PRODUCTS.stake10, 'lost');
+  assert.equal(asks().length, 1);
+});
+
+test('feedback: after a paid win the stars post replaces "Share my win", and a rating waits one day for its message', async () => {
+  const { publisher, sales, repo, sub, sent, log } = setup();
+  const texts: Array<{ html: string; buttons?: Array<{ text: string; data?: string }> }> = [];
+  (sales as any).sender.sendText = async (_s: unknown, html: string, buttons?: Array<{ text: string; data?: string }>) => (texts.push({ html, buttons }), 500 + texts.length);
+  await sales.makeOffer(sub, 'streak', 4);
+  await sales.confirmPurchase(sub, repo.activeOffer('stake10', 'streak')!.id, 'ref');
+  await publisher.resolve({ pickId: sent.stake10!.id, status: 'won' });
+  const buttons = texts.flatMap((t) => t.buttons ?? []).map((b) => b.data ?? '');
+  assert.equal(buttons.filter((d) => d.startsWith('fb:')).length, 5, 'one stars post');
+  assert.ok(!buttons.some((d) => d.startsWith('testi:')), 'no request to share it with other members');
+  assert.ok(log.some((l) => l.startsWith('offer after_win')), 'the next offer still follows a paid win');
+
+  const id = Number(buttons.find((d) => d.startsWith('fb:'))!.split(':')[1]);
+  assert.ok(sales.rateFeedback(sub, id, 5));
+  // A day later the rating no longer waits: what the member writes then is not feedback.
+  assert.equal(sales.writeFeedback(repo.getSubscriberById(sub.id)!, 'what time is the match?', Date.now() + 25 * 3600_000), null);
+  assert.equal(repo.getSubscriberById(sub.id)!.awaiting, null);
+  assert.deepEqual(repo.feedbackSummary(), { asked: 1, rated: 1, written: 0, average: 5 });
+});

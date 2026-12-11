@@ -260,6 +260,21 @@ CREATE TABLE IF NOT EXISTS support_tickets (
   created_at     TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
+-- What a buyer thought of a paid pick once it settled: stars, then one written message.
+-- One row per member per paid pick; read by the owners only, never shown to other members.
+CREATE TABLE IF NOT EXISTS feedback (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  subscriber_id  INTEGER NOT NULL,
+  publication_id INTEGER NOT NULL,              -- the paid pick it is about
+  product        TEXT NOT NULL,
+  result         TEXT NOT NULL,                 -- won | lost: how the pick ended
+  stars          INTEGER,                       -- 1–5, empty until the member taps
+  text           TEXT,                          -- what they wrote, empty until they write
+  asked_at       TEXT NOT NULL DEFAULT (datetime('now')),
+  rated_at       TEXT,
+  UNIQUE (subscriber_id, publication_id)
+);
+
 CREATE TABLE IF NOT EXISTS summaries (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
   destination      TEXT NOT NULL,
@@ -310,6 +325,19 @@ export function openDb(path: string): DB {
   addColumn(db, 'subscribers', 'bot', 'TEXT'); // username of the Telegram bot the member first started (set once)
   addColumn(db, 'subscribers', 'activated_at', 'TEXT'); // when an imported member was sent the activation promo
   addColumn(db, 'subscribers', 'grp', 'INTEGER'); // the member's group (1 = sent first); see Repo.regroup
+  // Free picks a member was sent on `free_day` (UTC): the daily limit reads these two, so it costs
+  // nothing per member. When the columns are new, members already sent free picks today start with
+  // that count (read from the newest deliveries only, so it stays quick on a large table).
+  if (addColumn(db, 'subscribers', 'free_day', 'TEXT')) {
+    addColumn(db, 'subscribers', 'free_today', 'INTEGER NOT NULL DEFAULT 0');
+    db.exec(`UPDATE subscribers SET free_day = date('now'), free_today = t.n FROM (
+               SELECT d.subscriber_id AS sid, COUNT(*) AS n FROM deliveries d JOIN publications p ON p.id = d.publication_id
+                WHERE d.id > (SELECT COALESCE(MAX(id), 0) FROM deliveries) - 600000
+                  AND d.kind = 'pick' AND d.message_id IS NOT NULL AND p.product = 'free' AND d.sent_at >= date('now')
+                GROUP BY d.subscriber_id) AS t
+             WHERE subscribers.id = t.sid`);
+  }
+  addColumn(db, 'deliveries', 'stage', 'INTEGER'); // the member's funnel stage when this was sent (free picks and results keep it here, not in an event)
   addColumn(db, 'subscribers', 'stage', 'INTEGER'); // funnel stage 0–10 (see core/funnel.ts), refreshed every few minutes
   // How many members moved from one funnel stage to another, per day: how the funnel is going.
   db.exec(`CREATE TABLE IF NOT EXISTS funnel_moves (

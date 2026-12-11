@@ -37,6 +37,9 @@ export interface Subscriber {
   source: string | null;
   last_seen_at: string | null;
   blocked_at: string | null;
+  /** The day (UTC, YYYY-MM-DD) `free_today` counts, and the free picks sent to the member that day. */
+  free_day: string | null;
+  free_today: number;
   created_at: string;
 }
 
@@ -154,6 +157,19 @@ export interface SupportTicket {
   answered_by: string | null;
 }
 
+/** A buyer's opinion of a paid pick (see the feedback table). */
+export interface Feedback {
+  id: number;
+  subscriber_id: number;
+  publication_id: number;
+  product: string;
+  result: string;
+  stars: number | null;
+  text: string | null;
+  asked_at: string;
+  rated_at: string | null;
+}
+
 export interface Testimonial {
   id: number;
   subscriber_id: number;
@@ -197,6 +213,8 @@ export interface Delivery {
   subscriber_id: number;
   kind: 'pick' | 'result' | 'summary' | 'offer' | 'text';
   message_id: number | null;
+  /** The member's funnel stage when this was sent. */
+  stage?: number | null;
 }
 
 const DEST = 'telegram_bot';
@@ -375,7 +393,8 @@ export class Repo {
   /**
    * Every real sale with what the member was sent around it: the offer, its reminders, the paid
    * picks delivered after paying, and what the member was sent and did in the day before paying.
-   * Numbers and bot content only: no names, usernames, Telegram ids or anything the member wrote.
+   * No names, usernames or Telegram ids, and nothing the member wrote except the feedback they
+   * were asked for after the pick settled.
    */
   salesDetail(): Array<Record<string, unknown>> {
     const pick = (snapshot: string) => {
@@ -407,6 +426,10 @@ export class Repo {
         ...p,
         shown: this.db.prepare(`SELECT arm AS playbook, outcome, created_at AS at, outcome_at AS outcomeAt FROM sale_decisions WHERE subscriber_id = ? AND offer_id = ? ORDER BY id`).all(sid, p.offerId),
         followups: this.db.prepare(`SELECT step, kind, due_at AS dueAt, status FROM followups WHERE subscriber_id = ? AND offer_id = ? ORDER BY step`).all(sid, p.offerId),
+        // What the buyer thought of what they bought: written for the owners, so it is shown here.
+        feedback: this.db
+          .prepare(`SELECT product, result, stars, text, asked_at AS askedAt, rated_at AS ratedAt FROM feedback WHERE subscriber_id = ? AND asked_at >= ? ORDER BY id`)
+          .all(sid, p.at),
         paidPicks: sent(`pb.product != 'free' AND d.sent_at >= ?`, p.at),
         sentBefore: sent(`d.sent_at >= ${dayBefore} AND d.sent_at < ?`, p.at, p.at),
         eventsBefore: (
@@ -992,8 +1015,8 @@ export class Repo {
 
   insertDelivery(d: Omit<Delivery, 'id'> & { error?: string | null }): void {
     this.db
-      .prepare(`INSERT INTO deliveries (publication_id, subscriber_id, kind, message_id, error) VALUES (?, ?, ?, ?, ?)`)
-      .run(d.publication_id, d.subscriber_id, d.kind, d.message_id, d.error ?? null);
+      .prepare(`INSERT INTO deliveries (publication_id, subscriber_id, kind, message_id, error, stage) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(d.publication_id, d.subscriber_id, d.kind, d.message_id, d.error ?? null, d.stage ?? null);
   }
 
   pickDeliveries(publicationId: number): Array<Delivery & { external_id: string; status: string }> {
@@ -1153,7 +1176,7 @@ export class Repo {
   owedPicks(
     premiumDailyCap = 10,
     now = new Date(),
-    free?: { maxOpen: number; waitForResults: boolean },
+    free?: { maxOpen: number; waitForResults: boolean; perDay?: number },
     /** Members without Premium get this many picks of each batch, chosen at random per member (see memberOrder). */
     randomPerBatch?: number,
     /**
@@ -1198,10 +1221,11 @@ export class Repo {
            AND s.state != 'warming' AND (s.offered_at IS NULL OR s.offered_at <= ?)
            AND (? IS NULL
                 OR EXISTS (SELECT 1 FROM subscriptions u WHERE u.subscriber_id = s.id AND u.ends_at > ?)
-                OR (SELECT COUNT(*) FROM publications po
-                    WHERE po.status = 'open' AND po.product = 'free'
-                      AND EXISTS (SELECT 1 FROM deliveries dd WHERE dd.publication_id = po.id AND dd.subscriber_id = s.id
-                                  AND dd.kind = 'pick' AND dd.message_id IS NOT NULL)) < ?)
+                OR ((? IS NULL OR s.free_day IS NOT ? OR s.free_today < ?)
+                    AND (SELECT COUNT(*) FROM publications po
+                         WHERE po.status = 'open' AND po.product = 'free'
+                           AND EXISTS (SELECT 1 FROM deliveries dd WHERE dd.publication_id = po.id AND dd.subscriber_id = s.id
+                                       AND dd.kind = 'pick' AND dd.message_id IS NOT NULL)) < ?))
        )
        SELECT p.id AS pid, m.id AS sid, (p.audience = 'all' AND m.created_at <= p.published_at) AS basic
        FROM publications p JOIN m ON m.channel = p.destination
@@ -1218,13 +1242,17 @@ export class Repo {
     const pids: number[] = [];
     const sids: number[] = [];
     const basics: number[] = [];
-    for (const r of query.iterate(iso, new Date(now.getTime() - this.offerQuietMs).toISOString(), maxOpen, iso, maxOpen) as Iterable<{ pid: number; sid: number; basic: number }>) {
+    // The daily limit is checked first: it is two columns of the member's own row, so everybody
+    // who already has today's free picks is left out without looking at a single delivery.
+    const perDay = free?.perDay || null;
+    const today = iso.slice(0, 10);
+    for (const r of query.iterate(iso, new Date(now.getTime() - this.offerQuietMs).toISOString(), maxOpen, iso, perDay, today, perDay, maxOpen) as Iterable<{ pid: number; sid: number; basic: number }>) {
       pids.push(Number(r.pid));
       sids.push(Number(r.sid));
       basics.push(Number(r.basic));
     }
-    const memberStmt = this.db.prepare(`SELECT grp, COALESCE(last_seen_at, created_at) AS seen FROM subscribers WHERE id = ?`);
-    const memberOf = (sid: number) => memberStmt.get(sid) as { grp: number | null; seen: string };
+    const memberStmt = this.db.prepare(`SELECT grp, COALESCE(last_seen_at, created_at) AS seen, free_day, free_today FROM subscribers WHERE id = ?`);
+    const memberOf = (sid: number) => memberStmt.get(sid) as { grp: number | null; seen: string; free_day: string | null; free_today: number };
     // Every pick of a batch is equally good, so each member without Premium gets `randomPerBatch`
     // of them, not all: by group (the same picks for a whole group, different between groups) or,
     // without groups, a different pair for each member. Either way the batch is spread, so some
@@ -1288,6 +1316,10 @@ export class Repo {
           const open = this.openPicksOf(sid);
           const blocked = open.paid > 0 || this.pendingJobs(sid, 'deliver') > 0 || (free.waitForResults && open.free > 0);
           left = blocked ? 0 : Math.max(0, free.maxOpen - open.free);
+          if (perDay !== null) {
+            const m = memberOf(sid);
+            left = Math.min(left, Math.max(0, perDay - (m.free_day === today ? m.free_today : 0)));
+          }
         }
         if (left <= 0) {
           room.set(sid, 0);
@@ -1420,6 +1452,18 @@ export class Repo {
       )
       .get(subscriberId) as { free: number; paid: number };
     return { free: Number(row.free), paid: Number(row.paid) };
+  }
+
+  /** Free picks sent to a member today (UTC), from the count kept on their own row (see countFreePick). */
+  freePicksToday(subscriberId: number, now = new Date()): number {
+    const r = this.db.prepare(`SELECT free_day, free_today FROM subscribers WHERE id = ?`).get(subscriberId) as { free_day: string | null; free_today: number } | undefined;
+    return r && r.free_day === now.toISOString().slice(0, 10) ? r.free_today : 0;
+  }
+
+  /** One more free pick sent to this member today: the count the daily limit reads. */
+  countFreePick(subscriberId: number, now = new Date()): void {
+    const today = now.toISOString().slice(0, 10);
+    this.db.prepare(`UPDATE subscribers SET free_today = CASE WHEN free_day = ? THEN free_today + 1 ELSE 1 END, free_day = ? WHERE id = ?`).run(today, today, subscriberId);
   }
 
   /** Regular picks (not paid products) delivered to a subscriber today (UTC). */
@@ -1887,6 +1931,40 @@ export class Repo {
       .prepare(`INSERT OR IGNORE INTO webhook_events (event_id, provider, event_type, body) VALUES (?, ?, ?, ?)`)
       .run(eventId, provider, eventType, body);
     return res.changes > 0;
+  }
+
+  // Feedback after a paid pick: stars, then one written message, for the owners only ---------
+
+  /** Opens the request for one paid pick. Null when this member was already asked about it. */
+  askFeedback(subscriberId: number, publicationId: number, product: string, result: 'won' | 'lost'): number | null {
+    const res = this.db
+      .prepare(`INSERT OR IGNORE INTO feedback (subscriber_id, publication_id, product, result) VALUES (?, ?, ?, ?)`)
+      .run(subscriberId, publicationId, product, result);
+    return res.changes ? Number(res.lastInsertRowid) : null;
+  }
+
+  getFeedback(id: number): Feedback | undefined {
+    return this.db.prepare(`SELECT * FROM feedback WHERE id = ?`).get(id) as unknown as Feedback | undefined;
+  }
+
+  /** The member's stars. They can change them until they have written their message. */
+  rateFeedback(id: number, subscriberId: number, stars: number): boolean {
+    return (
+      this.db.prepare(`UPDATE feedback SET stars = ?, rated_at = datetime('now') WHERE id = ? AND subscriber_id = ? AND text IS NULL`).run(stars, id, subscriberId).changes > 0
+    );
+  }
+
+  /** The member's message, once, after their stars. */
+  writeFeedback(id: number, subscriberId: number, text: string): boolean {
+    return this.db.prepare(`UPDATE feedback SET text = ? WHERE id = ? AND subscriber_id = ? AND stars IS NOT NULL AND text IS NULL`).run(text, id, subscriberId).changes > 0;
+  }
+
+  /** How buyers answer: asked, rated, wrote a message, and the average of the stars given. */
+  feedbackSummary(): { asked: number; rated: number; written: number; average: number | null } {
+    const r = this.db
+      .prepare(`SELECT COUNT(*) AS asked, COUNT(stars) AS rated, COUNT(text) AS written, AVG(stars) AS average FROM feedback`)
+      .get() as { asked: number; rated: number; written: number; average: number | null };
+    return { asked: r.asked, rated: r.rated, written: r.written, average: r.average === null ? null : Math.round(r.average * 10) / 10 };
   }
 
   // Testimonials (real comments from members who agreed to share them) ---------
