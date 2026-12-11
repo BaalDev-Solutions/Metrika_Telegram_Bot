@@ -337,6 +337,9 @@ export class Repo {
    * how many members were in each stage from 2 (placing free bets) up at the end of each day (UTC).
    * Members who later left the bot stay in the stage they reached. Stages 0 and 1 are not given:
    * new members enter them without a counted move, so they cannot be worked back.
+   * A new member who bets in their first minutes is placed straight into stage 2 or higher, which
+   * is not a counted move either: those are taken out on the day the member joined. The stage they
+   * entered at is the `from` of their first recorded move, or their stage now if they never moved.
    */
   funnelHistory(days: number, now = new Date()): Array<{ day: string; stages: Array<number | null> }> {
     const cur: Array<number | null> = [null, null, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -346,6 +349,15 @@ export class Repo {
     const byDay = new Map<string, Array<{ from: number; to: number; n: number }>>();
     for (const m of moves) byDay.set(m.day, [...(byDay.get(m.day) ?? []), m]);
     const first = moves.reduce((a, m) => (m.day < a ? m.day : a), now.toISOString().slice(0, 10));
+    const direct = this.db
+      .prepare(
+        `SELECT day, entry, COUNT(*) AS n FROM (
+           SELECT date(s.created_at) AS day,
+                  COALESCE((SELECT json_extract(e.data, '$.from') FROM events e WHERE e.subscriber_id = s.id AND e.type = 'funnel.moved' ORDER BY e.id LIMIT 1), s.stage) AS entry
+             FROM subscribers s WHERE s.stage >= 2)
+          WHERE entry >= 2 GROUP BY day, entry`,
+      )
+      .all() as Array<{ day: string; entry: number; n: number }>;
     const out: Array<{ day: string; stages: Array<number | null> }> = [];
     for (let t = now.getTime(), i = 0; i < days; t -= 86_400_000, i++) {
       const day = new Date(t).toISOString().slice(0, 10);
@@ -355,6 +367,7 @@ export class Repo {
         if (m.to >= 2) cur[m.to] = (cur[m.to] ?? 0) - m.n;
         if (m.from >= 2) cur[m.from] = (cur[m.from] ?? 0) + m.n;
       }
+      for (const d of direct) if (d.day === day && d.entry < cur.length) cur[d.entry] = (cur[d.entry] ?? 0) - d.n;
     }
     return out.reverse();
   }

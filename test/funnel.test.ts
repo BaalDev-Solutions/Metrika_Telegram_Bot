@@ -86,14 +86,18 @@ test('funnel: every member is placed from what the bot recorded, and moves are c
   // Day by day, worked back from the moves: undoing yesterday's moves gives the day before.
   db.exec(`UPDATE funnel_moves SET day = date('now', '-1 day')`);
   db.exec(`INSERT INTO funnel_moves (day, from_stage, to_stage, n) VALUES (date('now', '-2 days'), 0, 1, 1)`);
+  db.exec(`UPDATE subscribers SET created_at = datetime('now', '-3 days')`);
+  // A new member who bets in their first minutes is placed straight into stage 2: no move is counted.
+  repo.logEvent(member('6'), 'pick.vote', { pickId: pub('f3') && 'f3', vote: 'like' });
+  refreshFunnel(repo);
   assert.deepEqual(
     repo.funnelHistory(30).map((h) => h.stages.slice(0, 8)),
     [
       [null, null, 1, 1, 1, 0, 0, 0],
       [null, null, 0, 2, 0, 0, 0, 1],
-      [null, null, 0, 2, 0, 0, 0, 1],
+      [null, null, 1, 2, 0, 0, 0, 1],
     ],
-    'betting, free winner and new buyer before the moves; two free winners and a happy repeat buyer after',
+    'betting, free winner and new buyer before the moves; two free winners and a happy repeat buyer after; today a new member betting',
   );
 
   const text = funnelMessage(again);
