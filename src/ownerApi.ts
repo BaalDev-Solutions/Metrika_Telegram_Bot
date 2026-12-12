@@ -13,7 +13,8 @@ import type { ReadHandler, WebhookHandler } from './webhooks.js';
  * `Authorization: Bearer <EXPORT_TOKEN>`; without the token set, none of them exists.
  *
  *   GET  /owner/funnel            members in each funnel stage, who left, today's moves
- *   GET  /owner/activity?hours=24 who interacted, and with which buttons and commands
+ *   GET  /owner/guarantees        every guarantee: declined, sent (pick and result) or waiting
+ *   GET  /owner/activity?hours=24who interacted, and with which buttons and commands
  *   GET  /owner/groups            size and record of each group
  *   GET  /owner/wave              a running activation wave, who is still waiting, open picks
  *   GET  /owner/overview          members, picks, revenue, Premium, and the pause switches
@@ -50,6 +51,8 @@ export function ownerApi(
       '/owner/funnel-history': guarded((url) => ({ history: repo.funnelHistory(Math.min(90, Math.max(1, Number(url.searchParams.get('days')) || 30))) })),
       // Every real sale with the offer, the picks and the reminders the member was sent around it.
       '/owner/sales': guarded(() => ({ feedback: repo.feedbackSummary(), sales: repo.salesDetail() })),
+      // Every guarantee: offered, declined, sent (which pick, its result) or still waiting for a pick.
+      '/owner/guarantees': guarded(() => ({ guarantees: repo.guaranteeDetail() })),
       '/owner/activity': guarded((url) => {
         const hours = Math.min(24 * 30, Math.max(1, Number(url.searchParams.get('hours')) || 24));
         return { hours, ...repo.activity(new Date(Date.now() - hours * 3600_000)) };

@@ -130,6 +130,7 @@ const alertOwners = async (html: string) => {
 //  - the bot cannot save: all sending stops until it can, and they are told when it starts and ends;
 //  - the disk is 80% full, and again at 90%;
 //  - any error the bot logs, once, and again every 30 minutes while it goes on.
+sales.notifyOwners = alertOwners; // every guarantee sent (pnpm bot guarantees lists them all)
 const alerter = new Alerter(alertOwners);
 alertOnErrors(alerter);
 const dataDisk = () => diskUsage(dirname(config.dbPath));

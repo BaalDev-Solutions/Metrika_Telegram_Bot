@@ -62,6 +62,9 @@ export class Sales implements ResolutionListener {
     private readonly engineCombos: () => Promise<Pick[]> = async () => [],
   ) {}
 
+  /** A message to the owners (set by the app): e.g. every guarantee that goes out. */
+  notifyOwners?: (html: string) => Promise<void>;
+
   /**
    * Warm-up before a sale, as durable jobs (they survive a restart). Every step uses real data:
    *   1. the user's winning run   2. comments from members who won (skipped if none)
@@ -988,7 +991,7 @@ export class Sales implements ResolutionListener {
   }
 
   /** The pick reserved for this offer if it can still be bet on, else a fresh one. Sends it; false if none fits. */
-  private async tryDeliver(sub: Subscriber, product: Product, offerId?: number): Promise<boolean> {
+  private async tryDeliver(sub: Subscriber, product: Product, offerId?: number, waitedSince?: number): Promise<boolean> {
     const reserved = offerId ? this.repo.getReservedPick(sub.id, offerId) : undefined;
     const stillOpen = reserved && (reserved.legs ?? [reserved]).every((l) => Date.parse(l.kickoffAt) > Date.now() + 10 * 60_000);
     const pick = stillOpen ? reserved : await this.choosePick(sub, product);
@@ -996,7 +999,19 @@ export class Sales implements ResolutionListener {
     const existing = this.repo.getPublicationByPick(pick.id);
     const publicationId = existing?.id ?? this.repo.insertPublication(pick, `paid-${product.id}`, product.id);
     if (pick.legs?.length) this.repo.insertComboLegs(publicationId, pick.legs.map((l) => l.id));
-    return this.publisher.deliver(sub, publicationId, 'pick', () => this.sender.sendPick(sub, pick, product), pickMeta(pick, product.id));
+    const sent = await this.publisher.deliver(sub, publicationId, 'pick', () => this.sender.sendPick(sub, pick, product), pickMeta(pick, product.id));
+    if (sent && product.id === 'recovery') await this.guaranteeSent(sub, pick, waitedSince);
+    return sent;
+  }
+
+  /** The owners hear about every guarantee that goes out (owner, 2026-12-12: "we must track guarantees"). */
+  private async guaranteeSent(sub: Subscriber, pick: Pick, waitedSince?: number): Promise<void> {
+    if (!this.notifyOwners) return;
+    const who = sub.username ? `@${esc(sub.username)}` : esc(sub.first_name ?? String(sub.external_id));
+    const waited = waitedSince ? ` · waited ${Math.max(0, Math.round((Date.now() - waitedSince) / 60_000))} min` : '';
+    await this.notifyOwners(
+      [`🔐 <b>Guarantee sent</b>`, `${who} (user ${sub.id}) · STAKE 10${waited}`, `${esc(pick.homeTeam)} - ${esc(pick.awayTeam)} · ${esc(pick.selection)} @${pick.odds}`].join('\n'),
+    ).catch(() => undefined);
   }
 
   /**
@@ -1018,6 +1033,6 @@ export class Sales implements ResolutionListener {
   private async runDeliverJob(sub: Subscriber, payload: Record<string, any>): Promise<boolean> {
     const product = getProduct(String(payload.productId));
     if (!product) return true;
-    return this.tryDeliver(sub, product, payload.offerId);
+    return this.tryDeliver(sub, product, payload.offerId, typeof payload.since === 'number' ? payload.since : undefined);
   }
 }

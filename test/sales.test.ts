@@ -303,9 +303,12 @@ test('reliability: a delivery with no pick available waits as a job and is sent 
   // Lost paid pick → guarantee claimed, but no pick fits right now.
   const lost = repo.insertPublication(mk(1.8, 70), 'paid-stake10', 'stake10');
   repo.offerGuarantee(sub.id, lost);
+  const owners: string[] = [];
+  sales.notifyOwners = async (html) => void owners.push(html);
   await sales.answerGuarantee(sub, lost, true);
   assert.equal(log.filter((l) => l === 'pick recovery').length, 0);
   assert.equal(repo.pendingJobs(sub.id, 'deliver'), 1, 'the promise is stored');
+  assert.equal(repo.guaranteeDetail()[0].state, 'waiting', 'the owners can see it waits');
   assert.equal(sales.recoverStuck(), 0, 'waiting for a delivery is not stuck');
   await sales.processJobs(new Date(Date.now() + 3600_000));
   assert.equal(repo.pendingJobs(sub.id, 'deliver'), 1, 'still waiting');
@@ -313,6 +316,11 @@ test('reliability: a delivery with no pick available waits as a job and is sent 
   await sales.processJobs(new Date(Date.now() + 2 * 3600_000));
   assert.equal(log.filter((l) => l === 'pick recovery').length, 1, 'delivered when a pick appears');
   assert.equal(repo.pendingJobs(sub.id, 'deliver'), 0);
+  const g = repo.guaranteeDetail()[0];
+  assert.equal(g.state, 'sent');
+  assert.ok([1.8, 1.9].includes((g.pick as any).odds), 'which pick was sent');
+  assert.equal(owners.length, 1, 'the owners are told once');
+  assert.match(owners[0], /Guarantee sent/);
   void publisher;
 });
 

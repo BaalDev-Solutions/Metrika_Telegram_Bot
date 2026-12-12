@@ -3,6 +3,7 @@
  *   pnpm bot funnel            members in each funnel stage, who left, today's moves
  *   pnpm bot history [days]    members placing free bets, free winners and buyers at the end of each day
  *   pnpm bot sales             every real sale: the offer, reminders and picks the member was sent
+ *   pnpm bot guarantees        every guarantee: declined, sent (which pick, its result) or still waiting
  *   pnpm bot activity [hours]  who interacted, and with which buttons, links and commands (default 24)
  *   pnpm bot sources [prefix]  members by campaign tag (the start value of the link), e.g. vb_
  *   pnpm bot groups            size and record of each group
@@ -26,7 +27,7 @@ const [command, arg] = args;
 const n = (v: unknown) => Number(v ?? 0).toLocaleString('en-US');
 
 if (!token) fail('EXPORT_TOKEN is not set in .env (it must match the one in Render).');
-if (!command) fail('Usage: pnpm bot funnel | history [days] | sales | activity [hours] | sources [prefix] | groups | wave | overview | system [hours] | pause sales|picks | resume sales|picks   [--json]');
+if (!command) fail('Usage: pnpm bot funnel | history [days] | sales | guarantees | activity [hours] | sources [prefix] | groups | wave | overview | system [hours] | pause sales|picks | resume sales|picks   [--json]');
 
 function fail(message: string): never {
   console.error(message);
@@ -67,6 +68,27 @@ switch (command) {
   case 'sales': {
     // The detail is nested (offer, reminders, picks, events), so it is always printed raw.
     console.log(JSON.stringify(await call('/owner/sales'), null, 2));
+    break;
+  }
+  case 'guarantees': {
+    const r = await call('/owner/guarantees');
+    if (json) {
+      console.log(JSON.stringify(r, null, 2));
+      break;
+    }
+    const icon: Record<string, string> = { sent: '✅', waiting: '⏳', 'not sent': '⚠️', offered: '❔', declined: '✖️' };
+    console.log(`GUARANTEES · ${String(r.at).slice(0, 16).replace('T', ' ')} UTC`);
+    for (const g of r.guarantees) {
+      const head = `${icon[g.state] ?? '·'} member ${g.member} · lost ${g.lostProduct ?? '?'} · offered ${String(g.offeredAt).slice(0, 16)} · ${g.state}`;
+      const tail =
+        g.state === 'sent'
+          ? ` ${String(g.sentAt).slice(0, 16)}: ${g.pick?.match} · ${g.pick?.selection} @${g.pick?.odds} · ${g.result}`
+          : g.state === 'waiting'
+            ? ` for ${n(g.waitingMinutes)} min`
+            : '';
+      console.log(head + tail);
+    }
+    if (!r.guarantees.length) console.log('  none yet');
     break;
   }
   case 'activity': {

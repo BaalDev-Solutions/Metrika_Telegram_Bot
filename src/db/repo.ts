@@ -1829,6 +1829,51 @@ export class Repo {
     return res.changes > 0;
   }
 
+  /**
+   * Every guarantee with what became of it, read from what is already stored (no extra
+   * records): the lost paid pick, the member's answer, and for a claimed one either the free
+   * STAKE 10 sent (when, which pick, its result) or how long it has been waiting for a pick.
+   * Numbers only: the member is their bot id, no name.
+   */
+  guaranteeDetail(now = new Date()): Array<Record<string, unknown>> {
+    const pickOf = (snapshot: string | null) => {
+      if (!snapshot) return null;
+      const p = JSON.parse(snapshot) as Pick;
+      return { match: `${p.homeTeam} - ${p.awayTeam}`, market: p.market, selection: p.selection, odds: p.odds, kickoffAt: p.kickoffAt };
+    };
+    const rows = this.db
+      .prepare(
+        `SELECT g.subscriber_id AS member, g.publication_id AS lostPublication, g.status, g.created_at AS offeredAt, lp.product AS lostProduct,
+                (SELECT d.sent_at FROM deliveries d JOIN publications p ON p.id = d.publication_id
+                  WHERE d.subscriber_id = g.subscriber_id AND d.kind = 'pick' AND d.error IS NULL AND p.product = 'recovery' AND d.sent_at >= g.created_at
+                  ORDER BY d.id LIMIT 1) AS sentAt,
+                (SELECT p.id FROM deliveries d JOIN publications p ON p.id = d.publication_id
+                  WHERE d.subscriber_id = g.subscriber_id AND d.kind = 'pick' AND d.error IS NULL AND p.product = 'recovery' AND d.sent_at >= g.created_at
+                  ORDER BY d.id LIMIT 1) AS sentPublication
+           FROM guarantees g LEFT JOIN publications lp ON lp.id = g.publication_id
+          ORDER BY g.created_at`,
+      )
+      .all() as Array<{ member: number; lostPublication: number; status: string; offeredAt: string; lostProduct: string | null; sentAt: string | null; sentPublication: number | null }>;
+    const waiting = new Map<number, number>();
+    for (const j of this.db.prepare(`SELECT subscriber_id, payload, created_at FROM jobs WHERE kind = 'deliver' AND status = 'pending'`).all() as Array<{ subscriber_id: number; payload: string; created_at: string }>) {
+      const p = JSON.parse(j.payload) as { productId?: string; since?: number };
+      if (p.productId === 'recovery') waiting.set(j.subscriber_id, p.since ?? Date.parse(j.created_at.replace(' ', 'T') + 'Z'));
+    }
+    return rows.map((r) => {
+      const sent = r.sentPublication ? (this.db.prepare(`SELECT snapshot, status FROM publications WHERE id = ?`).get(r.sentPublication) as { snapshot: string; status: string }) : null;
+      const since = r.status === 'claimed' && !sent ? waiting.get(r.member) : undefined;
+      const state = r.status !== 'claimed' ? r.status : sent ? 'sent' : since !== undefined ? 'waiting' : 'not sent';
+      return {
+        member: r.member,
+        lostProduct: r.lostProduct,
+        offeredAt: r.offeredAt,
+        state,
+        ...(since !== undefined ? { waitingSince: new Date(since).toISOString(), waitingMinutes: Math.floor((now.getTime() - since) / 60_000) } : {}),
+        ...(sent ? { sentAt: r.sentAt, pick: pickOf(sent.snapshot), result: sent.status } : {}),
+      };
+    });
+  }
+
   // Referrals -----------------------------------------------------------------------
 
   getSubscriberByRefCode(code: string): Subscriber | undefined {
