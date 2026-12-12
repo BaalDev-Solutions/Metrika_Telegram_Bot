@@ -1832,7 +1832,8 @@ export class Repo {
   /**
    * Every guarantee with what became of it, read from what is already stored (no extra
    * records): the lost paid pick, the member's answer, and for a claimed one either the free
-   * STAKE 10 sent (when, which pick, its result) or how long it has been waiting for a pick.
+   * STAKE 10 sent (its sent.pick event, product 'recovery': the pick may be one that also went
+   * out free) or how long it has been waiting for a pick.
    * Numbers only: the member is their bot id, no name.
    */
   guaranteeDetail(now = new Date()): Array<Record<string, unknown>> {
@@ -1844,12 +1845,12 @@ export class Repo {
     const rows = this.db
       .prepare(
         `SELECT g.subscriber_id AS member, g.publication_id AS lostPublication, g.status, g.created_at AS offeredAt, lp.product AS lostProduct,
-                (SELECT d.sent_at FROM deliveries d JOIN publications p ON p.id = d.publication_id
-                  WHERE d.subscriber_id = g.subscriber_id AND d.kind = 'pick' AND d.error IS NULL AND p.product = 'recovery' AND d.sent_at >= g.created_at
-                  ORDER BY d.id LIMIT 1) AS sentAt,
-                (SELECT p.id FROM deliveries d JOIN publications p ON p.id = d.publication_id
-                  WHERE d.subscriber_id = g.subscriber_id AND d.kind = 'pick' AND d.error IS NULL AND p.product = 'recovery' AND d.sent_at >= g.created_at
-                  ORDER BY d.id LIMIT 1) AS sentPublication
+                (SELECT e.created_at FROM events e
+                  WHERE e.subscriber_id = g.subscriber_id AND e.type = 'sent.pick' AND json_extract(e.data, '$.product') = 'recovery' AND e.created_at >= g.created_at
+                  ORDER BY e.id LIMIT 1) AS sentAt,
+                (SELECT json_extract(e.data, '$.publicationId') FROM events e
+                  WHERE e.subscriber_id = g.subscriber_id AND e.type = 'sent.pick' AND json_extract(e.data, '$.product') = 'recovery' AND e.created_at >= g.created_at
+                  ORDER BY e.id LIMIT 1) AS sentPublication
            FROM guarantees g LEFT JOIN publications lp ON lp.id = g.publication_id
           ORDER BY g.created_at`,
       )

@@ -299,7 +299,10 @@ test('reliability: a restart in the middle of a warm-up never leaves the user st
 test('reliability: a delivery with no pick available waits as a job and is sent later', async () => {
   const { sales, repo, sub, log, publisher } = setup();
   let available = false;
-  (sales as any).candidates = async () => (available ? [mk(1.8, 75), mk(1.9, 74)] : []);
+  // The only picks that fit already went out free: the guarantee may still use them (owner, 2026-12-12).
+  const fits = [mk(1.8, 75), mk(1.9, 74)];
+  for (const p of fits) repo.insertPublication(p, 'b1', 'free');
+  (sales as any).candidates = async () => (available ? fits : []);
   // Lost paid pick → guarantee claimed, but no pick fits right now.
   const lost = repo.insertPublication(mk(1.8, 70), 'paid-stake10', 'stake10');
   repo.offerGuarantee(sub.id, lost);

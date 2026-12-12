@@ -829,7 +829,9 @@ export class Sales implements ResolutionListener {
   private async choosePick(sub: Subscriber, product: Product): Promise<Pick | undefined> {
     const fresh = (await this.candidates()).filter((p) => {
       const pub = this.repo.getPublicationByPick(p.id);
-      return !pub || pub.product === product.id; // never reuse a free pick as a paid single
+      // Never reuse a free pick as a paid single. The guarantee may (owner, 2026-12-12): it is
+      // owed, and waiting hours for a STAKE 10 nobody has seen is worse than one sent for free.
+      return !pub || pub.product === product.id || product.id === 'recovery';
     });
     const picks =
       product.kind === 'combo'
